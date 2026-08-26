@@ -63,8 +63,8 @@ Render one table and nothing else:
     resolved in sentences anyway because nobody said *"want to look at it?"*.
     Their pick is the finding. Write down what they picked *and* what they said
     while picking — that is usually the real constraint.
-  - **A shape question over ~6 nodes is asked on the board, not in ASCII.**
-    Same reason, other instrument (`SKILL.md` § When to offer a board).
+  - **A shape question over ~6 nodes is asked on a surface, not in ASCII.**
+    Same reason, same instrument (`cookbooks/surface.md`).
 - **When / who notices** — now, or the trigger that will force it **and the
   thing that will see it fire**. A trigger with no owner is not a trigger, it's
   a wish: re-read every session, acting only when a human happens to look.

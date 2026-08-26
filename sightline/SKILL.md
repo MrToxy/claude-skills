@@ -76,55 +76,43 @@ shouldn't carry the other phases while it does.
 | reading done, rows to classify | [cookbooks/triage.md](cookbooks/triage.md) |
 | working one row | [cookbooks/resolve-row.md](cookbooks/resolve-row.md) |
 | holding a finding, or out of `now` rows | [cookbooks/land.md](cookbooks/land.md) — horizon check first, then the plan |
-| looking at a board, the user drew one, or one is worth offering | [cookbooks/board.md](cookbooks/board.md) — before anything else |
+| something has a shape or a surface to look at | [cookbooks/surface.md](cookbooks/surface.md) — before anything else |
 | building, and an assumption just broke | [cookbooks/land.md](cookbooks/land.md) § re-fogging |
 
 Read one. Needing two at once usually means the row is two rows.
 
-### When to offer a board, and when to offer a prototype
+### When to put a surface in front of them
 
-Two instruments, and which one is never a matter of taste — it follows from what
-the question is about:
+A **surface** is one HTML file, served, showing the effort's real data and
+sending back what they changed. It is the only instrument, so the question is
+never which one — only whether this decision has something to look at.
 
-```
-the question is about…
-  what talks to what · order · who owns the write   → board      they draw
-  what it looks like · a layout · a screen          → prototype  they look, they pick
-```
+The user will rarely ask. Offer at these moments — one line, then carry on in
+text whether or not they take it:
 
-The user will rarely ask for either. Offer at these moments — one line, then
-carry on in text whether or not they take it:
+| Moment | Why |
+|---|---|
+| **the need, or a row, is about a visible surface** — a card, a screen, a layout, what goes where on it | nobody has a preference about a surface they have not seen, and prose about one reads like agreement without being any |
+| a question is about **shape** — what holds what, what points at what — and the text form needs more than ~6 nodes | `A --> B` stops being readable exactly when the arrows start crossing |
+| the reconstruction is a flow, and the gate on it | what they owe you is the thing itself, and a missing edge names the slice they didn't read |
+| a probe moved the structure | show the moved structure, not a paragraph about the change |
+| the horizon check is structural | the reconstruction they owe you can *be* the surface |
+| they stall on a structural question, or say "hard to explain" | changing something is faster than typing, for them |
 
-| Moment | Instrument | Why |
-|---|---|---|
-| a question is about **shape** — what talks to what, ordering, what crosses a boundary — and the text form needs more than ~6 nodes | board | `A --> B` stops being readable exactly when the arrows start crossing |
-| the reconstruction is a flow, and the gate on it | board | what they owe you *is* a drawing, and a missing arrow names the slice they didn't read |
-| they're answering a structural question and stall, or say "hard to explain" | board | drawing is faster than typing, for them |
-| a probe changed the structure | board | show it as a diff on the board, not as a paragraph about the change |
-| the horizon check is structural | board | the reconstruction they owe you can *be* the board |
-| **the need, or a row, is about a visible surface** — a card, a screen, a layout, what goes where on it | **prototype** | nobody has a preference about a surface they have not seen, and prose about one reads like agreement without being any |
-
-That last row is the one that gets missed, because a layout question does not
-look like a shape question — nothing is crossing a boundary, so none of the
-board moments match and the surface gets settled in sentences. An effort once
-described its main card as *"one row — text left, a 150px radar right, needs
-underneath"*, revised it three times, and never once put a picture in front of
-the user; the user eventually asked for the prototype themselves. If the thing
-has a visible surface, the reconstruction includes **looking at it**, and the
-row that changes it is settled by seeing it, not by describing it.
-
-The prototype is not a second board. It is the probe's micro-world
-([cookbooks/triage.md](cookbooks/triage.md) § layouts): one HTML file, the
-effort's real data, the variants side by side, and `open` it.
+The first row is the one that gets missed, because a layout question does not
+feel like a question at all — nothing is crossing a boundary, so it gets settled
+in sentences. An effort once described its main card as *"one row — text left, a
+150px radar right, needs underneath"*, revised it three times, and never once put
+a picture in front of the user; the user eventually asked for it themselves. If
+the thing has a visible surface, the reconstruction includes **looking at it**,
+and the row that changes it is settled by seeing it.
 
 Offer, never open. Never wait for them to look, never answer with "see the
-board", and never let a board be the only place something is said. The board is
-one board per effort — that *is* the general view, so there is no second one to
-build.
+page", and never let a surface be the only place something is said.
 
-If they take it, it is live from that moment: what they draw reaches you three
-seconds after they stop, and what you add reaches their open tab. Still don't
-wait on it — they may draw nothing, and the conversation carries on regardless.
+A surface is bounded by construction: they can only change what you built a
+control for. So build the control for the thing the decision turns on, and ask
+in the chat about everything else.
 
 ## Commands
 
@@ -137,37 +125,35 @@ The skill picks recipes; it never improvises shell. Each is one node script —
 | `write <path> …` | `node scripts/write.mjs` | the only way an artifact exists — body on stdin, `touched:` stamped here |
 | `check [effort]` | `node scripts/check.mjs` | what is unfinished, before the pointer moves or a plan lands |
 | `spike` / `spikes` / `burn` | `node scripts/spike.mjs …` | open a quarantined spike, list what's standing, delete one whose finding landed |
-| `board <file>` | `node scripts/board-serve.mjs` | Excalidraw on localhost:3777, autosaving, two-way |
-| `add '<json>'` | `node scripts/board-add.mjs --json` | append boxes/arrows/frames, bound correctly |
-| `box` / `arrow` / `frame` | `node scripts/board-add.mjs …` | one element at a time |
-| `ids` | `node scripts/board-add.mjs --list` | what's on the board, mine vs theirs |
+| `page <file>` | `node scripts/page-serve.mjs` | serve one micro-world on localhost:3778, two-way |
+| `shot <file>` | `node scripts/shot.mjs` | render a page to PNG — never offer one you haven't seen |
 
 ```
 alias sight='just --justfile <this skill>/justfile --working-directory .'
 ```
 
-`board` is never run as a plain background command — always under `Monitor`,
+`page` is never run as a plain background command — always under `Monitor`,
 `persistent: true`. Its stdout is a change feed, not a log: three seconds after
-they stop drawing, one block arrives naming what changed. Serving a board
-without watching it makes it one-way, and wastes the thing they drew.
+they stop, one block arrives naming what changed. Serving a page without
+watching it makes it one-way, and wastes what they did to it.
 
 ```
-you  sight add …  ──→ file ──→ their open tab updates, mid-drag and all
-they draw         ──→ file ──→ 3s quiet ──→ "board: 2 changes …" in your chat
+you   write the file ──→ sight page ──→ they open it
+they  change something ──→ 3s quiet ──→ "page: 3 changes …" in your chat
 ```
 
 When a block arrives, mid-row and unloaded cookbook notwithstanding:
 
-| The drawing | You |
+| The change | You |
 |---|---|
-| contradicts the reconstruction | say so in one line — the drawing is authoritative for structure |
+| contradicts the reconstruction | say so in one line — what they did outranks what you wrote |
 | contradicts the row you're on | say so in one line — it may end the probe early |
 | contradicts a landed finding | reopen that row on the map |
-| a `?`, or a scribble you can't read | onto the map, not into this turn |
+| a value you didn't expect them to touch | that's the finding — ask what made them change it |
 | anything else | one line of ack |
 
-Never answer a drawing with a redraw. Fuller mechanics:
-[cookbooks/board.md](cookbooks/board.md).
+Never answer a change block by rebuilding the page. Fuller mechanics:
+[cookbooks/surface.md](cookbooks/surface.md).
 
 ## Invariants
 
@@ -321,10 +307,12 @@ lines carry the context:
 +  write, invalidate cache
 ```
 
-This is the text twin of showing a probe's result as a board diff, and it is the
-form most turns want: neither a probe nor a new feature usually invents a shape,
-it moves one. Show the whole block instead only when most of it is new, when the
-omitted context would hide ownership or order, or when they need something
+This is the text twin of showing a probe's result on the surface it moved, and
+it is the form most turns want: neither a probe nor a new feature usually
+invents a shape, it moves one. Show the whole block instead when most of it is
+new, when three or more diffs have landed on this shape since it was last stated
+whole, when the omitted context would hide ownership or order, or when they need
+something
 copyable to write against.
 
 Rules:
@@ -336,9 +324,8 @@ Rules:
   on. Everything else is noise you are asking them to filter.
 - No preamble, no recap of what was just agreed.
 - Too dense for text — a layout, a state comparison, a side-by-side of two
-  designs — is one focused HTML file with the product's real labels and data,
-  then `open` it. Not a second board: when a board is live, structure lives
-  there.
+  designs — is a surface: one focused HTML file with the product's real labels
+  and data, served with `sight page` ([cookbooks/surface.md](cookbooks/surface.md)).
 
 Same for what you produce: `current-state.md`, `impact.md`, findings, ADRs, the
 plan's `## Decided` lines. Short, exemplified, skimmable — the same forms, on
@@ -354,7 +341,7 @@ is. So the session is not the unit of work. The map is.
 takes. It is the thing `.sight/<effort>/` is named for.
 
 ```
-effort    tenant-isolation        one destination, one MAP.md, one board
+effort    tenant-isolation        one destination, one MAP.md
   row     "schema or RLS?"        one question, one context, one finding
     probe p99 within 15%?         one timebox, one decision rule
 ```
@@ -382,8 +369,9 @@ Layout, or the equivalent on whatever tracker the repo uses:
   alternatives.md     approaches weighed, the pick, what the pick costs
   q/<nn>-<slug>.md    one file per open question, self-contained
   findings/<nn>.md    the 4-liner /probe returns, written the moment it ends
-  probes/<nn>-<slug>/ excluded spike code, burned once the finding lands
-  board.excalidraw    optional, one per effort
+  probes/<nn>-<slug>/ excluded spike code and its surfaces, burned once the
+                      finding lands
+  *.state.json        what the user did to a surface — beside the page it belongs to
 ```
 
 ### What lives where, and for how long
@@ -417,8 +405,6 @@ sight burn --all
 the repo's tracked ignore file. It refuses without a rule, because `/probe`
 does. `burn` refuses while the finding is missing, and `resume` names every
 spike still standing.
-
-The board adds nothing either: the excalidraw it serves ships with the skill.
 
 **MAP.md** stays under roughly 60 lines whatever the size of the effort, because
 every resumed session reads it in full. It holds: the destination, the horizon,
@@ -511,11 +497,10 @@ turn the session dies on.
 3. **Run the finding past every open DEFER row** — dead, awake, cheap. A row
    this finding answered sideways is closed here or it lies for weeks.
 4. Land the ADR or glossary change if the finding earned one.
-5. **Show what the finding changed, in the instrument it belongs to** — the
-   board if it moved the structure, the prototype if it settled a surface. One
-   line, then carry on. This is the trigger that fires most and gets skipped
-   most: the table above is read once at load, and by the time a probe
-   reclassifies a thing you are six rows deep and drawing nothing. *Moved the
+5. **Show what the finding changed on the surface it belongs to.** One line,
+   then carry on. This is the trigger that fires most and gets skipped most:
+   the table above is read once at load, and by the time a probe reclassifies a
+   thing you are six rows deep with nothing on screen. Reading it as *moved the
    structure* alone is what let a whole run of card-layout rows past it — they
    moved nothing structural, and were written up in prose every time.
 6. Tell the user the context is now safe to clear.
@@ -613,8 +598,9 @@ It prints MAP.md, whatever the pointer names — the reading in progress or the
 current row — what moved in the repo since that file was `touched:`, and one
 `Decides:` line per finding. That output is the whole working set. Read nothing
 else — not the finished question files, not the old probe dirs. One exception,
-and `resume` names it when it applies: a board file is a first-class input, read
-before MAP.md. If you need what a closed row concluded, its `Decides:` line is
+and `resume` names them when they apply: a surface's `*.state.json` is a
+first-class input, read before MAP.md, because it is the last thing the user
+said and it outranks the map. If you need what a closed row concluded, its `Decides:` line is
 already in front of you.
 
 Then, before any work: **the repo may have moved under this.** Commits in the
@@ -644,8 +630,10 @@ layered, so plan in layers.
 - Settling a visible surface in sentences. *"One row — text left, a 150px radar
   right, needs underneath"* is not a design the user agreed to; it is a design
   they could not see well enough to disagree with.
-- Waiting to be asked for a board or a prototype. They will not ask. An effort
-  ran twenty-nine findings, several of them layouts, and opened neither.
+- Waiting to be asked for a surface. They will not ask. An effort ran
+  twenty-nine findings, several of them layouts, and opened none.
+- Offering a page you have not rendered and looked at. One went to the user as
+  seven empty rectangles.
 - Citing without quoting. `[source: auth.ts]` reads identically whether it was
   read or invented.
 - Re-running an interview that already happened. It did that better; take its

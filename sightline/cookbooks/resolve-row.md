@@ -55,7 +55,7 @@ writing it up:
 | The row was about | You end with |
 |---|---|
 | a visible surface | the micro-world open in their browser, and their pick |
-| structure the probe moved | a diff on the board, not a paragraph about the change |
+| structure the probe moved | the moved structure on the surface, not a paragraph about the change |
 | anything else | the finding, in the forms from `SKILL.md` § how to talk |
 
 A surface row written up in prose is the failure this exists to stop. The
