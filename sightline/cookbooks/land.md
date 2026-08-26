@@ -35,6 +35,20 @@ Choosing it:
 - a signature, a type, a schema, a state machine — something that is right or
   wrong. Never a summary, never "explain the approach"
 - minutes, not a session
+- **phrased in their words.** The ask names things from the product and the
+  repo, and every category it asks them to sort by is one they have used. A
+  gate written in vocabulary you coined for the occasion tests your phrasing,
+  not their understanding:
+
+  ```
+  ✗  for each of these, say STORED or DERIVED
+  ✓  which of these does the app work out each time it draws a card, and
+     which does it look up?
+  ```
+
+  If the artifact cannot be asked for in words they already hold, that is worth
+  knowing before the gate: it means a decision on the map was made in a
+  vocabulary they never got (`SKILL.md` § Ground every term).
 
 When the artifact is a **shape** rather than a signature — what calls what, what
 crosses which boundary, which thing owns the write — put a surface up and let
@@ -96,6 +110,9 @@ maintained, and won't be. It has one consumer — the handoff — and it dies af
   break. If nothing breaks, it can rot without anyone noticing, and it wasn't
   worth keeping.
 - Terms the probe sharpened go in the glossary the same session they resolve.
+- Everything landing in the repo follows the map's `## Conventions` — the doc
+  language among them. A standing instruction given three sessions ago is the
+  one that gets broken, which is why it is on the map and not in memory.
 
 Then `sight spikes` must come back empty. Anything still standing is a probe
 whose finding never landed — read `RULE.md` and either write the finding or

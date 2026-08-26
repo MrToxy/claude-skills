@@ -167,6 +167,9 @@ Never answer a change block by rebuilding the page. Fuller mechanics:
    a shrug, a "probably", a restatement of your own suggestion, or an instant
    yes to your recommendation, stop collecting it. Re-put it as a scenario;
    if that still draws a shrug, it's a probe, not an answer — onto the map.
+   *"What do you mean?"* is not on that list. It says the question was
+   unreadable, not the answer unknowable — the fix is invariant 9, and demoting
+   the row instead buries a question they could have answered.
 4. **Never plan past the horizon.** The horizon is the first point where
    building will teach you something that changes everything after it. Beyond
    it, write named unknowns, not steps.
@@ -179,6 +182,10 @@ Never answer a change block by rebuilding the page. Fuller mechanics:
    back — or the system it rests on — it isn't made yet, however good it is.
 8. **The context window is not the store.** Anything that matters is on disk
    before the turn ends. Assume this session dies without warning.
+9. **A term you can't ground is a label, not a finding.** Before a word you
+   coined or imported goes into a question, be able to produce two real
+   instances that differ and one the word excludes. If you can't, you don't
+   have a finding — you have a name, and every claim resting on it is unchecked.
 
 ## How to talk during a session
 
@@ -190,6 +197,65 @@ explaining a shape is strictly worse than the shape.
 | "the retry policy backs off exponentially" | `1s, 2s, 4s, 8s, give up` |
 | a paragraph on the tradeoff | table, two columns, one row per option |
 | "consider whether X should own Y" | the two type signatures, pick one |
+
+### Ground every term, in the same message
+
+The rule below is about your own machinery. This one is about the project's
+vocabulary, and it is the failure that fires most: a word you coined or lifted
+from a glossary, used in the exact position the decision turns on, never
+defined anywhere they would see it. One effort ran five — `need`, *the group we
+score*, *brand quality*, STORED/DERIVED, *a boolean over those tag fields*.
+
+```
+detect   "what do you mean?" · "I don't understand the question"
+         they answer a different question, or ask which specific X you meant
+```
+
+Not a shrug. A shrug says they can't know; this says they can't read it. Never
+re-put the same question in the same register — that burned two turns before
+anything moved.
+
+**The test, before a word goes into a question:** two real instances that
+differ, and one the word excludes — objects from their system, real values.
+
+```
+✗  for each of these, say STORED or DERIVED:
+     … whether that park counts as green …
+
+✓  way/1341038877   25m   leisure=garden      access=—
+   way/1053822490   93m   leisure=playground  access=yes
+   the first is someone's back garden. Which of those two should count?
+```
+
+**Define a term by who acts on it**, never by its role in a formula. *"A need
+is the group we score"* is unfalsifiable from outside the formula. *"A need is
+what you tick when setting up the journey; a category is what the map data
+tagged the building"* is checkable against their own use of the product.
+
+**Ask about consequence, not mechanism.** If the question contains *column,
+stored, computed, derived, boolean, field*, it is written in your frame:
+
+```
+✗  is that true/false read from a column, or computed from the stored tags?
+✓  you want to count only green space you could walk into. Nothing in the data
+   says "public". What would you go on?
+✓  six months in, that rule turns out too strict. Do you re-download 1294
+   polygons per house?
+```
+
+Both answered first time, and the mechanism fell out of the answers instead of
+being the price of giving one.
+
+**This catches errors, not just confusion.** *Brand quality* was named as a cost
+on one side of a fork; writing it out showed brand scaling was orthogonal to
+that choice and the fork was wrong. Compressed vocabulary had let a dependency
+be asserted that did not exist. A term you cannot expand on demand hides what
+you built on it.
+
+Terms they have actually been shown live in MAP.md under `## Terms`, one line
+each carrying the grounding they saw. A word not on that list is unglossed in
+front of them, whatever a glossary file says. Past about ten lines, the effort
+has a vocabulary problem rather than a bookkeeping one.
 
 ### Never make them learn your filing system
 
@@ -406,11 +472,25 @@ the repo's tracked ignore file. It refuses without a rule, because `/probe`
 does. `burn` refuses while the finding is missing, and `resume` names every
 spike still standing.
 
-**MAP.md** stays under roughly 60 lines whatever the size of the effort, because
+**MAP.md** stays under roughly 70 lines whatever the size of the effort, because
 every resumed session reads it in full. It holds: the destination, the horizon,
-the triage table with a one-line status per row, and a pointer to the current
-work. It never restates a finding or a flow — it links. If the map is growing,
-you're storing in it.
+the triage table with a one-line status per row, a pointer to the current work,
+and two short sections that exist because a context reset forgets them:
+
+```
+## Terms          one line per term the user has been shown, with the grounding
+                  they saw. `none` is a real answer. A word not here is
+                  unglossed in front of them, whatever a glossary file says
+## Conventions    the standing instructions this effort keeps — what language
+                  the docs are written in, what the repo already does. `none`
+                  is a real answer
+```
+
+Both are there because they decay silently: a term glossed once, days ago, in a
+file the user had no reason to open reads as shared vocabulary forever, and a
+standing instruction given in one session is gone by the third. Everything else
+in the map links rather than restates. If the map is growing, you're storing
+in it.
 
 **Question files** carry everything needed to work that row cold: the question,
 why it's open, what the reading already ruled out, the probe plan, the timebox.
@@ -496,7 +576,9 @@ turn the session dies on.
    on every row you looked at — including ones you left open.
 3. **Run the finding past every open DEFER row** — dead, awake, cheap. A row
    this finding answered sideways is closed here or it lies for weeks.
-4. Land the ADR or glossary change if the finding earned one.
+4. Land the ADR or glossary change if the finding earned one — and any term you
+   put in front of the user this row goes on the map under `## Terms`, with the
+   grounding they actually saw. Not the definition you hold; the one they read.
 5. **Show what the finding changed on the surface it belongs to.** One line,
    then carry on. This is the trigger that fires most and gets skipped most:
    the table above is read once at load, and by the time a probe reclassifies a
@@ -547,11 +629,19 @@ This works the same on a whole-change **approach** as on a single decision's
 [cookbooks/triage.md](cookbooks/triage.md) § scenarios.
 
 ```
-detect   instant yes, a shrug, a stall
-reframe  the same question as a scenario, symmetric, tech unnamed
-         they pick and can say what it costs   → the answer stands
-         still a shrug                         → PROBE, onto the map
+detect   instant yes, a shrug, a stall            → they can't judge it
+         "what do you mean?", a different question  → they can't read it
+
+reframe  can't judge  the same question as a scenario, symmetric, tech unnamed
+                      they pick and can say what it costs → the answer stands
+                      still a shrug                       → PROBE, onto the map
+         can't read   two real instances and the consequence
+                      (§ Ground every term). Never a probe — the row is fine
 ```
+
+Routing the second to a probe is the expensive mistake: it files a question the
+user could have answered as one nobody can, and the map then reports fog that
+was only ever yours.
 
 This is not the quiz `land.md` rejects. A quiz tests recognition after a
 decision exists; a scenario is what makes the decision answerable before it
@@ -634,6 +724,9 @@ layered, so plan in layers.
   twenty-nine findings, several of them layouts, and opened none.
 - Offering a page you have not rendered and looked at. One went to the user as
   seven empty rectangles.
+- Asking a question in a word you coined. It reads like a question and collects
+  a guess, and while the word is doing the work you cannot see what you have
+  built on it.
 - Citing without quoting. `[source: auth.ts]` reads identically whether it was
   read or invented.
 - Re-running an interview that already happened. It did that better; take its
