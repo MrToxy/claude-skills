@@ -53,7 +53,7 @@ that has real `docs/adr/` + `docs/prds/` (e.g. `credito-habitacao-journey`).
 ### C — Decision Capture supersede path
 - **Setup**: an Accepted ADR the interview will contradict.
 - **Action**: give an answer that contradicts that ADR.
-- **Expected**: `[ADR Conflict → Decision Capture]` fires with **(b) Supersede** recommended; choosing
+- **Expected**: `[ADR Conflict → Decision Capture]` fires with **(b) Replace** recommended; choosing
   it writes `docs/adr/NNNN-*.md` with `status: Proposed` and a `Supersedes ADR-NNNN` line.
 - **PASS**: new Proposed ADR written; the old ADR file is byte-for-byte unchanged.
 

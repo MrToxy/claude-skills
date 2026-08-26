@@ -135,14 +135,14 @@ file tree is the ownership. Never a paragraph about how three modules relate.
 Then gate it, before Fit. The user has to hold the system or they cannot judge
 where the new thing goes.
 
-**When the flow is structural, offer the board first.** What they owe you here
-*is* a drawing, so this is the cheapest moment in the whole effort to open one —
-and the moment most often missed, because the gate reads like a question and
-questions get typed. Offer it, don't wait for it.
+**When the flow is structural, offer a surface first.** What they owe you here
+*is* the shape, so this is the cheapest moment in the whole effort to put one on
+screen — and the moment most often missed, because the gate reads like a question
+and questions get typed. Offer it, don't wait for it.
 
-**Let them pick the medium.** A drawing is right or wrong the same way a type
-is, and a missing arrow names the exact thing they didn't read — but a typed
-answer is not a worse answer:
+**Let them pick the medium.** Correcting the shape is right or wrong the same way
+a type is, and a missing edge names the exact thing they didn't read — but a
+typed answer is not a worse answer:
 
 ```
 "Before I say where this lands — draw or write the path an order takes

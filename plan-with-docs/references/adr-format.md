@@ -104,6 +104,17 @@ plan if an executor still needs them):
 sentence names a count, a current file/feature, a consumer, where a value came from, or a
 product-wide given — cut it or move it to the plan.
 
+**A rejected alternative is not provenance — but it belongs in Consequences, not Context.**
+The warning is worth keeping: someone will propose that alternative again. Written into Context
+it dates the document, because a future reader must first work out whether the rejected thing
+still exists before they can read past it. *"A fitted constant P ∈ [10,20] was tried and tuned
+away"* in Context sends the reader looking for P. The same warning under Consequences — *"a
+fitted per-house constant reintroduces tuning that the fixed scale exists to avoid"* — stays
+true whether or not anyone ever built it.
+
+Context holds the constraint and the single piece of evidence that makes the decision necessary.
+Everything about the roads not taken goes below.
+
 ---
 
 ## When to write an ADR (3-condition test)

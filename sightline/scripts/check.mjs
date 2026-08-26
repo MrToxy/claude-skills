@@ -55,6 +55,27 @@ if (impact) {
   }
 }
 
+// ── the two sections that decay in silence ──────────────────────────────────
+// A term glossed once, days ago, in a file the user had no reason to open reads
+// as shared vocabulary forever; a standing instruction given in one session is
+// gone by the third. Neither leaves a trace when it rots, so both are gated on
+// existing. Empty is the real failure mode, same as `## Moves` — `none` is a
+// real answer and takes one word.
+for (const h of ['Terms', 'Conventions']) {
+  const after = map.split(new RegExp(`^##\\s*${h}\\s*$`, 'm'))[1];
+  if (after === undefined) {
+    fail('map', `MAP.md has no \`## ${h}\` section`,
+      h === 'Terms'
+        ? 'one line per term the user has been shown, with the grounding they saw — or `none`'
+        : 'the standing instructions this effort keeps — doc language, repo shape — or `none`');
+  } else if (!after.split(/^##\s/m)[0].trim()) {
+    fail('map', `MAP.md has \`## ${h}\` with nothing under it`,
+      h === 'Terms'
+        ? 'a word not listed here is unglossed in front of them, whatever a glossary says'
+        : 'write `none` if the effort truly keeps no standing instruction');
+  }
+}
+
 // ── the rows ────────────────────────────────────────────────────────────────
 // Same row-reading as `resume`: a grep, not a parser. Real maps put the class
 // in whichever column the effort felt like.

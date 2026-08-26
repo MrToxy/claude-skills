@@ -20,11 +20,21 @@ const git = gitIn(dirname(sight));
 
 const map = await readFile(join(dir, 'MAP.md'), 'utf8').catch(() => die(`no MAP.md in ${dir}`));
 console.log(`effort: ${effort}   (${dir})`);
-// A board is the one thing outside this output that a fresh context must read.
-const hasBoard = await access(join(dir, 'board.excalidraw')).then(() => true, () => false);
-if (hasBoard) {
-  console.log(rule('BOARD') + 'board.excalidraw exists — read it before anything else '
-    + '(cookbooks/board.md). It is the most recent thing the user said.');
+// A micro-world the user has touched is the one thing outside this output that a
+// fresh context must read: its state file is literally the last thing they said.
+const surfaces = [];
+for (const [d, prefix] of [[dir, ''], [join(dir, 'probes'), 'probes/']]) {
+  for (const f of await readdir(d).catch(() => [])) {
+    if (f.endsWith('.state.json')) surfaces.push(prefix + f);
+    else for (const g of await readdir(join(d, f)).catch(() => [])) {
+      if (g.endsWith('.state.json')) surfaces.push(`${prefix}${f}/${g}`);
+    }
+  }
+}
+if (surfaces.length) {
+  console.log(rule('SURFACES') + surfaces.map((f) => `  ${f}`).join('\n')
+    + '\n\nRead these before anything else — each is what the user last did to a'
+    + '\nmicro-world, and it outranks whatever the map says about that row.');
 }
 
 console.log(rule('MAP') + map.trim());
@@ -150,5 +160,5 @@ try {
   if (spikes && !spikes.startsWith('no spikes')) console.log(rule('SPIKES — still on disk') + spikes);
 } catch {}
 
-console.log(`\n${'─'.repeat(62)}\nRead nothing else${hasBoard ? ' but the board' : ''}. `
+console.log(`\n${'─'.repeat(62)}\nRead nothing else${surfaces.length ? ' but the surfaces above' : ''}. `
   + 'Closed rows are closed; findings are the compression.');

@@ -95,22 +95,42 @@ Read `references/interview-guide.md` for the full protocol. Summary:
    - **Glossary challenge.** When the user's term conflicts with `CONTEXT.md`, surface immediately: *"Your glossary defines 'cancellation' as X, but you seem to mean Y — which is it?"*
    - **Inline CONTEXT.md updates.** When a new domain term resolves during the interview, append it to `CONTEXT.md` using `references/context-format.md` structure. Don't batch — capture as it happens. Only domain-meaningful terms; no implementation details.
    - **Decision Capture (new ADR vs supersede vs skip).** When a surfaced architectural decision passes the **3-condition test** — (1) *hard to reverse*, (2) *surprising without context*, (3) *result of a real trade-off* — do not draft silently; ask the user how to record it. If any condition is missing, skip the ADR (cite the existing pattern/ADR in the plan instead).
+     **Lead with the trade, as a table.** The user is authorising a durable record;
+     they cannot do that without a compact statement of what it costs against what
+     they had. One row per property that moves, old against new, then one sentence
+     naming which row is the actual cost. Never prose — a cost spread across a
+     paragraph is a cost nobody read.
+
      ```
+     | | before | after |
+     |---|---|---|
+     | substitution | partial, across categories | none |
+     | picker size | 14,000 rows | 12 |
+     | constants we own | 2 | 1 |
+
+     The cost is the first row: a shop that half-satisfies a need now counts for nothing.
+
      [Decision Capture]
-     This decision — "<one-line>" — is architecturally significant (passes the 3-condition test). How should we record it?
-       a) New ADR — no Accepted ADR covers this area. I'll draft docs/adr/NNNN-<title>.md as Proposed.
-       b) Supersedes ADR-<NNNN> (<title>) — this changes an accepted decision. I'll draft a new Proposed ADR stating "Supersedes ADR-<NNNN>"; the old ADR is left untouched until you accept the new one.
-       c) Don't capture — follows an existing pattern / not ADR-worthy.
+     This decision — "<one-line>" — is architecturally significant. How should we record it?
+       a) Record it as new — nothing already decided covers this area.
+       b) Replace "<title of the accepted decision>" — this changes a decision already
+          made. The old record stays as it is until you accept the new one.
+       c) Don't record it — it follows a pattern we already have.
 
      My recommendation: <a|b|c, with reason>.
      ```
+
+     No file paths and no ADR numbers in the prompt itself — those are how *you*
+     find the record again, and putting them in front of the user is a lookup you
+     are charging them for. Name a decision by its title.
      - Recommend **(a)** when no Accepted ADR covers the area; **(b)** when the decision contradicts/replaces an Accepted ADR; **(c)** when it merely follows an established pattern.
      - On **(a)** or **(b)**: write `docs/adr/NNNN-<kebab-title>.md` with `status: Proposed` (project's `docs/adr/README.md` format if present, else `references/adr-format.md`). Keep the body to durable decisions only — exclude ephemeral inventory, consumers/callers, provenance/process, universal baselines, and other projects' internals (see *What to exclude from the body* in `references/adr-format.md`). For (b), the body explains why the prior decision no longer holds and includes a `Supersedes ADR-<NNNN>` line. **Never set `status: Accepted`. Never edit the old ADR** — the user flips the old ADR to `Superseded by NNNN` on acceptance, outside this skill. Resume citing the new Proposed ADR.
      - **ADR conflict is a trigger for this prompt.** If a user's answer directly contradicts an Accepted ADR, surface it and route straight into `[Decision Capture]` with **(b) preselected**:
        ```
        [ADR Conflict → Decision Capture]
-       Your answer ("<quote>") conflicts with ADR <NNNN> — <title>: "<one-line summary>".
-       This changes an accepted decision, so (b) Supersede applies — unless you'd rather honor the ADR (a) or argue it's not a conflict (c).
+       Your answer ("<quote>") conflicts with a decision already made — "<title>": "<one-line summary>".
+       This changes it, so (b) Replace applies — unless you'd rather keep the existing decision (a)
+       or argue it isn't a conflict (c).
        ```
 
 5. **Terminate the interview** when all branches are resolved OR the user signals "move on", "enough", "done", "skip", "proceed".

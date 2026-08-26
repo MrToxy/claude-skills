@@ -177,6 +177,22 @@ micro-world**, not a description of one.
 
 Self-contained: no CDN, no build step, opens from `file://`.
 
+**Under `sightline`, it is two-way.** Serve it with `sight page <file.html>` and
+the page reports what they changed:
+
+```
+sight.state(obj)   every handler, and once on load — that opening push is the
+                   baseline later changes are measured against
+```
+
+Three seconds after they stop, one block naming what moved arrives in the
+caller's chat. What they changed is the finding; what they said while changing
+it is usually the real constraint.
+
+**Render it and look at it before you offer it** — `sight shot <file.html>`
+writes a PNG beside the page. A layout that collapsed and a control that never
+painted are invisible in the source.
+
 Faithful in exactly **one** dimension: the one the rule reads. Everything else
 is fake on purpose — no auth, no real styling, no persistence, wrong data
 volumes. Declare it next to the result, so nobody reads the lie as a finding:

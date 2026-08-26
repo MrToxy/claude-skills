@@ -4,8 +4,9 @@ You have `current-state.md`, `impact.md`, `alternatives.md`, and a list of
 questions reading could not close — every `(unknown)` in those three files, plus
 the approach pick if it demoted to a probe.
 
-Classify them. Ends with a MAP.md, one question file per open row, and a
-pointer. Then `cookbooks/resolve-row.md`, one row per context.
+Classify them. Ends with a MAP.md — including its `## Terms` and `## Conventions`
+sections, `none` being a real answer for either — one question file per open row,
+and a pointer. Then `cookbooks/resolve-row.md`, one row per context.
 
 What you write has to be machine-readable — `sight resume` parses it:
 
@@ -63,8 +64,8 @@ Render one table and nothing else:
     resolved in sentences anyway because nobody said *"want to look at it?"*.
     Their pick is the finding. Write down what they picked *and* what they said
     while picking — that is usually the real constraint.
-  - **A shape question over ~6 nodes is asked on the board, not in ASCII.**
-    Same reason, other instrument (`SKILL.md` § When to offer a board).
+  - **A shape question over ~6 nodes is asked on a surface, not in ASCII.**
+    Same reason, same instrument (`cookbooks/surface.md`).
 - **When / who notices** — now, or the trigger that will force it **and the
   thing that will see it fire**. A trigger with no owner is not a trigger, it's
   a wish: re-read every session, acting only when a human happens to look.
@@ -101,7 +102,13 @@ PROBE that they move to DEFER tells you the fog was never load-bearing.
 Then, in the same breath, **put every ASK row to them as one batch** — four at a
 time, each with your recommended answer, and none of them carrying a row number
 or a path (`SKILL.md` § Never make them learn your filing system). The row is
-how you find the question again; it is not the question. They're already looking at the table;
+how you find the question again; it is not the question.
+
+Every word in those four questions is either one they already read in the
+product or the repo, or grounded right there by two real instances (`SKILL.md`
+§ Ground every term). A batch is where this slips hardest: four questions
+composed at once, in your own head, in the vocabulary the reading left you
+with. Any term you use here also belongs on the map under `## Terms`. They're already looking at the table;
 that is the cheapest moment they will ever have to answer. Do not carry an ASK
 into the probe work, and do not open a later session to ask one.
 
@@ -123,6 +130,11 @@ A recommendation costs nothing to accept, and accepting it teaches nothing. When
 the options differ in ways they have no vocabulary for, or they stall, or they
 take your recommendation instantly, put the same question as two everyday
 situations and let them choose between consequences instead of between names.
+
+First rule out the cheaper failure. If they said *"what do you mean?"* or asked
+which specific thing you meant, the question was unreadable, not unjudgeable —
+reground the words and ask it again (`SKILL.md` § Ground every term). A scenario
+built on a term they never held just moves the confusion somewhere prettier.
 
 Works the same on a whole-change **approach** as on a single decision's
 **options**:

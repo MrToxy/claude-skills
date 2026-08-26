@@ -25,31 +25,15 @@ write +args:
 check effort="":
     @node "{{sl}}/check.mjs" {{effort}}
 
-# open the board — localhost:3777, autosaves, and prints what they draw.
+# serve one micro-world and hear what they do to it — localhost:3778, two-way.
 # run it under Monitor (persistent): stdout is the change feed, not a log.
-board file=".sight/board.excalidraw":
-    @node "{{sl}}/board-serve.mjs" "{{file}}"
+page file:
+    @node "{{sl}}/page-serve.mjs" "{{file}}"
 
-# every id on the board, mine (sl-) vs theirs
-ids:
-    @node "{{sl}}/board-add.mjs" --list
-
-# add a box:  sight box "Queue" --at 0,0
-box +args:
-    @node "{{sl}}/board-add.mjs" box {{args}}
-
-# add an arrow between two boxes, by label or id:  sight arrow Queue Worker --label events
-arrow from to *args:
-    @node "{{sl}}/board-add.mjs" arrow "{{from}}" "{{to}}" {{args}}
-
-# frame a horizon around existing boxes:  sight frame "07 — tenant isolation" Queue,Worker
-frame name contains="":
-    @node "{{sl}}/board-add.mjs" frame "{{name}}" --contains "{{contains}}"
-
-# a whole flow in one call — the shape the agent should use
-#   sight add '[{"box":"Queue","at":[0,0]},{"box":"Worker"},{"arrow":["Queue","Worker"]}]'
-add json:
-    @node "{{sl}}/board-add.mjs" --json '{{json}}'
+# render a page to PNG and look at it. never offer a surface you have not seen
+#   sight shot .sight/<effort>/probes/07/schema.html
+shot target out="":
+    @node "{{sl}}/shot.mjs" "{{target}}" {{out}}
 
 # open a quarantined spike dir — refuses without the rule that would end it
 #   sight spike 07-transit-api "p99 < 40ms over 500 conns → LISTEN/NOTIFY; any drop → outbox"

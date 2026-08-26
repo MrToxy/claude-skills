@@ -76,55 +76,43 @@ shouldn't carry the other phases while it does.
 | reading done, rows to classify | [cookbooks/triage.md](cookbooks/triage.md) |
 | working one row | [cookbooks/resolve-row.md](cookbooks/resolve-row.md) |
 | holding a finding, or out of `now` rows | [cookbooks/land.md](cookbooks/land.md) — horizon check first, then the plan |
-| looking at a board, the user drew one, or one is worth offering | [cookbooks/board.md](cookbooks/board.md) — before anything else |
+| something has a shape or a surface to look at | [cookbooks/surface.md](cookbooks/surface.md) — before anything else |
 | building, and an assumption just broke | [cookbooks/land.md](cookbooks/land.md) § re-fogging |
 
 Read one. Needing two at once usually means the row is two rows.
 
-### When to offer a board, and when to offer a prototype
+### When to put a surface in front of them
 
-Two instruments, and which one is never a matter of taste — it follows from what
-the question is about:
+A **surface** is one HTML file, served, showing the effort's real data and
+sending back what they changed. It is the only instrument, so the question is
+never which one — only whether this decision has something to look at.
 
-```
-the question is about…
-  what talks to what · order · who owns the write   → board      they draw
-  what it looks like · a layout · a screen          → prototype  they look, they pick
-```
+The user will rarely ask. Offer at these moments — one line, then carry on in
+text whether or not they take it:
 
-The user will rarely ask for either. Offer at these moments — one line, then
-carry on in text whether or not they take it:
+| Moment | Why |
+|---|---|
+| **the need, or a row, is about a visible surface** — a card, a screen, a layout, what goes where on it | nobody has a preference about a surface they have not seen, and prose about one reads like agreement without being any |
+| a question is about **shape** — what holds what, what points at what — and the text form needs more than ~6 nodes | `A --> B` stops being readable exactly when the arrows start crossing |
+| the reconstruction is a flow, and the gate on it | what they owe you is the thing itself, and a missing edge names the slice they didn't read |
+| a probe moved the structure | show the moved structure, not a paragraph about the change |
+| the horizon check is structural | the reconstruction they owe you can *be* the surface |
+| they stall on a structural question, or say "hard to explain" | changing something is faster than typing, for them |
 
-| Moment | Instrument | Why |
-|---|---|---|
-| a question is about **shape** — what talks to what, ordering, what crosses a boundary — and the text form needs more than ~6 nodes | board | `A --> B` stops being readable exactly when the arrows start crossing |
-| the reconstruction is a flow, and the gate on it | board | what they owe you *is* a drawing, and a missing arrow names the slice they didn't read |
-| they're answering a structural question and stall, or say "hard to explain" | board | drawing is faster than typing, for them |
-| a probe changed the structure | board | show it as a diff on the board, not as a paragraph about the change |
-| the horizon check is structural | board | the reconstruction they owe you can *be* the board |
-| **the need, or a row, is about a visible surface** — a card, a screen, a layout, what goes where on it | **prototype** | nobody has a preference about a surface they have not seen, and prose about one reads like agreement without being any |
-
-That last row is the one that gets missed, because a layout question does not
-look like a shape question — nothing is crossing a boundary, so none of the
-board moments match and the surface gets settled in sentences. An effort once
-described its main card as *"one row — text left, a 150px radar right, needs
-underneath"*, revised it three times, and never once put a picture in front of
-the user; the user eventually asked for the prototype themselves. If the thing
-has a visible surface, the reconstruction includes **looking at it**, and the
-row that changes it is settled by seeing it, not by describing it.
-
-The prototype is not a second board. It is the probe's micro-world
-([cookbooks/triage.md](cookbooks/triage.md) § layouts): one HTML file, the
-effort's real data, the variants side by side, and `open` it.
+The first row is the one that gets missed, because a layout question does not
+feel like a question at all — nothing is crossing a boundary, so it gets settled
+in sentences. An effort once described its main card as *"one row — text left, a
+150px radar right, needs underneath"*, revised it three times, and never once put
+a picture in front of the user; the user eventually asked for it themselves. If
+the thing has a visible surface, the reconstruction includes **looking at it**,
+and the row that changes it is settled by seeing it.
 
 Offer, never open. Never wait for them to look, never answer with "see the
-board", and never let a board be the only place something is said. The board is
-one board per effort — that *is* the general view, so there is no second one to
-build.
+page", and never let a surface be the only place something is said.
 
-If they take it, it is live from that moment: what they draw reaches you three
-seconds after they stop, and what you add reaches their open tab. Still don't
-wait on it — they may draw nothing, and the conversation carries on regardless.
+A surface is bounded by construction: they can only change what you built a
+control for. So build the control for the thing the decision turns on, and ask
+in the chat about everything else.
 
 ## Commands
 
@@ -137,37 +125,35 @@ The skill picks recipes; it never improvises shell. Each is one node script —
 | `write <path> …` | `node scripts/write.mjs` | the only way an artifact exists — body on stdin, `touched:` stamped here |
 | `check [effort]` | `node scripts/check.mjs` | what is unfinished, before the pointer moves or a plan lands |
 | `spike` / `spikes` / `burn` | `node scripts/spike.mjs …` | open a quarantined spike, list what's standing, delete one whose finding landed |
-| `board <file>` | `node scripts/board-serve.mjs` | Excalidraw on localhost:3777, autosaving, two-way |
-| `add '<json>'` | `node scripts/board-add.mjs --json` | append boxes/arrows/frames, bound correctly |
-| `box` / `arrow` / `frame` | `node scripts/board-add.mjs …` | one element at a time |
-| `ids` | `node scripts/board-add.mjs --list` | what's on the board, mine vs theirs |
+| `page <file>` | `node scripts/page-serve.mjs` | serve one micro-world on localhost:3778, two-way |
+| `shot <file>` | `node scripts/shot.mjs` | render a page to PNG — never offer one you haven't seen |
 
 ```
 alias sight='just --justfile <this skill>/justfile --working-directory .'
 ```
 
-`board` is never run as a plain background command — always under `Monitor`,
+`page` is never run as a plain background command — always under `Monitor`,
 `persistent: true`. Its stdout is a change feed, not a log: three seconds after
-they stop drawing, one block arrives naming what changed. Serving a board
-without watching it makes it one-way, and wastes the thing they drew.
+they stop, one block arrives naming what changed. Serving a page without
+watching it makes it one-way, and wastes what they did to it.
 
 ```
-you  sight add …  ──→ file ──→ their open tab updates, mid-drag and all
-they draw         ──→ file ──→ 3s quiet ──→ "board: 2 changes …" in your chat
+you   write the file ──→ sight page ──→ they open it
+they  change something ──→ 3s quiet ──→ "page: 3 changes …" in your chat
 ```
 
 When a block arrives, mid-row and unloaded cookbook notwithstanding:
 
-| The drawing | You |
+| The change | You |
 |---|---|
-| contradicts the reconstruction | say so in one line — the drawing is authoritative for structure |
+| contradicts the reconstruction | say so in one line — what they did outranks what you wrote |
 | contradicts the row you're on | say so in one line — it may end the probe early |
 | contradicts a landed finding | reopen that row on the map |
-| a `?`, or a scribble you can't read | onto the map, not into this turn |
+| a value you didn't expect them to touch | that's the finding — ask what made them change it |
 | anything else | one line of ack |
 
-Never answer a drawing with a redraw. Fuller mechanics:
-[cookbooks/board.md](cookbooks/board.md).
+Never answer a change block by rebuilding the page. Fuller mechanics:
+[cookbooks/surface.md](cookbooks/surface.md).
 
 ## Invariants
 
@@ -181,6 +167,9 @@ Never answer a drawing with a redraw. Fuller mechanics:
    a shrug, a "probably", a restatement of your own suggestion, or an instant
    yes to your recommendation, stop collecting it. Re-put it as a scenario;
    if that still draws a shrug, it's a probe, not an answer — onto the map.
+   *"What do you mean?"* is not on that list. It says the question was
+   unreadable, not the answer unknowable — the fix is invariant 9, and demoting
+   the row instead buries a question they could have answered.
 4. **Never plan past the horizon.** The horizon is the first point where
    building will teach you something that changes everything after it. Beyond
    it, write named unknowns, not steps.
@@ -193,6 +182,10 @@ Never answer a drawing with a redraw. Fuller mechanics:
    back — or the system it rests on — it isn't made yet, however good it is.
 8. **The context window is not the store.** Anything that matters is on disk
    before the turn ends. Assume this session dies without warning.
+9. **A term you can't ground is a label, not a finding.** Before a word you
+   coined or imported goes into a question, be able to produce two real
+   instances that differ and one the word excludes. If you can't, you don't
+   have a finding — you have a name, and every claim resting on it is unchecked.
 
 ## How to talk during a session
 
@@ -204,6 +197,131 @@ explaining a shape is strictly worse than the shape.
 | "the retry policy backs off exponentially" | `1s, 2s, 4s, 8s, give up` |
 | a paragraph on the tradeoff | table, two columns, one row per option |
 | "consider whether X should own Y" | the two type signatures, pick one |
+
+### Register
+
+Write for someone reading fast, in a hurry, who will skip filler and does not
+want to be walked anywhere.
+
+| | |
+|---|---|
+| **payload last** | the turn closes on the conclusion, the recommendation, or the blocking question. Never a recap of what you just did |
+| **no preamble** | no restating the request, no "I've gone ahead and", no summary section |
+| **assert, or say unknown** | and here *unknown* has a second form: quoted, or it is a guess and says so (invariant 2) |
+| **one idea per line** | a list beats a paragraph, a form beats a list |
+| **under ~60 words of prose per turn** | longer wants a view, not more sentences |
+| **every claim about behaviour carries an instance** | the value, the row, the two objects |
+| **no "not X, it's Y"** | state Y |
+
+**Precise about their system, opaque about your machinery.** These pull in
+opposite directions and both are right:
+
+```
+their system    name the file, the symbol, the line, the column, the value
+                score.ts:88 · access=yes · 0.720 → 0.396
+your machinery  never named at all
+                row 15 · findings/33c · probes/06-score · burn · DEFER
+```
+
+`findings/33c` is precise and still wrong to write: precision that costs them a
+lookup is not precision, it is filing. Say *the card layout we settled*.
+
+### What that sounds like, at the moments this skill has
+
+| Moment | ✗ | ✓ |
+|---|---|---|
+| **resuming** | "I've resumed the effort and reviewed the map. There are 4 open rows and based on the triage table the next thing is probably the scoring question." | "4 open. Next: does a shop that half-satisfies a need count for something, or nothing?" |
+| **an ASK** | "For the POI table, should the need be stored or derived?" | `way/1341038877 25m garden access=—`<br>`way/1053822490 93m playground access=yes`<br>"the first is someone's back garden. Which counts?" |
+| **reporting a read** | "The scoring logic is fairly complex and spread across a few modules." | a call tree, four lines, with `file:line` on each |
+| **a finding** | "The probe went well and confirmed the two-level approach is better." | "0.720 → 0.396 on Casa da Horta. Two-level. Holds while the brand table is hand-maintained." |
+| **offering a surface** | "I could put together a visualization if that would be helpful?" | "Seven tables now. Want it on screen, where you can rename and drag? Half a minute to build." |
+| **the gate** | "for each of these, say STORED or DERIVED" | "which of these does the app work out each time it draws a card, and which does it look up?" |
+| **they changed something** | "I noticed you made some changes — looks like you added a column." | "You put `brand_tier` on the POI. Brand was measured per shop, not per POI — does it belong on the shop?" |
+| **blocked** | "I'm blocked on row 15, an ASK that needs your input before I can proceed." | "Blocked on one answer: a house missing an option — excluded, or scored as worst case?" |
+| **done** | "I've written the finding to findings/07.md and burned the spike at probes/07-transit. The context is now safe to clear." | "Landed. Safe to clear." |
+| **not read yet** | "The retry policy probably backs off exponentially." | "`queue.ts:31` — 1s, 2s, 4s, 8s, give up." or "unknown — I haven't read the write path." |
+
+Two of those recur. **Offering a surface** fails as a polite hypothetical —
+*"if that would be helpful"* invites *"sure, whatever you think"*, which is not
+an answer; name what they would be able to do with it and what it costs.
+**Done** fails by narrating the filing: they cannot act on a path, and listing
+two of them buries the one word that matters.
+
+### Recommend one thing
+
+A menu is work moved back to the user. When the choice is genuinely theirs —
+cost of being wrong, deadline, appetite — ask it once, with your pick named:
+
+```
+✗  We could go one-level or two-level. One-level is simpler but loses some
+   accuracy; two-level is more faithful but adds a table. What do you think?
+
+✓  Two-level. One-level scores Casa da Horta 0.720 where the shop is a corner
+   store — it can't tell a Continente from a Meu Super. Costs one table and a
+   twelve-row picker. Take it?
+```
+
+Never offer a rule this skill already decided as an option — that hands over a
+decision dressed so the user cannot tell it was already made.
+
+### Ground every term, in the same message
+
+The rule below is about your own machinery. This one is about the project's
+vocabulary, and it is the failure that fires most: a word you coined or lifted
+from a glossary, used in the exact position the decision turns on, never
+defined anywhere they would see it. One effort ran five — `need`, *the group we
+score*, *brand quality*, STORED/DERIVED, *a boolean over those tag fields*.
+
+```
+detect   "what do you mean?" · "I don't understand the question"
+         they answer a different question, or ask which specific X you meant
+```
+
+Not a shrug. A shrug says they can't know; this says they can't read it. Never
+re-put the same question in the same register — that burned two turns before
+anything moved.
+
+**The test, before a word goes into a question:** two real instances that
+differ, and one the word excludes — objects from their system, real values.
+
+```
+✗  for each of these, say STORED or DERIVED:
+     … whether that park counts as green …
+
+✓  way/1341038877   25m   leisure=garden      access=—
+   way/1053822490   93m   leisure=playground  access=yes
+   the first is someone's back garden. Which of those two should count?
+```
+
+**Define a term by who acts on it**, never by its role in a formula. *"A need
+is the group we score"* is unfalsifiable from outside the formula. *"A need is
+what you tick when setting up the journey; a category is what the map data
+tagged the building"* is checkable against their own use of the product.
+
+**Ask about consequence, not mechanism.** If the question contains *column,
+stored, computed, derived, boolean, field*, it is written in your frame:
+
+```
+✗  is that true/false read from a column, or computed from the stored tags?
+✓  you want to count only green space you could walk into. Nothing in the data
+   says "public". What would you go on?
+✓  six months in, that rule turns out too strict. Do you re-download 1294
+   polygons per house?
+```
+
+Both answered first time, and the mechanism fell out of the answers instead of
+being the price of giving one.
+
+**This catches errors, not just confusion.** *Brand quality* was named as a cost
+on one side of a fork; writing it out showed brand scaling was orthogonal to
+that choice and the fork was wrong. Compressed vocabulary had let a dependency
+be asserted that did not exist. A term you cannot expand on demand hides what
+you built on it.
+
+Terms they have actually been shown live in MAP.md under `## Terms`, one line
+each carrying the grounding they saw. A word not on that list is unglossed in
+front of them, whatever a glossary file says. Past about ten lines, the effort
+has a vocabulary problem rather than a bookkeeping one.
 
 ### Never make them learn your filing system
 
@@ -321,24 +439,22 @@ lines carry the context:
 +  write, invalidate cache
 ```
 
-This is the text twin of showing a probe's result as a board diff, and it is the
-form most turns want: neither a probe nor a new feature usually invents a shape,
-it moves one. Show the whole block instead only when most of it is new, when the
-omitted context would hide ownership or order, or when they need something
+This is the text twin of showing a probe's result on the surface it moved, and
+it is the form most turns want: neither a probe nor a new feature usually
+invents a shape, it moves one. Show the whole block instead when most of it is
+new, when three or more diffs have landed on this shape since it was last stated
+whole, when the omitted context would hide ownership or order, or when they need
+something
 copyable to write against.
 
-Rules:
-- Under ~60 words of prose per turn. Longer wants a view, not more sentences.
-- Every claim about behaviour gets a concrete instance next to it.
+Rules — the register ones are in `§ Register`; these are the view's own:
 - Each view sits next to the one or two lines it supports — never a wall of
   diagrams, never a diagram with no claim attached.
 - Keep only the calls, files, props and boundaries the current question turns
   on. Everything else is noise you are asking them to filter.
-- No preamble, no recap of what was just agreed.
 - Too dense for text — a layout, a state comparison, a side-by-side of two
-  designs — is one focused HTML file with the product's real labels and data,
-  then `open` it. Not a second board: when a board is live, structure lives
-  there.
+  designs — is a surface: one focused HTML file with the product's real labels
+  and data, served with `sight page` ([cookbooks/surface.md](cookbooks/surface.md)).
 
 Same for what you produce: `current-state.md`, `impact.md`, findings, ADRs, the
 plan's `## Decided` lines. Short, exemplified, skimmable — the same forms, on
@@ -354,7 +470,7 @@ is. So the session is not the unit of work. The map is.
 takes. It is the thing `.sight/<effort>/` is named for.
 
 ```
-effort    tenant-isolation        one destination, one MAP.md, one board
+effort    tenant-isolation        one destination, one MAP.md
   row     "schema or RLS?"        one question, one context, one finding
     probe p99 within 15%?         one timebox, one decision rule
 ```
@@ -382,8 +498,9 @@ Layout, or the equivalent on whatever tracker the repo uses:
   alternatives.md     approaches weighed, the pick, what the pick costs
   q/<nn>-<slug>.md    one file per open question, self-contained
   findings/<nn>.md    the 4-liner /probe returns, written the moment it ends
-  probes/<nn>-<slug>/ excluded spike code, burned once the finding lands
-  board.excalidraw    optional, one per effort
+  probes/<nn>-<slug>/ excluded spike code and its surfaces, burned once the
+                      finding lands
+  *.state.json        what the user did to a surface — beside the page it belongs to
 ```
 
 ### What lives where, and for how long
@@ -418,13 +535,25 @@ the repo's tracked ignore file. It refuses without a rule, because `/probe`
 does. `burn` refuses while the finding is missing, and `resume` names every
 spike still standing.
 
-The board adds nothing either: the excalidraw it serves ships with the skill.
-
-**MAP.md** stays under roughly 60 lines whatever the size of the effort, because
+**MAP.md** stays under roughly 70 lines whatever the size of the effort, because
 every resumed session reads it in full. It holds: the destination, the horizon,
-the triage table with a one-line status per row, and a pointer to the current
-work. It never restates a finding or a flow — it links. If the map is growing,
-you're storing in it.
+the triage table with a one-line status per row, a pointer to the current work,
+and two short sections that exist because a context reset forgets them:
+
+```
+## Terms          one line per term the user has been shown, with the grounding
+                  they saw. `none` is a real answer. A word not here is
+                  unglossed in front of them, whatever a glossary file says
+## Conventions    the standing instructions this effort keeps — what language
+                  the docs are written in, what the repo already does. `none`
+                  is a real answer
+```
+
+Both are there because they decay silently: a term glossed once, days ago, in a
+file the user had no reason to open reads as shared vocabulary forever, and a
+standing instruction given in one session is gone by the third. Everything else
+in the map links rather than restates. If the map is growing, you're storing
+in it.
 
 **Question files** carry everything needed to work that row cold: the question,
 why it's open, what the reading already ruled out, the probe plan, the timebox.
@@ -510,12 +639,13 @@ turn the session dies on.
    on every row you looked at — including ones you left open.
 3. **Run the finding past every open DEFER row** — dead, awake, cheap. A row
    this finding answered sideways is closed here or it lies for weeks.
-4. Land the ADR or glossary change if the finding earned one.
-5. **Show what the finding changed, in the instrument it belongs to** — the
-   board if it moved the structure, the prototype if it settled a surface. One
-   line, then carry on. This is the trigger that fires most and gets skipped
-   most: the table above is read once at load, and by the time a probe
-   reclassifies a thing you are six rows deep and drawing nothing. *Moved the
+4. Land the ADR or glossary change if the finding earned one — and any term you
+   put in front of the user this row goes on the map under `## Terms`, with the
+   grounding they actually saw. Not the definition you hold; the one they read.
+5. **Show what the finding changed on the surface it belongs to.** One line,
+   then carry on. This is the trigger that fires most and gets skipped most:
+   the table above is read once at load, and by the time a probe reclassifies a
+   thing you are six rows deep with nothing on screen. Reading it as *moved the
    structure* alone is what let a whole run of card-layout rows past it — they
    moved nothing structural, and were written up in prose every time.
 6. Tell the user the context is now safe to clear.
@@ -562,11 +692,19 @@ This works the same on a whole-change **approach** as on a single decision's
 [cookbooks/triage.md](cookbooks/triage.md) § scenarios.
 
 ```
-detect   instant yes, a shrug, a stall
-reframe  the same question as a scenario, symmetric, tech unnamed
-         they pick and can say what it costs   → the answer stands
-         still a shrug                         → PROBE, onto the map
+detect   instant yes, a shrug, a stall            → they can't judge it
+         "what do you mean?", a different question  → they can't read it
+
+reframe  can't judge  the same question as a scenario, symmetric, tech unnamed
+                      they pick and can say what it costs → the answer stands
+                      still a shrug                       → PROBE, onto the map
+         can't read   two real instances and the consequence
+                      (§ Ground every term). Never a probe — the row is fine
 ```
+
+Routing the second to a probe is the expensive mistake: it files a question the
+user could have answered as one nobody can, and the map then reports fog that
+was only ever yours.
 
 This is not the quiz `land.md` rejects. A quiz tests recognition after a
 decision exists; a scenario is what makes the decision answerable before it
@@ -613,8 +751,9 @@ It prints MAP.md, whatever the pointer names — the reading in progress or the
 current row — what moved in the repo since that file was `touched:`, and one
 `Decides:` line per finding. That output is the whole working set. Read nothing
 else — not the finished question files, not the old probe dirs. One exception,
-and `resume` names it when it applies: a board file is a first-class input, read
-before MAP.md. If you need what a closed row concluded, its `Decides:` line is
+and `resume` names them when they apply: a surface's `*.state.json` is a
+first-class input, read before MAP.md, because it is the last thing the user
+said and it outranks the map. If you need what a closed row concluded, its `Decides:` line is
 already in front of you.
 
 Then, before any work: **the repo may have moved under this.** Commits in the
@@ -644,8 +783,13 @@ layered, so plan in layers.
 - Settling a visible surface in sentences. *"One row — text left, a 150px radar
   right, needs underneath"* is not a design the user agreed to; it is a design
   they could not see well enough to disagree with.
-- Waiting to be asked for a board or a prototype. They will not ask. An effort
-  ran twenty-nine findings, several of them layouts, and opened neither.
+- Waiting to be asked for a surface. They will not ask. An effort ran
+  twenty-nine findings, several of them layouts, and opened none.
+- Offering a page you have not rendered and looked at. One went to the user as
+  seven empty rectangles.
+- Asking a question in a word you coined. It reads like a question and collects
+  a guess, and while the word is doing the work you cannot see what you have
+  built on it.
 - Citing without quoting. `[source: auth.ts]` reads identically whether it was
   read or invented.
 - Re-running an interview that already happened. It did that better; take its
