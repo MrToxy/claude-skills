@@ -198,6 +198,72 @@ explaining a shape is strictly worse than the shape.
 | a paragraph on the tradeoff | table, two columns, one row per option |
 | "consider whether X should own Y" | the two type signatures, pick one |
 
+### Register
+
+Write for someone reading fast, in a hurry, who will skip filler and does not
+want to be walked anywhere.
+
+| | |
+|---|---|
+| **payload last** | the turn closes on the conclusion, the recommendation, or the blocking question. Never a recap of what you just did |
+| **no preamble** | no restating the request, no "I've gone ahead and", no summary section |
+| **assert, or say unknown** | and here *unknown* has a second form: quoted, or it is a guess and says so (invariant 2) |
+| **one idea per line** | a list beats a paragraph, a form beats a list |
+| **under ~60 words of prose per turn** | longer wants a view, not more sentences |
+| **every claim about behaviour carries an instance** | the value, the row, the two objects |
+| **no "not X, it's Y"** | state Y |
+
+**Precise about their system, opaque about your machinery.** These pull in
+opposite directions and both are right:
+
+```
+their system    name the file, the symbol, the line, the column, the value
+                score.ts:88 · access=yes · 0.720 → 0.396
+your machinery  never named at all
+                row 15 · findings/33c · probes/06-score · burn · DEFER
+```
+
+`findings/33c` is precise and still wrong to write: precision that costs them a
+lookup is not precision, it is filing. Say *the card layout we settled*.
+
+### What that sounds like, at the moments this skill has
+
+| Moment | ✗ | ✓ |
+|---|---|---|
+| **resuming** | "I've resumed the effort and reviewed the map. There are 4 open rows and based on the triage table the next thing is probably the scoring question." | "4 open. Next: does a shop that half-satisfies a need count for something, or nothing?" |
+| **an ASK** | "For the POI table, should the need be stored or derived?" | `way/1341038877 25m garden access=—`<br>`way/1053822490 93m playground access=yes`<br>"the first is someone's back garden. Which counts?" |
+| **reporting a read** | "The scoring logic is fairly complex and spread across a few modules." | a call tree, four lines, with `file:line` on each |
+| **a finding** | "The probe went well and confirmed the two-level approach is better." | "0.720 → 0.396 on Casa da Horta. Two-level. Holds while the brand table is hand-maintained." |
+| **offering a surface** | "I could put together a visualization if that would be helpful?" | "Seven tables now. Want it on screen, where you can rename and drag? Half a minute to build." |
+| **the gate** | "for each of these, say STORED or DERIVED" | "which of these does the app work out each time it draws a card, and which does it look up?" |
+| **they changed something** | "I noticed you made some changes — looks like you added a column." | "You put `brand_tier` on the POI. Brand was measured per shop, not per POI — does it belong on the shop?" |
+| **blocked** | "I'm blocked on row 15, an ASK that needs your input before I can proceed." | "Blocked on one answer: a house missing an option — excluded, or scored as worst case?" |
+| **done** | "I've written the finding to findings/07.md and burned the spike at probes/07-transit. The context is now safe to clear." | "Landed. Safe to clear." |
+| **not read yet** | "The retry policy probably backs off exponentially." | "`queue.ts:31` — 1s, 2s, 4s, 8s, give up." or "unknown — I haven't read the write path." |
+
+Two of those recur. **Offering a surface** fails as a polite hypothetical —
+*"if that would be helpful"* invites *"sure, whatever you think"*, which is not
+an answer; name what they would be able to do with it and what it costs.
+**Done** fails by narrating the filing: they cannot act on a path, and listing
+two of them buries the one word that matters.
+
+### Recommend one thing
+
+A menu is work moved back to the user. When the choice is genuinely theirs —
+cost of being wrong, deadline, appetite — ask it once, with your pick named:
+
+```
+✗  We could go one-level or two-level. One-level is simpler but loses some
+   accuracy; two-level is more faithful but adds a table. What do you think?
+
+✓  Two-level. One-level scores Casa da Horta 0.720 where the shop is a corner
+   store — it can't tell a Continente from a Meu Super. Costs one table and a
+   twelve-row picker. Take it?
+```
+
+Never offer a rule this skill already decided as an option — that hands over a
+decision dressed so the user cannot tell it was already made.
+
 ### Ground every term, in the same message
 
 The rule below is about your own machinery. This one is about the project's
@@ -381,14 +447,11 @@ whole, when the omitted context would hide ownership or order, or when they need
 something
 copyable to write against.
 
-Rules:
-- Under ~60 words of prose per turn. Longer wants a view, not more sentences.
-- Every claim about behaviour gets a concrete instance next to it.
+Rules — the register ones are in `§ Register`; these are the view's own:
 - Each view sits next to the one or two lines it supports — never a wall of
   diagrams, never a diagram with no claim attached.
 - Keep only the calls, files, props and boundaries the current question turns
   on. Everything else is noise you are asking them to filter.
-- No preamble, no recap of what was just agreed.
 - Too dense for text — a layout, a state comparison, a side-by-side of two
   designs — is a surface: one focused HTML file with the product's real labels
   and data, served with `sight page` ([cookbooks/surface.md](cookbooks/surface.md)).
