@@ -86,6 +86,8 @@ const runFactory = ({ c, outDir }: { c: Case; outDir: string }): FactoryResult |
     cwd: dir,
   });
   const base = git({ args: ["rev-parse", "HEAD"], cwd: dir }).trim();
+  // --no-pr already skips the push; a dead push URL makes it impossible for an eval to reach the real repo.
+  git({ args: ["remote", "set-url", "--push", "origin", "no-push://evals"], cwd: dir });
   const log = join(outDir, `${c.id}-factory.log`);
   const args = [join(c.dir, "input.md"), c.phase, "--base", base, "--repo", dir, "--yes", "--no-pr"];
   sh({ command: [TSX, FACTORY, ...args].map(shellArg).join(" "), cwd: FACTORY_DIR, log });
