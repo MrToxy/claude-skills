@@ -82,7 +82,7 @@ const runFactory = ({ c, outDir }: { c: Case; outDir: string }): FactoryResult |
   copyFileSync(join(c.dir, "review-rules.yml"), join(dir, ".review-rules.yml"));
   git({ args: ["add", ".review-rules.yml"], cwd: dir });
   git({
-    args: ["-c", "user.name=factory-evals", "-c", "user.email=factory-evals@localhost", "commit", "--quiet", "-m", "evals: review rules"],
+    args: ["-c", "user.name=factory-evals", "-c", "user.email=factory-evals@localhost", "commit", "--quiet", "--no-verify", "-m", "evals: review rules"],
     cwd: dir,
   });
   const base = git({ args: ["rev-parse", "HEAD"], cwd: dir }).trim();
