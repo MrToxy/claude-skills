@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { query, type McpSdkServerConfigWithInstance, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
+import { query, type McpSdkServerConfigWithInstance, type Options, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
@@ -23,6 +23,7 @@ export type AgentCall<T> = {
   mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
   skills?: string[];
   agent?: string; // run a ~/.claude/agents/<name>.md definition as the session
+  hooks?: Options["hooks"]; // SDK callbacks run even with disableAllHooks
 };
 export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
 
@@ -72,6 +73,7 @@ async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: u
       settings: { disableAllHooks: true },
       skills: call.skills,
       ...(call.agent ? agentSession(call.agent) : { settingSources: ["user", "project"] as SettingSource[] }),
+      hooks: call.hooks,
       mcpServers: call.mcpServers,
       allowedTools: mcpTools,
       ...(readOnly && !call.agent ? { tools: ["Read", "Grep", "Glob"] } : {}),
@@ -113,8 +115,8 @@ async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: un
 class CodexStalled extends Error {}
 
 async function runCodexOnce<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
-  if (call.mcpServers || call.skills || call.agent)
-    throw new Error(`${call.label}: Codex cannot run SDK tools, skills or agents; give this stage a Claude model.`);
+  if (call.mcpServers || call.skills || call.agent || call.hooks)
+    throw new Error(`${call.label}: Codex cannot run SDK tools, skills, agents or hooks; give this stage a Claude model.`);
   const dir = mkdtempSync(join(tmpdir(), "factory-codex-"));
   const last = join(dir, "last.txt");
   const model = call.spec.model.split(":")[1];

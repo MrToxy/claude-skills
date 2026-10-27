@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
 import { phaseText } from "./phase.ts";
@@ -111,8 +115,22 @@ ${diff}
 }
 
 const conventionsReport = z.object({
+  repo: z.string(),
+  base: z.string(),
+  head: z.string(),
+  cache: z.union([z.literal("unchanged"), z.record(z.string(), z.unknown())]).describe('The full convention map, or "unchanged" when nothing was re-mapped'),
   findings: z.array(z.object({ file: z.string(), line: z.number(), tier: z.string(), enforce: z.enum(["lint", "semantic"]), rule: z.string(), source: z.string(), found: z.string(), instead: z.string() })),
 });
+
+// The agent's own hooks don't run in a factory session, so the script wires them: its Bash guard as
+// an SDK callback, and its Stop hook's cache write after the stage (the report never reaches Stop).
+const AGENT_SCRIPTS = join(homedir(), ".claude", "agents", "scripts");
+
+const bashGuard: HookCallback = async (input) => {
+  const r = spawnSync(join(AGENT_SCRIPTS, "conventions-bash-guard.sh"), { input: JSON.stringify(input), encoding: "utf8" });
+  if (r.status === 0) return {};
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: r.stderr.trim() || `bash guard exit ${r.status}` } };
+};
 
 // The conventions-reviewer agent (~/.claude/agents) on the whole phase. Its findings cite a rule, so they go straight to fix.
 async function checkConventions({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Finding[]> {
@@ -123,8 +141,10 @@ async function checkConventions({ run, agents, start }: { run: Run; agents: Agen
     access: "read",
     agent: "conventions-reviewer",
     schema: conventionsReport,
+    hooks: { PreToolUse: [{ matcher: "Bash", hooks: [bashGuard] }] },
     prompt: `Review this change.\nInputs:\n- repo: ${run.worktree}\n- base: ${start}`,
   });
+  writeConventionsCache(data);
   return data.findings.map((f) => ({
     severity: "should-fix",
     confidence: "high",
@@ -135,6 +155,13 @@ async function checkConventions({ run, agents, start }: { run: Run; agents: Agen
     fix: f.instead,
     by: ["conventions"],
   }));
+}
+
+// Exit 2 = the map was incomplete and nothing was written; the next round re-maps, so it's only logged.
+function writeConventionsCache(report: z.infer<typeof conventionsReport>): void {
+  const payload = JSON.stringify({ last_assistant_message: JSON.stringify(report) });
+  const r = spawnSync(join(AGENT_SCRIPTS, "conventions-cache.sh"), ["hook"], { input: payload, encoding: "utf8" });
+  console.log(`  [conventions] cache ${r.status === 0 ? "written" : `not written (exit ${r.status}): ${r.stderr.trim()}`}`);
 }
 
 const verification = z.object({
