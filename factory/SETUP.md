@@ -159,7 +159,10 @@ before it is reviewed against them. Sources, highest priority first:
    overrides them.
 
 What not to put there: anything a configured linter or formatter already enforces. The reviewer
-skips it, and the `lint` gate catches it anyway. A rule that can be a lint rule should be one.
+skips it, and the `lint` gate catches it anyway. A rule that can be a lint rule should be one:
+the `codify-conventions` skill turns the lint-able conventions (and repeated PR review comments)
+into linter rules and puts the rest in `.claude/conventions.md`. Conventions findings on the PR
+marked "lint-able" are the candidates.
 
 ## 3. Risk rules: `.review-rules.yml`
 

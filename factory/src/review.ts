@@ -111,7 +111,7 @@ ${diff}
 }
 
 const conventionsReport = z.object({
-  findings: z.array(z.object({ file: z.string(), line: z.number(), tier: z.string(), rule: z.string(), found: z.string(), instead: z.string() })),
+  findings: z.array(z.object({ file: z.string(), line: z.number(), tier: z.string(), enforce: z.enum(["lint", "semantic"]), rule: z.string(), found: z.string(), instead: z.string() })),
 });
 
 // The conventions-reviewer agent (~/.claude/agents) on the whole phase. Its findings cite a rule, so they go straight to fix.
@@ -131,7 +131,7 @@ async function checkConventions({ run, agents, start }: { run: Run; agents: Agen
     file: f.file,
     line: f.line,
     issue_identity: `convention-${f.tier}`,
-    rationale: `${f.rule}: ${f.found}`,
+    rationale: `${f.rule}: ${f.found}${f.enforce === "lint" ? " (lint-able: codify-conventions can make it a linter rule)" : ""}`,
     fix: f.instead,
     by: ["conventions"],
   }));
