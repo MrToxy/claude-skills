@@ -1,0 +1,16 @@
+# Model and effort per stage. `codex` = the Codex CLI with its configured default model;
+# `codex:<model>` picks one. Anything else is a Claude model alias or id.
+# Override per run: --agent implement=opus:high  --agent review=opus:high,codex:high
+extract:     { model: haiku,  effort: low }
+preflight:   { model: opus,   effort: medium }
+bootstrap:   { model: sonnet, effort: medium }
+implement:   { model: opus,   effort: high }
+fix:         { model: sonnet, effort: medium }
+simplify:    { model: sonnet, effort: medium }
+classify:    [{ model: opus, effort: medium }, { model: codex, effort: medium }]
+review:      [{ model: opus, effort: high },   { model: codex, effort: high }]
+conventions: { model: sonnet, effort: medium }
+verify:      { model: codex,  effort: medium }
+demo:        { model: sonnet, effort: low }
+pr:          { model: sonnet, effort: low }
+plan:        { model: opus,   effort: medium }

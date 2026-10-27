@@ -1,0 +1,168 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { query, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export type AgentSpec = { model: string; effort: Effort };
+export type Stage =
+  | "extract" | "preflight" | "bootstrap" | "implement" | "fix" | "simplify" | "classify"
+  | "review" | "conventions" | "verify" | "demo" | "pr" | "plan";
+export type Agents = Record<Stage, AgentSpec[]>;
+
+export type AgentCall<T> = {
+  spec: AgentSpec;
+  label: string;
+  prompt: string;
+  cwd: string;
+  access: "read" | "write";
+  schema?: z.ZodType<T>;
+  mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
+  skills?: string[];
+  agent?: string; // run a ~/.claude/agents/<name>.md definition as the main agent
+};
+export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
+
+// Runs one stage agent on Claude (Agent SDK) or Codex (`codex exec`), chosen by the spec's model.
+export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
+  const result = isCodex(call.spec) ? await runCodex(call) : await runClaude(call);
+  return { ...result, data: call.schema ? call.schema.parse(result.data) : (undefined as T) };
+}
+
+function isCodex(spec: AgentSpec): boolean {
+  return spec.model === "codex" || spec.model.startsWith("codex:");
+}
+
+// Subscription auth only: the API key is stripped and the session must report no key source.
+const SUBSCRIPTION_SOURCES = new Set(["none", "oauth", "/login managed key"]);
+
+async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+  const env: Record<string, string | undefined> = { ...process.env, MCP_TOOL_TIMEOUT: "86400000" };
+  delete env.ANTHROPIC_API_KEY;
+  const readOnly = call.access === "read";
+  const mcpTools = Object.keys(call.mcpServers ?? {}).map((name) => `mcp__${name}__*`);
+  let text = "";
+  let data: unknown;
+  let sessionId: string | null = null;
+  for await (const m of query({
+    prompt: call.prompt,
+    options: {
+      model: call.spec.model,
+      effort: call.spec.effort,
+      cwd: call.cwd,
+      env,
+      settingSources: ["user", "project"],
+      skills: call.skills,
+      agent: call.agent,
+      mcpServers: call.mcpServers,
+      allowedTools: mcpTools,
+      ...(readOnly && !call.agent ? { tools: ["Read", "Grep", "Glob"] } : {}),
+      ...(readOnly ? {} : { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true }),
+      disallowedTools: ["Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr:*)"],
+      outputFormat: call.schema ? { type: "json_schema", schema: jsonSchema(call.schema) } : undefined,
+    },
+  })) {
+    if (m.type === "system" && m.subtype === "init") {
+      sessionId = m.session_id;
+      console.log(`  [${call.label}] session ${sessionId} (${call.spec.model}, ${call.spec.effort})`);
+      if (!SUBSCRIPTION_SOURCES.has(m.apiKeySource))
+        throw new Error(`${call.label}: Claude session uses ${m.apiKeySource}, not the subscription. Unset it and rerun.`);
+    }
+    if (m.type === "assistant")
+      for (const block of m.message.content) if (block.type === "tool_use") console.log(`  [${call.label}] ${block.name}`);
+    if (m.type === "result") {
+      if (m.subtype !== "success") throw new Error(`${call.label}: agent ended with ${m.subtype}`);
+      text = m.result;
+      data = m.structured_output;
+    }
+  }
+  return { text, data, sessionId };
+}
+
+async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+  if (call.mcpServers || call.skills || call.agent)
+    throw new Error(`${call.label}: Codex cannot run SDK tools, skills or agents; give this stage a Claude model.`);
+  const dir = mkdtempSync(join(tmpdir(), "factory-codex-"));
+  const last = join(dir, "last.txt");
+  const model = call.spec.model.split(":")[1];
+  const args = [
+    "exec", "--json", "--skip-git-repo-check", "-C", call.cwd, "-o", last,
+    "-s", call.access === "read" ? "read-only" : "workspace-write",
+    "-c", `model_reasoning_effort="${codexEffort(call.spec.effort)}"`,
+    ...(model ? ["-m", model] : []),
+  ];
+  if (call.schema) {
+    const schemaFile = join(dir, "schema.json");
+    writeFileSync(schemaFile, JSON.stringify(strict(jsonSchema(call.schema))));
+    args.push("--output-schema", schemaFile);
+  }
+  let sessionId: string | null = null;
+  const code = await new Promise<number>((resolve, reject) => {
+    const child = spawn("codex", [...args, "-"], { cwd: call.cwd, stdio: ["pipe", "pipe", "inherit"] });
+    child.stdin.end(call.prompt);
+    let buffer = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const event = safeJson(line) as { type?: string; thread_id?: string; item?: { type?: string } } | null;
+        if (event?.type === "thread.started") sessionId = event.thread_id ?? null;
+        if (event?.type === "item.completed" && event.item?.type === "command_execution") console.log(`  [${call.label}] shell`);
+      }
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve(status ?? 1));
+  });
+  if (code !== 0) throw new Error(`${call.label}: codex exec exited ${code}`);
+  const text = readFileSync(last, "utf8");
+  return { text, data: call.schema ? JSON.parse(text) : undefined, sessionId };
+}
+
+function codexEffort(effort: Effort): string {
+  return effort === "max" ? "xhigh" : effort;
+}
+
+// Draft-07 without the $schema key: the Claude CLI rejects zod's default 2020-12 meta-schema reference.
+function jsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _, ...rest } = z.toJSONSchema(schema, { target: "draft-07" }) as Record<string, unknown>;
+  return rest;
+}
+
+// Codex structured output requires every object to be closed and every property required.
+function strict(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(strict);
+  if (!schema || typeof schema !== "object") return schema;
+  const node = Object.fromEntries(Object.entries(schema).map(([k, v]) => [k, strict(v)])) as Record<string, unknown>;
+  if (node.type === "object" && node.properties) {
+    node.additionalProperties = false;
+    node.required = Object.keys(node.properties as object);
+  }
+  return node;
+}
+
+function safeJson(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+// agents.yml, then per-run overrides: "implement=opus:high", "review=opus:high,codex:high".
+export function loadAgents({ file, overrides }: { file: string; overrides: string[] }): Agents {
+  const raw = parseYaml(readFileSync(file, "utf8")) as Record<string, AgentSpec | AgentSpec[]>;
+  const agents = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v : [v]])) as Agents;
+  for (const override of overrides) {
+    const [stage, value] = override.split("=");
+    if (!(stage in agents) || !value) throw new Error(`--agent ${override}: expected <stage>=<model>:<effort>[,…]`);
+    agents[stage as Stage] = value.split(",").map((part) => {
+      const at = part.lastIndexOf(":");
+      return { model: part.slice(0, at), effort: part.slice(at + 1) as Effort };
+    });
+  }
+  return agents;
+}

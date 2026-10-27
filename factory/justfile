@@ -1,0 +1,19 @@
+# Run from the target repo: `just -f ~/Documents/Development/claude-skills/factory/justfile phase <plan> "<phase>"`.
+# [no-cd] keeps the caller's directory, so the target repo is wherever you run it from.
+tsx := justfile_directory() / "node_modules/.bin/tsx"
+
+[no-cd]
+phase input phase="" base="main" *flags:
+    {{tsx}} {{justfile_directory()}}/src/factory.ts "{{input}}" "{{phase}}" --base {{base}} {{flags}}
+
+eval case="":
+    {{tsx}} evals/run.ts {{case}}
+
+eval-classify case="":
+    {{tsx}} evals/classify.ts {{case}}
+
+eval-check case="":
+    {{tsx}} evals/check.ts {{case}}
+
+typecheck:
+    pnpm tsc --noEmit
