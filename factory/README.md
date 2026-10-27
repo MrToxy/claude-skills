@@ -37,7 +37,27 @@ terminal so you can answer its questions.
 | `--no-pr` | everything except push + PR |
 | `--max-rounds N` | review/fix rounds (default 3) |
 
-TODO: fill from the smoke run.
+A run prints each stage (`▶ implement`, `✓ just test`, tool calls, Claude session ids) and
+ends with:
+
+```
+worktree: ~/code/bisondesk.worktrees/soft-delete-trucks-202610270800
+branch:   factory/soft-delete-trucks-202610270800
+outcome:  pr            # pr | no-pr | replan | failed
+pr:       https://github.com/…/pull/812
+FACTORY_RESULT …/.factory/result.json
+```
+
+Questions arrive on the terminal as `❓ question / checked / default`; press enter to take
+the default. Approvals (gate recipes, acceptance-criteria changes, plan updates) are `[y/N]`.
+
+Outcomes:
+- `pr`: opened. Draft when an acceptance criterion is unmet or findings are left after the last round.
+- `replan`: the agent found the phase no longer holds. Branch kept, `.factory/replan.md` says why, no PR.
+- `failed`: a gate stayed red after 3 fix attempts, or a stage crashed. `reason` in `result.json`; branch kept.
+
+Push/PR use whatever `gh` is logged in as. For TheTruckCompany repos:
+`GH_TOKEN=$(gh auth token --user joaottc) just -f … phase …`.
 
 ## What a run does
 
@@ -80,8 +100,38 @@ See [`evals/CONTRACT.md`](evals/CONTRACT.md).
 
 ## Verify-before-building answers
 
-TODO
+| Question | Answer | How it was checked |
+|---|---|---|
+| Does SDK usage count against the subscription? | Yes, when no API key is set. The SDK spawns Claude Code with its login; `system/init` reports `apiKeySource: "none"`. `agents.ts` strips `ANTHROPIC_API_KEY` and aborts any session that reports another source. | Probe, 2026-10-27 |
+| Codex headless from TS? | `codex exec --json -s read-only\|workspace-write -C <dir> --output-schema <file> -o <file> -c model_reasoning_effort="<e>" -` with the prompt on stdin. Exits 0; `-o` holds the schema-valid JSON. | Probe |
+| Model + effort per agent? | SDK: `query({ options: { model, effort } })`. Codex: `-m <model>` + `-c model_reasoning_effort=…`. On a ChatGPT account `-m gpt-5.3-codex` is rejected, so `codex` = config default (gpt-6.1-sol). | Probe + `sdk.d.ts` |
+| Can a running agent ask and wait? | Custom in-process MCP tool (`tool()` + `createSdkMcpServer`). The handler held 130 s and the agent kept waiting (`MCP_TOOL_TIMEOUT` set to 24 h). The built-in question tool can't be answered from a script. | Probe |
+| Resume after the script exits? | `options.resume: <sessionId>`; the run prints each Claude session id. Not wired into a command yet: that is "unattended questions", listed under Later. | Docs (Context7), not exercised |
+| consult-llm per-call model / effort? | Model yes (`-m`, repeatable). Effort no: it is config-only (`consult-llm config set <provider>.reasoning_effort`). So reviewers run through the factory's own runner, not consult-llm. | `consult-llm --help`, `consult-llm docs` |
+| Does review-panel merge/verify findings? | It merges (same file + hunk + `issue_identity`, highest severity wins, single-reviewer nits dropped). It does not verify: no cross-check. The factory reuses its finding format and grouping and adds the cross-check. | `review-panel/SKILL.md` |
+| Invoke my skills through the SDK? | `options.skills: ["visual-pr"]` with `settingSources: ["user", "project"]`; the prompt starts with `/visual-pr`. | Docs (Context7); the smoke run exercised `simplify` |
 
 ## Overnight decisions
 
-TODO
+Built autonomously; each is João's to confirm or reverse.
+
+- **Location**: `claude-skills/factory`, branch `MrToxy/factory`. The directory is also the skill (`SKILL.md`), so one symlink installs it.
+- **Reviewers don't go through consult-llm**: effort can't be set per call. Claude reviewers get only Read/Grep/Glob; Codex runs `-s read-only`.
+- **Conventions stage**: runs `~/.claude/agents/conventions-reviewer.md` as the session itself (its prompt + its tools, no settings), the way its eval suite does. Running it through the SDK's `agent` option produced generic reviews. Side effect: its frontmatter hooks (bash guard, cache) don't run, so read-only is enforced by its prompt only, and the map is rebuilt every run.
+- **Personal hooks off** in every factory session (`disableAllHooks`): second-brain and Orca hooks would fire once per stage. User + project settings still load, so your CLAUDE.md rules and skills apply.
+- **Worktree before preflight**: preflight reads the code at `base`, not your current checkout. The flow is otherwise the handoff's.
+- **Baseline gates**: a check already red at `base` is reported (`result.json` `gates.baselineRed`) and not required. A phase can't fail on a pre-existing lint error.
+- **Missing recipes**: drafted by an agent; approved → committed to the repo justfile; not approved / `--yes` → used from `.factory/justfile` for this run only.
+- **Drafted acceptance criteria** are a blocking question. Enter accepts them, or type your own separated by `|`.
+- **Triage**: two reviewers within 5 lines with the same identity (or the same line) count as agreed → fix. Single-reviewer findings go to the other model to confirm. Nits only when both raise them. Conventions findings and unmet criteria go straight to fix.
+- **Verifier on every round**: full phase diff, latest `phase.json`. Its verdicts become fix items or the "not met" block on the PR. They never pass or fail the run.
+- **Round cap reached** → PR opens as draft with the leftovers listed on top.
+- **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.
+- **PR body**: `/visual-pr` writes the description; the script prepends the attention block (HIGH review map, unmet criteria, unresolved findings, demo command) and appends the decisions log.
+- **Commits** use `--no-verify`: gates run anyway, and repo hooks would reformat mid-run.
+- **Golden set**: 5 shipped PRs from the work repos, picked from 8 mined candidates. Risk labels are `inferred: true` until you confirm them. Cases hold private code and review comments, and this repo is public, so `evals/cases/` is gitignored. Case list and the eval worker's decisions: `evals/cases/README.md`. Move the folder to a private repo to keep it.
+
+## Not verified
+
+- `pr` stage end to end (push, `gh pr create`, `/visual-pr` editing the body): no throwaway GitHub repo was created overnight. Everything up to and including the demo ran on a fixture repo.
+- A real golden-set run (`just eval`): see the eval results below.

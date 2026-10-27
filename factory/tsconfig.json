@@ -9,5 +9,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "evals"]
+  "include": ["src", "evals"],
+  "exclude": ["evals/cases"]
 }

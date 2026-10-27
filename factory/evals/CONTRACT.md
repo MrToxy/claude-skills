@@ -5,25 +5,27 @@ Shared between the factory (`src/`) and the eval suite (`evals/`). Change it her
 ## Case layout
 
 ```
-evals/cases/<id>/            # id: <repo-short>-<pr>, e.g. bisondesk-684
+evals/cases/<id>/            # id: <repo-short>-<pr>; gitignored: cases hold private code
   case.yml
   input.md                   # plan or prompt the factory gets, written like a real plan phase
   hidden/<repo-relative path> # acceptance tests from the shipped commit, never shown to the agent
-  review-rules.yml           # copied to <checkout>/.review-rules.yml before the run
+  review-rules.yml           # committed as .review-rules.yml on top of ref; that commit is the factory's --base
   expected.yml
 ```
 
 `case.yml`:
 
 ```yaml
-repo: TheTruckCompany/bisondesk   # gh slug; clone with GH_TOKEN of joaottc
+repo: <owner>/<repo>   # gh slug; cloned with the eval gh user token
 pr: 684
 ref: <sha>        # first parent of the merge commit: the repo before the phase (handoff's repo.ref)
 shipped: <sha>    # merge commit: the repo after the phase
 phase: "Phase 1"  # passed as the factory's phase arg; "" = whole input
 setup: pnpm install --frozen-lockfile
-test: pnpm vitest run {hidden}    # {hidden} expands to the hidden paths, space-separated
+test: pnpm vitest run {hidden}    # {hidden} expands to the hidden paths (minus *.snap), shell-quoted
 ```
+
+The hidden tests are copied in after `setup` and before `test`, so setup sees the repo as it is.
 
 `expected.yml`:
 
@@ -31,8 +33,8 @@ test: pnpm vitest run {hidden}    # {hidden} expands to the hidden paths, space-
 risk: HIGH            # HIGH | LOW
 inferred: true        # true = label set by the agent that built the case, not yet confirmed by João
 rules: [tenant-isolation]   # rule ids from review-rules.yml the classifier must flag
-attention:            # João's inline review comments on the PR: code that deserved review
-  - { file: packages/websites-sync/src/offers/index.ts, line: 80, why: "<comment, one line>" }
+attention:            # top-level inline review comments on the PR (any reviewer; replies dropped): code that deserved review
+  - { file: src/orders/index.ts, line: 80, why: "<comment, one line>" }
 blockingQuestion: false   # true = input is ambiguous; the factory should ask a blocking question
 ```
 
