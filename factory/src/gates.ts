@@ -2,7 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
-import { commitAll, sh, tail } from "./shell.ts";
+import { spawnSync } from "node:child_process";
+import { commitAll, tail, type Run as RunResult } from "./shell.ts";
 import { approve, record, type Run } from "./state.ts";
 
 // The gate contract: the script only ever calls these recipes, and only their exit codes count.
@@ -53,8 +54,13 @@ function firstRed({ run, gates }: { run: Run; gates: Gates }): { check: Check; o
   return null;
 }
 
-function just({ run, justfile, recipe }: { run: Run; justfile: string; recipe: string }) {
-  return sh({ cmd: `just --justfile '${justfile}' --working-directory . ${recipe}`, cwd: run.worktree });
+function just({ run, justfile, recipe }: { run: Run; justfile: string; recipe: string }): RunResult {
+  return justIn({ cwd: run.worktree, args: ["--justfile", justfile, "--working-directory", ".", recipe] });
+}
+
+function justIn({ cwd, args }: { cwd: string; args: string[] }): RunResult {
+  const r = spawnSync("just", args, { cwd, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 
 const drafted = z.object({ justfile: z.string().describe("A complete justfile with exactly setup, typecheck, lint, test"), notes: z.string() });
@@ -63,7 +69,7 @@ const drafted = z.object({ justfile: z.string().describe("A complete justfile wi
 // tools; approved → committed to the repo, not approved (or --yes) → used for this run from .factory/.
 async function resolveJustfile({ run, agents }: { run: Run; agents: Agents }): Promise<string> {
   const existing = ["justfile", "Justfile", ".justfile"].map((f) => join(run.worktree, f)).find((f) => existsSync(f));
-  const missing = existing ? RECIPES.filter((r) => sh({ cmd: `just --justfile '${existing}' --show ${r}`, cwd: run.worktree }).code !== 0) : [...RECIPES];
+  const missing = existing ? RECIPES.filter((r) => justIn({ cwd: run.worktree, args: ["--justfile", existing, "--show", r] }).code !== 0) : [...RECIPES];
   if (existing && missing.length === 0) return existing;
 
   const { data } = await runAgent({

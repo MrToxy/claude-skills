@@ -12,7 +12,7 @@ const main = async () => {
     process.exit(2);
   }
 
-  const { classify } = (await import(CLASSIFIER)) as typeof import("../src/classify.ts");
+  const { classify, DIFF_ARGS } = (await import(CLASSIFIER)) as typeof import("../src/classify.ts");
   const rows: string[][] = [];
   const out = join(FACTORY_DIR, "evals", "results", `classify-${new Date().toISOString().replace(/[:.]/g, "-")}`);
   mkdirSync(out, { recursive: true });
@@ -20,7 +20,7 @@ const main = async () => {
   for (const c of loadCases(process.argv[2])) {
     console.error(`classifying ${c.id}…`);
     const cwd = checkout({ c, sha: c.shipped });
-    const diff = git({ args: ["diff", c.ref, c.shipped], cwd });
+    const diff = git({ args: [...DIFF_ARGS, c.ref, c.shipped], cwd });
     const actual = await classify({ diff, rules: readRules(c), cwd });
     writeFileSync(join(out, `${c.id}.json`), `${JSON.stringify(actual, null, 2)}\n`);
     rows.push(...scoreClassification({ actual, expected: readExpected(c) }).map((s) => [c.id, s.item, s.ok ? "ok" : "FAIL", s.detail]));

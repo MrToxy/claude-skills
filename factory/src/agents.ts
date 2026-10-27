@@ -76,7 +76,7 @@ async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: u
       allowedTools: mcpTools,
       ...(readOnly && !call.agent ? { tools: ["Read", "Grep", "Glob"] } : {}),
       ...(readOnly ? {} : { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true }),
-      disallowedTools: ["Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr:*)"],
+      disallowedTools: ["Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
       outputFormat: call.schema ? { type: "json_schema", schema: jsonSchema(call.schema) } : undefined,
     },
   })) {

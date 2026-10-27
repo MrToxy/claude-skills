@@ -20,6 +20,9 @@ const BUILTIN: Rule[] = [
 ];
 const SIZE_LIMIT = 400;
 
+// The diff shape parseDiff reads: every file (deletions too) under a `diff --git a/x b/x` header, paths unquoted.
+export const DIFF_ARGS = ["-c", "core.quotePath=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/"];
+
 // Code first (globs, deps, config, size), then each classify model independently; union, never downgrade.
 export async function classify({ diff, rules, cwd, agents }: { diff: string; rules: Rule[]; cwd: string; agents?: Agents }): Promise<Classification> {
   const files = parseDiff(diff);
@@ -43,10 +46,8 @@ function parseDiff(diff: string): DiffFile[] {
   const files: DiffFile[] = [];
   let current: DiffFile | null = null;
   for (const line of diff.split("\n")) {
-    const header = /^\+\+\+ b\/(.+)$/.exec(line);
+    const header = /^diff --git a\/.+ b\/(.+)$/.exec(line);
     if (header) files.push((current = { path: header[1], hunks: [], changed: 0 }));
-    const deleted = /^diff --git a\/(.+) b\//.exec(line);
-    if (deleted) current = null;
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (hunk && current) current.hunks.push([Number(hunk[1]), Number(hunk[1]) + Math.max(Number(hunk[2] ?? 1) - 1, 0)]);
     if (current && /^[+-](?![+-]{2} )/.test(line)) current.changed++;

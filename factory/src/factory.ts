@@ -1,9 +1,10 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { loadAgents, runAgent, type Agents } from "./agents.ts";
-import { classify, type Classification, type Rule } from "./classify.ts";
+import { classify, DIFF_ARGS, type Classification, type Rule } from "./classify.ts";
 import { buildDemo, openPr, proposePlanUpdate, type Demo } from "./deliver.ts";
 import { gatesUntilGreen, prepareGates, type Gates } from "./gates.ts";
 import { extractPhase, phaseText, preflight } from "./phase.ts";
@@ -24,7 +25,7 @@ type Result = {
   reason?: string;
 };
 
-const HERE = dirname(dirname(new URL(import.meta.url).pathname));
+const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -39,6 +40,8 @@ async function main(): Promise<void> {
     },
   });
   const [input, phaseArg = ""] = positionals;
+  const maxRounds = Number(values["max-rounds"]);
+  if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`--max-rounds must be a whole number ≥ 1, got ${values["max-rounds"]}`);
   if (!input) throw new Error("usage: factory <plan-file | prompt> [phase] [--base main] [--repo .] [--agent stage=model:effort] [--yes] [--no-pr]");
   const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: resolve(values.repo) });
   const agents = loadAgents({ file: join(HERE, "agents.yml"), overrides: values.agent });
@@ -62,7 +65,7 @@ async function main(): Promise<void> {
 
   const result: Result = { outcome: "failed", worktree, branch };
   try {
-    Object.assign(result, await runPhase({ run, agents, input: inputPath, base: values.base, branch, maxRounds: Number(values["max-rounds"]), noPr: values["no-pr"], result }));
+    Object.assign(result, await runPhase({ run, agents, input: inputPath, base: values.base, branch, maxRounds, noPr: values["no-pr"], result }));
   } catch (error) {
     result.reason = error instanceof Error ? error.message : String(error);
     console.error(`\n✗ ${result.reason}`);
@@ -97,7 +100,7 @@ async function runPhase({ run, agents, input, base, branch, maxRounds, noPr, res
   const classification = await stage({
     run,
     name: "classify",
-    fn: () => classify({ diff: git({ args: ["diff", start, "HEAD"], cwd: run.worktree }), rules: loadRules(run.worktree), cwd: run.worktree, agents }),
+    fn: () => classify({ diff: git({ args: [...DIFF_ARGS, start, "HEAD"], cwd: run.worktree }), rules: loadRules({ worktree: run.worktree, rev: start }), cwd: run.worktree, agents }),
   });
   writeJson({ run, name: "classify.json", value: classification });
   result.risk = classification.risk;
@@ -120,6 +123,7 @@ async function runPhase({ run, agents, input, base, branch, maxRounds, noPr, res
   result.demo = { command: demo.command, starts: demo.starts };
 
   const prUrl = noPr ? undefined : await stage({ run, name: "pr", fn: () => openPr({ run, agents, base, branch, classification, review, demo }) });
+  Object.assign(result, { outcome: prUrl ? "pr" : "no-pr", prUrl }); // the PR exists even if the plan update fails
   await stage({ run, name: "plan-update", fn: () => proposePlanUpdate({ run, agents, input }) });
   return { outcome: prUrl ? "pr" : "no-pr", prUrl };
 }
@@ -161,9 +165,13 @@ async function simplify({ run, agents, start }: { run: Run; agents: Agents; star
   commitAll({ cwd: run.worktree, message: "refactor: simplify" });
 }
 
-function loadRules(worktree: string): Rule[] {
-  const file = join(worktree, ".review-rules.yml");
-  return existsSync(file) ? ((parseYaml(readFileSync(file, "utf8")) as Rule[] | null) ?? []) : [];
+// Rules as of the phase's start: the branch under review can't loosen its own classification.
+function loadRules({ worktree, rev }: { worktree: string; rev: string }): Rule[] {
+  try {
+    return (parseYaml(git({ args: ["show", `${rev}:.review-rules.yml`], cwd: worktree })) as Rule[] | null) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 // .factory/ is run state, never part of the branch.
@@ -173,7 +181,7 @@ function ignoreFactoryDir(worktree: string): void {
 }
 
 function stamp(): string {
-  return new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  return new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
 }
 
 await main();

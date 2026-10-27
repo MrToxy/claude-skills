@@ -31,7 +31,9 @@ export async function reviewRound({ run, agents, risk, from, start }: { run: Run
   const confirmed = reviewers.length > 1 ? await crossCheck({ run, reviewers, findings: single, diff: delta }) : single;
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
   const toFix = [...agreed, ...confirmed, ...conventions].filter(keep);
-  return { toFix, dropped: single.filter((f) => !confirmed.includes(f)), unmet };
+  const key = (f: Finding) => `${f.file}|${f.line}|${f.issue_identity}`;
+  const kept = new Set(confirmed.map(key));
+  return { toFix, dropped: single.filter((f) => !kept.has(key(f))), unmet };
 }
 
 async function review({ run, spec, diff }: { run: Run; spec: AgentSpec; diff: string }): Promise<Finding[]> {
