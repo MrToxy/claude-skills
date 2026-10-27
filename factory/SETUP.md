@@ -162,7 +162,8 @@ What not to put there: anything a configured linter or formatter already enforce
 skips it, and the `lint` gate catches it anyway. A rule that can be a lint rule should be one:
 the `codify-conventions` skill turns the lint-able conventions (and repeated PR review comments)
 into linter rules and puts the rest in `.claude/conventions.md`. Conventions findings on the PR
-marked "lint-able" are the candidates.
+marked "lint-able" are the candidates. Its lint-on-edit hook does not run inside factory sessions
+(personal and project hooks are off); the `lint` gate catches the same errors after each agent.
 
 ## 3. Risk rules: `.review-rules.yml`
 
