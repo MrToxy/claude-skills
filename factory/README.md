@@ -7,7 +7,7 @@ TypeScript on the Claude Agent SDK + the Codex CLI. Plan: [`PLAN.md`](PLAN.md).
 
 ```sh
 cd ~/Documents/Development/claude-skills/factory && pnpm install
-ln -s ~/Documents/Development/claude-skills/factory ~/.claude/skills/factory   # the /factory skill
+ln -s ~/Documents/Development/claude-skills/factory ~/.claude/skills/factory   # Claude Code; pi + Codex: CALLING.md
 ```
 
 Needs: `just`, `gh` (logged in to the account that can push to the target repo), `codex`
@@ -24,8 +24,9 @@ just -f …/factory/justfile phase docs/plans/kanban.md "Phase 3" factory/phase-
 just -f …/factory/justfile phase "Add a soft-delete to trucks"                     # a plain prompt
 ```
 
-Or `/factory docs/plans/kanban.md "Phase 2"` from Claude Code. It opens the run in an Orca
-terminal so you can answer its questions.
+Or from an agent: `/factory …` (Claude Code), `/skill:factory …` (pi), `$factory …` (Codex).
+It opens the run in an Orca terminal so you can answer its questions. Install, arguments,
+sandbox rules per agent: [`CALLING.md`](CALLING.md).
 
 | Arg / flag | Meaning |
 |---|---|

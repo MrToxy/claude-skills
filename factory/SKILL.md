@@ -4,8 +4,9 @@ description: >-
   Runs the factory CLI: implements ONE phase of a plan (or a plain prompt) in an isolated
   worktree, runs the verification loop (gates, simplify, risk classification, Claude + Codex
   review rounds, conventions, acceptance verifier), builds a demo and opens one PR via
-  /visual-pr. User-invoked only: /factory <plan-file | "prompt"> ["phase"] [--base <branch>]
-  [--yes] [--no-pr] [--agent stage=model:effort]. Also: /factory eval [case], /factory status.
+  /visual-pr. User-invoked only (Claude Code /factory, pi /skill:factory, Codex $factory):
+  <plan-file | "prompt"> ["phase"] [base] [--yes] [--no-pr] [--agent stage=model:effort].
+  Also: eval [case], status.
 disable-model-invocation: true
 metadata:
   author: joaopetinga
@@ -16,6 +17,7 @@ metadata:
 
 Thin wrapper over the CLI in this directory. The CLI does the work; this skill starts it in
 the right place, and reads its results back. Never reimplement a stage here.
+Arguments, sandbox rules per agent (Claude Code, pi, Codex) and result files: `CALLING.md`.
 
 `FACTORY` = the directory this SKILL.md lives in (resolve the symlink: `realpath`).
 
@@ -26,8 +28,7 @@ the right place, and reads its results back. Never reimplement a stage here.
    means the whole input is one phase. Base defaults to `main`; for stacked phases pass the
    previous phase's branch.
 2. The run asks blocking questions and approvals on stdin, so it needs a terminal João can
-   type in. Start it in an Orca terminal (Bash with the sandbox disabled: Orca's socket,
-   network, and writes outside the cwd are all blocked by the sandbox):
+   type in. Start it in an Orca terminal, outside your sandbox (`CALLING.md` § Sandbox):
 
    ```
    orca terminal create --worktree path:<repo> --title "factory: <phase>" --focus --json \
@@ -35,8 +36,8 @@ the right place, and reads its results back. Never reimplement a stage here.
    ```
 
    Orca unavailable → give João the same `just …` command to run in his own terminal, then stop.
-   He said "unattended" / "overnight" / "don't ask me" → add `--yes` and run it with Bash
-   in the background instead (sandbox disabled, timeout 600000; no Orca terminal needed).
+   He said "unattended" / "overnight" / "don't ask me" → add `--yes` and run it in the
+   background with its output in a log (`CALLING.md` § Interactive or unattended).
    `--yes` never applies plan updates or gate recipes; blocking questions take the agent's
    default and are marked `by: auto` in the decisions log.
 3. When it finishes (terminal exit, or the background notification), report from files,
@@ -53,7 +54,7 @@ the right place, and reads its results back. Never reimplement a stage here.
 
 ## Evals
 
-From `FACTORY` (sandbox disabled):
+From `FACTORY`, outside the sandbox:
 
 | Command | What it does | Cost |
 |---|---|---|
@@ -65,5 +66,5 @@ Report the summary table; a missed HIGH is the costly error, call it out first.
 
 ## Status
 
-`/factory status`: list `factory/*` worktrees of the current repo (`git worktree list`) and,
+`status`: list `factory/*` worktrees of the current repo (`git worktree list`) and,
 for each, its `.factory/result.json` outcome and last `log.jsonl` stage.
