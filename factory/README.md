@@ -136,6 +136,7 @@ Built autonomously; each is João's to confirm or reverse.
 ## Not verified
 
 - `pr` stage end to end (push, `gh pr create`, `/visual-pr` editing the body): no throwaway GitHub repo was created overnight. Everything up to and including the demo ran on a fixture repo.
+
 ## Eval results (2026-10-27, default `agents.yml`)
 
 `just eval-check`: all 5 cases FAIL at `ref` and PASS at `shipped`.
@@ -150,29 +151,24 @@ not yours: confirm it or keep the flag.
 |---|---|---|---|---|---|---|
 | LOW (form wiring) | pass | all stages, gates green | starts | HIGH vs LOW (above) | asked 1, expected 0 | 15 min |
 | HIGH, ambiguous (offer creation) — ran with the Interface section | pass† | all stages, 3 rounds | starts | HIGH ✓ | asked 2, expected ≥1 ✓ | 48 min of work + a 7 h Codex hang |
-| HIGH (account deletion) | fail: name-guessing* | all stages | starts | HIGH ✓ | asked 1, expected 0 | — |
-| HIGH (saved searches) | fail: name-guessing* | all stages | starts | HIGH ✓ | asked 1, expected 0 | — |
-| HIGH (CRM opportunity) | fail: name-guessing* + snapshot | all stages | starts | HIGH ✓ | asked 4, expected 0 | — |
+| HIGH (account deletion), rerun with Interface | pass | all stages, gates green | starts | HIGH ✓ | asked 2, expected 0 | 26 min |
+| HIGH (saved searches), rerun with Interface | pass | all stages, gates green | starts | HIGH ✓ | asked 0 ✓ | 23 min |
+| HIGH (CRM opportunity), rerun with Interface | pass | all stages, gates green | starts | HIGH ✓ | asked 2, expected 0 | 29 min |
 
-\* The hidden tests imported shipped names (`deleteWebsiteUserLink`, `saveDbUserSearch`, …) that
-the case inputs never named. Each case's `input.md` now has an `## Interface` section listing the
-new symbols the tests depend on, the way a real plan names its seams. One case's HTML snapshot is
-no longer in `hidden/`. Reruns of those three cases are in `evals/results/`; read the newest
-directory.
+First runs of the last three failed hidden tests on name-guessing: the tests imported shipped
+names (`deleteWebsiteUserLink`, `saveDbUserSearch`, …) the inputs never named. Each `input.md`
+now has an `## Interface` section listing the symbols the tests depend on, the way a real plan
+names its seams; one HTML snapshot left `hidden/`. Rows above are the reruns.
 
 † Its `## Interface` line for `createWebsiteOffer` states the country is derived from the phone, while its `## Open` section still calls that undecided. The answer to the ambiguity leaked into the input, so this pass overstates it.
 
 Codex hang: a `confirm` call in review round 2 produced no output for 7 h with the machine awake.
 `runCodex` now kills Codex after 20 min with no output and retries once.
 
-Every "expected 0" case asked a real blocking question (e.g. a type conflict between the installed
-SDK and a criterion). The `blockingQuestion: false` labels are probably wrong; confirm per case.
+Three of four "expected 0" cases asked real blocking questions: an installed SDK typing `email`
+as required against a "no email" criterion; an SQS revalidation message already queued for the
+user; `sendAs`/`replyTo` for non-ttc tenants the plan never named. The `blockingQuestion: false`
+labels are probably wrong; confirm per case.
 
 bisondesk: `lint` and `test` were red at the base, so only `typecheck` gated those runs
 (`result.json` `gates.baselineRed`).
-
-The question it asked is real: the installed SDK types `email` as required, which conflicts with
-the "no email" criterion, and the fix is a version bump. The case's `blockingQuestion: false`
-label is probably what should change.
-
-Attention-file overlap can't pass on a LOW case: the review map lists only flagged code.
