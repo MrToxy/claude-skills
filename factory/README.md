@@ -69,7 +69,7 @@ worktree <repo>.worktrees/<slug>, branch factory/<slug>
 gates:prepare   justfile recipes (drafted + approved if missing), just setup, baseline
 preflight       answers what the code answers, asks you the rest in one batch
 implement       ask / propose_acceptance / replan tools; script commits
-gates           typecheck, lint, test — fix agent until green (exit code decides)
+gates           format?, typecheck, lint, build?, test — fix agent until green (exit code decides)
 simplify        /simplify skill, then gates
 classify        globs + deps + config + size (code), then Claude and Codex (union) → risk, review map
 review × N      reviewers on the delta, conventions-reviewer, Codex verifier on the latest criteria
@@ -87,7 +87,7 @@ Everything the run knows is in `<worktree>/.factory/` (git-ignored): `result.jso
 
 - `agents.yml` — model + effort per stage. `codex` = Codex CLI with its configured model
   (`~/.codex/config.toml`); `codex:<model>` picks one.
-- Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`.
+- Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
 - Target repo `.review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids.
 
 ## Evals

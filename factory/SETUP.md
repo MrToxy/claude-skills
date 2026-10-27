@@ -6,7 +6,7 @@ removes one guarantee, and the table says which.
 
 | Step | File in the target repo | Without it |
 |---|---|---|
-| 1. Gates | `justfile`: `setup`, `typecheck`, `lint`, `test` | an agent drafts recipes on every run; a check red at `base` is not enforced |
+| 1. Gates | `justfile`: `setup`, `typecheck`, `lint`, `test`; optional `format`, `build` | an agent drafts recipes on every run; a check red at `base` is not enforced |
 | 2. Conventions | `CLAUDE.md` / `AGENTS.md`, `.claude/conventions.md`, `CONTEXT.md`, `docs/adr/` | conventions are inferred from code only (≥3 examples, ≥75% agreement) plus your global `~/.claude/CLAUDE.md` |
 | 3. Risk rules | `.review-rules.yml` | only built-in triggers mark a change HIGH (deps/lockfile, env/config, 400+ lines) |
 | 4. Context for questions | ADRs, PRDs, READMEs | preflight asks you what the docs would have answered |
@@ -16,18 +16,31 @@ Then check it (§ 6).
 
 ## 1. Gates: the justfile contract
 
-The script calls exactly four recipes, from the worktree root, and only their exit codes count.
+The script calls only these recipes, from the worktree root, and only their exit codes count.
+Checks run in this order (cheapest first) after every agent that writes code; the first red one
+goes to a fix agent with its output, up to 3 attempts.
 
-| Recipe | Runs | Must be |
+| Recipe | Required | Must be |
 |---|---|---|
-| `setup` | once, after the worktree is created | installs deps from the lockfile; non-interactive; idempotent |
-| `typecheck` | after every agent that writes code | the compiler, no emit |
-| `lint` | same | the repo's linter, non-fixing (a fixing linter hides what the agent did) |
-| `test` | same | the fast unit suite a developer runs before pushing; no deploys; no external services unless the recipe starts them |
+| `setup` | yes | runs once after the worktree is created; installs deps from the lockfile; non-interactive; idempotent |
+| `format` | no: runs if defined | check mode, never writes (`prettier --check .`, `biome format .`, `ruff format --check`). A writing formatter would hide what the agent did |
+| `typecheck` | yes | the compiler, no emit |
+| `lint` | yes | the repo's linter, non-fixing |
+| `build` | no: runs if defined | the build CI runs (`next build`, `tsc --build`), when typecheck alone misses things like route or bundling errors. Slow: leave it out if typecheck covers it |
+| `test` | yes | the fast unit suite a developer runs before pushing; no deploys; no external services unless the recipe starts them |
+
+Anything else you want gated (a second linter, a schema or i18n check, `knip`/`fallow`) goes
+inside one of these recipes. Each line of a just recipe must pass, so chaining is enough:
+
+```just
+lint:
+    pnpm eslint .
+    pnpm exec fallow check
+```
 
 Rules that keep the loop honest:
 
-- **Green on `main`.** Before any change the script runs the three checks. A check that is red
+- **Green on `main`.** Before any change the script runs every check. A check that is red
   at `base` is reported (`result.json` → `gates.baselineRed`) and **not enforced** for the run.
   A permanently red `lint` means the factory never gates lint.
 - **Fast.** Gates run after implement, after simplify and after every fix round: often 6–10
@@ -68,15 +81,19 @@ test:
     pnpm test
 ```
 
-npm Next.js app:
+npm Next.js app (format + build added by hand; the drafted version had neither):
 
 ```just
 setup:
     npm ci
+format:
+    npx prettier --check .
 typecheck:
     npx tsc --noEmit
 lint:
     npm run lint
+build:
+    npm run build
 test:
     npm test -- --run
 ```
@@ -87,10 +104,12 @@ too slow and need signing; keep them in CI.
 ```just
 setup:
     pnpm install --frozen-lockfile
+format:
+    pnpm exec biome format .
 typecheck:
     pnpm exec tsc --noEmit -p tsconfig.tscheck.json
 lint:
-    pnpm exec biome ci .
+    pnpm exec biome lint .
 test:
     pnpm exec vitest run
 ```
@@ -107,7 +126,8 @@ test:
 ### When the repo has no justfile
 
 The `bootstrap` stage reads the lockfile, `package.json` scripts, Makefile, CI config and
-`CLAUDE.md`, and drafts the four recipes. In an interactive run you approve them and they're
+`CLAUDE.md`, and drafts the required recipes, plus `format` and `build` when the repo has a
+formatter or a CI build step. In an interactive run you approve them and they're
 committed to the repo's `justfile`. With `--yes` they're used from `.factory/justfile` for that
 run only. Approving once is the quickest setup: after that every run uses the committed recipes.
 
@@ -198,8 +218,8 @@ Preflight answers what the repo answers, and asks you only the rest, so these sa
 From the target repo, on `main`:
 
 ```sh
-just --summary                        # lists setup lint test typecheck
-just setup && just typecheck && just lint && just test && echo GATES-GREEN
+just --summary                        # setup typecheck lint test (+ format build)
+just setup && for r in format typecheck lint build test; do just --show $r >/dev/null 2>&1 && { just $r || echo "RED: $r"; }; done
 grep -- "- id:" .review-rules.yml
 ls CLAUDE.md AGENTS.md .claude/conventions.md CONTEXT.md docs/adr 2>/dev/null
 gh auth status && codex login status
