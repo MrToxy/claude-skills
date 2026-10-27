@@ -114,17 +114,16 @@ const conventionsReport = z.object({
 
 // The conventions-reviewer agent (~/.claude/agents) on the whole phase. Its findings cite a rule, so they go straight to fix.
 async function checkConventions({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Finding[]> {
-  const { text } = await runAgent({
+  const { data } = await runAgent({
     spec: agents.conventions[0],
     label: "conventions",
     cwd: run.worktree,
     access: "read",
     agent: "conventions-reviewer",
+    schema: conventionsReport,
     prompt: `Review this change.\nInputs:\n- repo: ${run.worktree}\n- base: ${start}`,
   });
-  const report = conventionsReport.safeParse(lastJson(text));
-  if (!report.success) throw new Error(`conventions: unreadable report:\n${text.slice(-1500)}`);
-  return report.data.findings.map((f) => ({
+  return data.findings.map((f) => ({
     severity: "should-fix",
     confidence: "high",
     file: f.file,
@@ -160,16 +159,6 @@ ${decisionsText(run)}
 Return one entry per criterion, in order.`,
   });
   return data.criteria.filter((c) => !c.met).map((c) => ({ criterion: c.criterion, evidence: c.evidence }));
-}
-
-function lastJson(text: string): unknown {
-  const blocks = [...text.matchAll(/```json\s*([\s\S]*?)```/g)].map((m) => m[1]);
-  for (const candidate of [blocks.at(-1), text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
-    try {
-      if (candidate) return JSON.parse(candidate);
-    } catch {}
-  }
-  return null;
 }
 
 // One fix agent for everything this round surfaced.

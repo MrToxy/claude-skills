@@ -9,7 +9,7 @@ import { gatesUntilGreen, prepareGates, type Gates } from "./gates.ts";
 import { extractPhase, phaseText, preflight } from "./phase.ts";
 import { fix, reviewRound, type Review } from "./review.ts";
 import { commitAll, git } from "./shell.ts";
-import { createRun, decisionsText, readPhase, record, runTools, stage, writeJson, type Run } from "./state.ts";
+import { answer, createRun, decisionsText, readPhase, runTools, stage, writeJson, type Run } from "./state.ts";
 
 type Result = {
   outcome: "pr" | "no-pr" | "replan" | "failed";
@@ -45,16 +45,20 @@ async function main(): Promise<void> {
   const inputPath = existsSync(input) ? resolve(input) : input;
 
   const { phase, drafted } = await extractPhase({ input: inputPath, phaseArg, agents, cwd: repo });
-  const slug = `${(phaseArg || phase.goal).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}-${stamp()}`;
+  const slug = `${phase.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}-${stamp()}`;
   const branch = `factory/${slug}`;
   const worktree = join(dirname(repo), `${basename(repo)}.worktrees`, slug);
   git({ args: ["worktree", "add", "-b", branch, worktree, values.base], cwd: repo });
   ignoreFactoryDir(worktree);
 
   const run = createRun({ worktree, yes: values.yes });
+  // Drafted criteria are a change to the plan, so they go through me; my answer replaces them ("a | b | c").
+  if (drafted) {
+    const proposed = phase.acceptance.join(" | ");
+    const { answer: approved } = await answer({ run, question: { question: "The plan has no acceptance criteria for this phase. Use these drafted ones? (enter = yes, or type your own, separated by |)", checked: [inputPath.slice(0, 200)], default: proposed, blocking: true } });
+    if (approved !== proposed) phase.acceptance = approved.split("|").map((a) => a.trim()).filter(Boolean);
+  }
   writeJson({ run, name: "phase.json", value: phase });
-  if (drafted)
-    record({ run, decision: { question: "The plan has no acceptance criteria for this phase. Use drafted ones?", checked: [String(input).slice(0, 200)], default: phase.acceptance.join(" | "), blocking: false, answer: phase.acceptance.join(" | "), by: "agent" } });
 
   const result: Result = { outcome: "failed", worktree, branch };
   try {
@@ -142,7 +146,7 @@ How to work:
 - Before finishing, run the gates and make them pass: ${gates.required.map((g) => `\`just --justfile '${gates.justfile}' --working-directory . ${g}\``).join(", ")}.
 - Do not commit; the script commits.`,
   });
-  commitAll({ cwd: run.worktree, message: `feat: ${readPhase(run).goal.split("\n")[0].slice(0, 60)}` });
+  commitAll({ cwd: run.worktree, message: `feat: ${readPhase(run).title}` });
 }
 
 async function simplify({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<void> {
@@ -152,7 +156,7 @@ async function simplify({ run, agents, start }: { run: Run; agents: Agents; star
     cwd: run.worktree,
     access: "write",
     skills: ["simplify"],
-    prompt: `/simplify the changes since ${start} (\`git diff ${start} HEAD\`). Keep behavior identical. Do not commit.`,
+    prompt: `/simplify the changes since ${start} (\`git diff ${start} HEAD\`). Keep behavior identical. Never delete or weaken a test. Do not commit.`,
   });
   commitAll({ cwd: run.worktree, message: "refactor: simplify" });
 }

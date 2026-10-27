@@ -4,7 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
-export type Phase = { goal: string; acceptance: string[]; context: string };
+export type Phase = { title: string; goal: string; acceptance: string[]; context: string };
 export type Question = { question: string; checked: string[]; default: string; blocking: boolean };
 export type Decision = Question & { answer: string; by: "agent" | "me" | "auto" };
 

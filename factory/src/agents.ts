@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { query, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import { query, type McpSdkServerConfigWithInstance, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
@@ -22,14 +22,28 @@ export type AgentCall<T> = {
   schema?: z.ZodType<T>;
   mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
   skills?: string[];
-  agent?: string; // run a ~/.claude/agents/<name>.md definition as the main agent
+  agent?: string; // run a ~/.claude/agents/<name>.md definition as the session
 };
 export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
 
 // Runs one stage agent on Claude (Agent SDK) or Codex (`codex exec`), chosen by the spec's model.
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
   const result = isCodex(call.spec) ? await runCodex(call) : await runClaude(call);
-  return { ...result, data: call.schema ? call.schema.parse(result.data) : (undefined as T) };
+  if (!call.schema) return { ...result, data: undefined as T };
+  // An agent definition can answer in prose around the JSON instead of through structured output.
+  const parsed = call.schema.safeParse(result.data ?? lastJson(result.text));
+  if (!parsed.success) throw new Error(`${call.label}: output does not match the schema: ${parsed.error.message}\n${result.text.slice(-1500)}`);
+  return { ...result, data: parsed.data };
+}
+
+function lastJson(text: string): unknown {
+  const blocks = [...text.matchAll(/```json\s*([\s\S]*?)```/g)].map((m) => m[1]);
+  for (const candidate of [blocks.at(-1), text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
+    try {
+      if (candidate) return JSON.parse(candidate);
+    } catch {}
+  }
+  return undefined;
 }
 
 function isCodex(spec: AgentSpec): boolean {
@@ -54,9 +68,10 @@ async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: u
       effort: call.spec.effort,
       cwd: call.cwd,
       env,
-      settingSources: ["user", "project"],
+      // Personal hooks (second brain, Orca) stay out of factory sessions.
+      settings: { disableAllHooks: true },
       skills: call.skills,
-      agent: call.agent,
+      ...(call.agent ? agentSession(call.agent) : { settingSources: ["user", "project"] as SettingSource[] }),
       mcpServers: call.mcpServers,
       allowedTools: mcpTools,
       ...(readOnly && !call.agent ? { tools: ["Read", "Grep", "Glob"] } : {}),
@@ -124,6 +139,14 @@ async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: un
 
 function codexEffort(effort: Effort): string {
   return effort === "max" ? "xhigh" : effort;
+}
+
+// A ~/.claude/agents/<name>.md file run as the session itself: its prompt and tools, no settings
+// (so no operator CLAUDE.md; the agent reads rule files itself), as its own eval suite runs it.
+function agentSession(name: string): { systemPrompt: string; tools?: string[]; settingSources: SettingSource[] } {
+  const [, front, body] = readFileSync(join(homedir(), ".claude", "agents", `${name}.md`), "utf8").split(/^---\s*$/m);
+  const meta = parseYaml(front) as { tools?: string };
+  return { systemPrompt: body.trim(), tools: meta.tools?.split(/,\s*/), settingSources: [] };
 }
 
 // Draft-07 without the $schema key: the Claude CLI rejects zod's default 2020-12 meta-schema reference.

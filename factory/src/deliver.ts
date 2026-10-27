@@ -59,7 +59,7 @@ export async function openPr({ run, agents, base, branch, classification, review
   const placeholder = join(run.dir, "pr-body.md");
   writeFileSync(placeholder, phase.goal);
   const url = gh({
-    args: ["pr", "create", "--base", base, "--head", branch, "--title", title(phase.goal), "--body-file", placeholder, ...(unresolved ? ["--draft"] : [])],
+    args: ["pr", "create", "--base", base, "--head", branch, "--title", phase.title, "--body-file", placeholder, ...(unresolved ? ["--draft"] : [])],
     cwd: run.worktree,
   });
   await runAgent({
@@ -75,11 +75,6 @@ Context files: .factory/phase.json (goal, acceptance), .factory/decisions.md (de
   writeFileSync(placeholder, `${attention({ classification, review, demo })}\n${body}\n\n<details><summary>Decisions log</summary>\n\n${decisionsText(run)}\n</details>\n`);
   gh({ args: ["pr", "edit", url, "--body-file", placeholder], cwd: run.worktree });
   return url;
-}
-
-function title(goal: string): string {
-  const line = goal.split("\n")[0];
-  return line.length > 72 ? `${line.slice(0, 69)}…` : line;
 }
 
 // The top of the PR body: what I must look at, before /visual-pr's description.

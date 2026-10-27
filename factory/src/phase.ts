@@ -6,6 +6,7 @@ import { answer, questionSchema, record, type Phase, type Run } from "./state.ts
 const extraction = z.object({
   status: z.enum(["found", "not_found", "ambiguous"]),
   message: z.string().describe("Why not found / which candidates matched; empty when found"),
+  title: z.string().describe("Imperative summary, at most 60 characters, for the commit and PR title"),
   goal: z.string(),
   acceptance: z.array(z.string()),
   acceptanceDrafted: z.boolean().describe("true when the plan had no acceptance criteria and you wrote them"),
@@ -25,7 +26,7 @@ export async function extractPhase({ input, phaseArg, agents, cwd }: { input: st
 
 Phase: ${phaseArg ? `"${phaseArg}" — match it the way a person would (heading, number, or name). If no part of the plan is clearly that phase, status not_found; if several could be, status ambiguous and list them in message.` : "none given — the whole input is one phase."}
 
-Return the phase's goal, its acceptance criteria as written (one testable statement each), and its context.
+Return a short title, the phase's goal, its acceptance criteria as written (one testable statement each), and its context.
 If the plan states no acceptance criteria for this phase, draft them from the goal (observable, testable) and set acceptanceDrafted.
 
 <plan>
@@ -33,7 +34,7 @@ ${plan}
 </plan>`,
   });
   if (data.status !== "found") throw new Error(`Phase ${data.status.replace("_", " ")}: ${data.message}`);
-  return { phase: { goal: data.goal, acceptance: data.acceptance, context: data.context }, drafted: data.acceptanceDrafted };
+  return { phase: { title: data.title, goal: data.goal, acceptance: data.acceptance, context: data.context }, drafted: data.acceptanceDrafted };
 }
 
 const preflightResult = z.object({
