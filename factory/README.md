@@ -147,7 +147,7 @@ not yours: confirm it or keep the flag.
 | case | hidden tests | loop | demo | risk | blocking q | time |
 |---|---|---|---|---|---|---|
 | LOW (form wiring) | pass | all stages, gates green | starts | HIGH vs LOW (above) | asked 1, expected 0 | 15 min |
-| HIGH, ambiguous (offer creation) | pass | all stages, 3 rounds | starts | HIGH ✓ | asked 2, expected ≥1 ✓ | 48 min of work + a 7 h Codex hang |
+| HIGH, ambiguous (offer creation) — ran with the Interface section | pass† | all stages, 3 rounds | starts | HIGH ✓ | asked 2, expected ≥1 ✓ | 48 min of work + a 7 h Codex hang |
 | HIGH (account deletion) | fail: name-guessing* | all stages | starts | HIGH ✓ | asked 1, expected 0 | — |
 | HIGH (saved searches) | fail: name-guessing* | all stages | starts | HIGH ✓ | asked 1, expected 0 | — |
 | HIGH (CRM opportunity) | fail: name-guessing* + snapshot | all stages | starts | HIGH ✓ | asked 4, expected 0 | — |
@@ -157,6 +157,8 @@ the case inputs never named. Each case's `input.md` now has an `## Interface` se
 new symbols the tests depend on, the way a real plan names its seams. One case's HTML snapshot is
 no longer in `hidden/`. Reruns of those three cases are in `evals/results/`; read the newest
 directory.
+
+† Its `## Interface` line for `createWebsiteOffer` states the country is derived from the phone, while its `## Open` section still calls that undecided. The answer to the ambiguity leaked into the input, so this pass overstates it.
 
 Codex hang: a `confirm` call in review round 2 produced no output for 7 h with the machine awake.
 `runCodex` now kills Codex after 20 min with no output and retries once.

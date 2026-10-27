@@ -131,12 +131,12 @@ async function runCodexOnce<T>(call: AgentCall<T>): Promise<{ text: string; data
   }
   let sessionId: string | null = null;
   const code = await new Promise<number>((resolve, reject) => {
-    const child = spawn("codex", [...args, "-"], { cwd: call.cwd, stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn("codex", [...args, "-"], { cwd: call.cwd, stdio: ["pipe", "pipe", "inherit"], detached: true });
     child.stdin.end(call.prompt);
     let buffer = "";
     let idle = setTimeout(stall, CODEX_IDLE_MS);
     function stall() {
-      child.kill("SIGKILL");
+      process.kill(-child.pid!, "SIGKILL"); // the whole group: a stalled pnpm/tsc under Codex dies too
       reject(new CodexStalled(`codex exec stalled: no output for ${CODEX_IDLE_MS / 60_000} min`));
     }
     child.stdout.on("data", (chunk: Buffer) => {
