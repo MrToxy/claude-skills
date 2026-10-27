@@ -134,4 +134,22 @@ Built autonomously; each is João's to confirm or reverse.
 ## Not verified
 
 - `pr` stage end to end (push, `gh pr create`, `/visual-pr` editing the body): no throwaway GitHub repo was created overnight. Everything up to and including the demo ran on a fixture repo.
-- A real golden-set run (`just eval`): see the eval results below.
+## Eval results (2026-10-27, default `agents.yml`)
+
+`just eval-check`: all 5 cases FAIL at `ref` and PASS at `shipped`.
+
+`just eval-classify`: 4/5. The miss is the LOW case. Both models flag `server-actions` because the
+change starts sending visitor PII through an existing server action. The LOW label was inferred,
+not yours: confirm it or keep the flag.
+
+`just eval` (full runs, `--yes --no-pr`):
+
+| case | hidden tests | loop | demo | risk | blocking q | time |
+|---|---|---|---|---|---|---|
+| LOW (form wiring) | pass | all stages, gates green | starts | HIGH vs LOW (above) | asked 1, expected 0 | 15 min |
+
+The question it asked is real: the installed SDK types `email` as required, which conflicts with
+the "no email" criterion, and the fix is a version bump. The case's `blockingQuestion: false`
+label is probably what should change.
+
+Attention-file overlap can't pass on a LOW case: the review map lists only flagged code.
