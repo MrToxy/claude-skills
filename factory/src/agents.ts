@@ -97,7 +97,22 @@ async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: u
   return { text, data, sessionId };
 }
 
+// codex exec has no stall watchdog (one hung 7 h in an eval): no event for this long → kill, retry once.
+const CODEX_IDLE_MS = 20 * 60_000;
+
 async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+  try {
+    return await runCodexOnce(call);
+  } catch (error) {
+    if (!(error instanceof CodexStalled)) throw error;
+    console.log(`  [${call.label}] ${error.message}; retrying once`);
+    return runCodexOnce(call);
+  }
+}
+
+class CodexStalled extends Error {}
+
+async function runCodexOnce<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
   if (call.mcpServers || call.skills || call.agent)
     throw new Error(`${call.label}: Codex cannot run SDK tools, skills or agents; give this stage a Claude model.`);
   const dir = mkdtempSync(join(tmpdir(), "factory-codex-"));
@@ -119,7 +134,14 @@ async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: un
     const child = spawn("codex", [...args, "-"], { cwd: call.cwd, stdio: ["pipe", "pipe", "inherit"] });
     child.stdin.end(call.prompt);
     let buffer = "";
+    let idle = setTimeout(stall, CODEX_IDLE_MS);
+    function stall() {
+      child.kill("SIGKILL");
+      reject(new CodexStalled(`codex exec stalled: no output for ${CODEX_IDLE_MS / 60_000} min`));
+    }
     child.stdout.on("data", (chunk: Buffer) => {
+      clearTimeout(idle);
+      idle = setTimeout(stall, CODEX_IDLE_MS);
       buffer += chunk.toString();
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
@@ -130,7 +152,10 @@ async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: un
       }
     });
     child.on("error", reject);
-    child.on("close", (status) => resolve(status ?? 1));
+    child.on("close", (status) => {
+      clearTimeout(idle);
+      resolve(status ?? 1);
+    });
   });
   if (code !== 0) throw new Error(`${call.label}: codex exec exited ${code}`);
   const text = readFileSync(last, "utf8");

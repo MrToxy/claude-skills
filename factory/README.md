@@ -147,6 +147,25 @@ not yours: confirm it or keep the flag.
 | case | hidden tests | loop | demo | risk | blocking q | time |
 |---|---|---|---|---|---|---|
 | LOW (form wiring) | pass | all stages, gates green | starts | HIGH vs LOW (above) | asked 1, expected 0 | 15 min |
+| HIGH, ambiguous (offer creation) | pass | all stages, 3 rounds | starts | HIGH ✓ | asked 2, expected ≥1 ✓ | 48 min of work + a 7 h Codex hang |
+| HIGH (account deletion) | fail: name-guessing* | all stages | starts | HIGH ✓ | asked 1, expected 0 | — |
+| HIGH (saved searches) | fail: name-guessing* | all stages | starts | HIGH ✓ | asked 1, expected 0 | — |
+| HIGH (CRM opportunity) | fail: name-guessing* + snapshot | all stages | starts | HIGH ✓ | asked 4, expected 0 | — |
+
+\* The hidden tests imported shipped names (`deleteWebsiteUserLink`, `saveDbUserSearch`, …) that
+the case inputs never named. Each case's `input.md` now has an `## Interface` section listing the
+new symbols the tests depend on, the way a real plan names its seams. One case's HTML snapshot is
+no longer in `hidden/`. Reruns of those three cases are in `evals/results/`; read the newest
+directory.
+
+Codex hang: a `confirm` call in review round 2 produced no output for 7 h with the machine awake.
+`runCodex` now kills Codex after 20 min with no output and retries once.
+
+Every "expected 0" case asked a real blocking question (e.g. a type conflict between the installed
+SDK and a criterion). The `blockingQuestion: false` labels are probably wrong; confirm per case.
+
+bisondesk: `lint` and `test` were red at the base, so only `typecheck` gated those runs
+(`result.json` `gates.baselineRed`).
 
 The question it asked is real: the installed SDK types `email` as required, which conflicts with
 the "no email" criterion, and the fix is a version bump. The case's `blockingQuestion: false`
