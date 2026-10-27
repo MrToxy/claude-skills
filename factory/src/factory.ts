@@ -143,7 +143,7 @@ Decisions already made (follow them):
 ${decisionsText(run)}
 
 How to work:
-- Follow the repo's CLAUDE.md/AGENTS.md, its conventions, and the patterns of the code next to yours.
+- Follow the repo's CLAUDE.md/AGENTS.md, .claude/conventions.md (avoid list) and CONTEXT.md (domain terms) when present, and the patterns of the code next to yours.
 - Each acceptance criterion gets at least one test that fails without your change.
 - Unsure about something the plan, code, ADRs and docs do not settle → the ask tool. Say what you checked and the default you'd pick; blocking only when the answer changes behavior, scope, data or acceptance criteria. Never ask what the code answers.
 - A criterion is wrong or incomplete → propose_acceptance. What you learned invalidates the phase → replan, then stop.

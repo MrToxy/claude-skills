@@ -26,7 +26,8 @@ just -f …/factory/justfile phase "Add a soft-delete to trucks"                
 
 Or from an agent: `/factory …` (Claude Code), `/skill:factory …` (pi), `$factory …` (Codex).
 It opens the run in an Orca terminal so you can answer its questions. Install, arguments,
-sandbox rules per agent: [`CALLING.md`](CALLING.md).
+sandbox rules per agent: [`CALLING.md`](CALLING.md). Preparing a repo (gates, conventions,
+risk rules): [`SETUP.md`](SETUP.md).
 
 | Arg / flag | Meaning |
 |---|---|

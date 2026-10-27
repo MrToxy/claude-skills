@@ -174,7 +174,7 @@ export async function fix({ run, agents, review: r }: { run: Run; agents: Agents
     label: "fix",
     cwd: run.worktree,
     access: "write",
-    prompt: `Fix these review findings. Each was confirmed by two reviewers, a convention rule, or the verifier. Make the smallest change that resolves each; add or adjust tests where a finding shows missing coverage. Do not commit.
+    prompt: `Fix these review findings. Each was confirmed by two reviewers, a convention rule, or the verifier. Make the smallest change that resolves each; add or adjust tests where a finding shows missing coverage. Follow CLAUDE.md/AGENTS.md, .claude/conventions.md and CONTEXT.md when present. Do not commit.
 
 ${phaseText(readPhase(run))}
 

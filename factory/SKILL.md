@@ -6,7 +6,7 @@ description: >-
   review rounds, conventions, acceptance verifier), builds a demo and opens one PR via
   /visual-pr. User-invoked only (Claude Code /factory, pi /skill:factory, Codex $factory):
   <plan-file | "prompt"> ["phase"] [base] [--yes] [--no-pr] [--agent stage=model:effort].
-  Also: eval [case], status.
+  Also: setup, eval [case], status.
 disable-model-invocation: true
 metadata:
   author: joaopetinga
@@ -18,6 +18,14 @@ metadata:
 Thin wrapper over the CLI in this directory. The CLI does the work; this skill starts it in
 the right place, and reads its results back. Never reimplement a stage here.
 Arguments, sandbox rules per agent (Claude Code, pi, Codex) and result files: `CALLING.md`.
+Preparing a target repo (gate recipes, conventions files, `.review-rules.yml`): `SETUP.md`.
+
+## Set up a repo
+
+`setup` / "is this repo ready": follow `SETUP.md` § 6 in the target repo and report each line:
+recipes present, gates green on `main`, rule ids, conventions files found, `gh` + Codex logins.
+Missing recipes or rules → draft them per `SETUP.md` §§ 1 and 3 and show them to João before
+writing anything.
 
 `FACTORY` = the directory this SKILL.md lives in (resolve the symlink: `realpath`).
 

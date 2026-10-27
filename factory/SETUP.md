@@ -1,0 +1,216 @@
+# Setting up a repo for the factory
+
+What a target repo needs so a run is gated, reviewed against your conventions and classified
+correctly. Everything here is optional: the factory runs on a bare repo. Each step you skip
+removes one guarantee, and the table says which.
+
+| Step | File in the target repo | Without it |
+|---|---|---|
+| 1. Gates | `justfile`: `setup`, `typecheck`, `lint`, `test` | an agent drafts recipes on every run; a check red at `base` is not enforced |
+| 2. Conventions | `CLAUDE.md` / `AGENTS.md`, `.claude/conventions.md`, `CONTEXT.md`, `docs/adr/` | conventions are inferred from code only (≥3 examples, ≥75% agreement) plus your global `~/.claude/CLAUDE.md` |
+| 3. Risk rules | `.review-rules.yml` | only built-in triggers mark a change HIGH (deps/lockfile, env/config, 400+ lines) |
+| 4. Context for questions | ADRs, PRDs, READMEs | preflight asks you what the docs would have answered |
+| 5. Access | `gh` login, Codex login, Claude login | the run fails at the first stage that needs it |
+
+Then check it (§ 6).
+
+## 1. Gates: the justfile contract
+
+The script calls exactly four recipes, from the worktree root, and only their exit codes count.
+
+| Recipe | Runs | Must be |
+|---|---|---|
+| `setup` | once, after the worktree is created | installs deps from the lockfile; non-interactive; idempotent |
+| `typecheck` | after every agent that writes code | the compiler, no emit |
+| `lint` | same | the repo's linter, non-fixing (a fixing linter hides what the agent did) |
+| `test` | same | the fast unit suite a developer runs before pushing; no deploys; no external services unless the recipe starts them |
+
+Rules that keep the loop honest:
+
+- **Green on `main`.** Before any change the script runs the three checks. A check that is red
+  at `base` is reported (`result.json` → `gates.baselineRed`) and **not enforced** for the run.
+  A permanently red `lint` means the factory never gates lint.
+- **Fast.** Gates run after implement, after simplify and after every fix round: often 6–10
+  times a run. Keep `test` to the unit suite; integration suites belong in CI.
+- **Deterministic and offline.** A flaky test sends the fix agent after code that isn't broken.
+  Snapshot tests must not depend on time or locale.
+- **Wrap, don't reinvent.** A recipe calls what the repo already has (`make`, `pnpm`, `npm run`),
+  so CI and the factory agree.
+- **No prompts, no watch mode.** `vitest` → `vitest run`; `jest` → `--watchAll=false`.
+
+### Recipes by stack
+
+These are the recipes the bootstrap agent drafted for real repos during the evals.
+
+pnpm monorepo with a Makefile (Koa backend):
+
+```just
+setup:
+    pnpm install --frozen-lockfile
+typecheck:
+    npx tsc --build tsconfig.build.json
+lint:
+    make lint
+test:
+    make unit-tests
+```
+
+pnpm workspace (Koa API + packages):
+
+```just
+setup:
+    pnpm install --frozen-lockfile
+typecheck:
+    pnpm exec tsc --noEmit
+lint:
+    pnpm lint
+test:
+    pnpm test
+```
+
+npm Next.js app:
+
+```just
+setup:
+    npm ci
+typecheck:
+    npx tsc --noEmit
+lint:
+    npm run lint
+test:
+    npm test -- --run
+```
+
+Vite + Capacitor app (not run in the evals): gate the web layer only. Native builds (`cap sync`, Xcode, Gradle) are
+too slow and need signing; keep them in CI.
+
+```just
+setup:
+    pnpm install --frozen-lockfile
+typecheck:
+    pnpm exec tsc --noEmit -p tsconfig.tscheck.json
+lint:
+    pnpm exec biome ci .
+test:
+    pnpm exec vitest run
+```
+
+Tests that need a database or queue: start them inside the recipe and tear them down at the end,
+so the exit code still means "the code works":
+
+```just
+test:
+    docker compose -f docker-compose.test.yaml up -d --wait
+    make unit-tests; code=$?; docker compose -f docker-compose.test.yaml down; exit $code
+```
+
+### When the repo has no justfile
+
+The `bootstrap` stage reads the lockfile, `package.json` scripts, Makefile, CI config and
+`CLAUDE.md`, and drafts the four recipes. In an interactive run you approve them and they're
+committed to the repo's `justfile`. With `--yes` they're used from `.factory/justfile` for that
+run only. Approving once is the quickest setup: after that every run uses the committed recipes.
+
+## 2. Conventions
+
+The `conventions` stage runs `conventions-reviewer` on the lines each phase adds or changes.
+The `implement` and `fix` agents load the same project files, so the code is written to them
+before it is reviewed against them. Sources, highest priority first:
+
+1. **`.claude/conventions.md`**: the avoid list. One line per rule:
+   ```md
+   - avoid `Date.now()`, use `clock.now()` from `src/clock.ts`
+   - avoid default exports
+   - avoid `any`, use `unknown` and narrow
+   ```
+2. **`CLAUDE.md` / `AGENTS.md`**: project rules. The file nearest the changed file wins, so a
+   package can override the root (`packages/billing/CLAUDE.md`). Write code rules as rules:
+   "Functions with 2+ params of the same type take one object param", not "we like clean code".
+3. **Domain language**: `CONTEXT.md` with `**Term**:` definitions and `_Avoid_:` aliases, or a
+   `CONTEXT-MAP.md` that points to one per module:
+   ```md
+   **Customer**: a company that leases trucks from us.
+   _Avoid_: client, account
+   ```
+   Accepted ADRs (`docs/adr/`) and PRDs (`docs/prds/`) feed the same term map.
+4. **Patterns in the code**: learned per directory from code outside the diff. A pattern counts
+   only with ≥3 examples and ≥75% agreement. Inconsistent code = no convention = nothing enforced.
+5. **Your global rules**: `~/.claude/CLAUDE.md`, code rules only. Anything the project says
+   overrides them.
+
+What not to put there: anything a configured linter or formatter already enforces. The reviewer
+skips it, and the `lint` gate catches it anyway. A rule that can be a lint rule should be one.
+
+## 3. Risk rules: `.review-rules.yml`
+
+Decides HIGH vs LOW. HIGH gets both reviewers (Claude + Codex), cross-checks, and a review map
+at the top of the PR naming the lines to read first. LOW gets one reviewer.
+
+```yaml
+- id: tenant-isolation
+  why: cross-tenant data access
+  globs: [src/tenancy/**, "**/*tenant*"]
+- id: auth
+  why: who is signed in and what they can reach
+  globs: [src/auth/**, src/middleware.ts]
+- id: migrations
+  why: schema changes run once against production data
+  globs: ["**/migrations/**"]
+- id: money
+  why: prices, amounts and invoices
+  globs: [src/billing/**, src/leasing/amounts*]
+- id: pii
+  why: personal data stored, sent or deleted
+  globs: [src/users/**, src/contacts/**]
+```
+
+- `id` is what flags cite; the classifier drops a flag whose id isn't in this file.
+- `why` is what the models read to find changes outside the globs, e.g. a tenant filter removed
+  in a file that no glob matches. Write it as the harm, not the folder.
+- `globs` are the code-first check: any changed file matching them → HIGH, no model needed.
+- Built in, no rule needed: `dependencies` (package.json, lockfiles), `env-config` (`.env*`,
+  `*.config.*`, Dockerfile, CI, Capacitor config), `size` (400+ changed lines).
+- Rules are read from the phase's `base` commit. A branch can't loosen its own classification;
+  commit rule changes on their own, before the phase.
+- Tune it: when a PR review comment lands on code the run marked LOW, add the rule that would
+  have caught it, then run `just eval-classify` so the golden set doesn't regress.
+
+## 4. Context the agents read
+
+Preflight answers what the repo answers, and asks you only the rest, so these save questions:
+
+- `docs/adr/`: accepted decisions ("soft-delete everywhere", ADR-012). Preflight cites them.
+- `docs/prds/`: goals, non-goals, acceptance criteria.
+- `README.md` per package: how to run it. The demo stage uses this to build its one command.
+- `CLAUDE.md`: commands, gotchas, "never touch X".
+
+## 5. Access
+
+- `gh auth status` shows an account that can push to the repo. An org that needs another
+  account: prefix runs with `GH_TOKEN=$(gh auth token --user <account>)`.
+- `codex login status`: the `classify`, `review` and `verify` stages call Codex.
+- Claude Code logged in with your subscription, and `ANTHROPIC_API_KEY` unset (a run aborts if
+  a session reports an API-key source).
+- The repo's parent directory is writable: worktrees go to `<repo>.worktrees/<slug>`.
+
+## 6. Check the setup
+
+From the target repo, on `main`:
+
+```sh
+just --summary                        # lists setup lint test typecheck
+just setup && just typecheck && just lint && just test && echo GATES-GREEN
+grep -- "- id:" .review-rules.yml
+ls CLAUDE.md AGENTS.md .claude/conventions.md CONTEXT.md docs/adr 2>/dev/null
+gh auth status && codex login status
+```
+
+Then a dry run on something small, no PR:
+
+```sh
+just -f <factory>/justfile phase "Add a unit test for <some pure function>" "" main --no-pr
+cat ../<repo>.worktrees/*/.factory/result.json   # outcome no-pr, gates.baselineRed []
+```
+
+`gates.baselineRed` not empty → fix those checks on `main` first. Otherwise the factory can't
+hold a phase to them.
