@@ -75,7 +75,7 @@ async function main(): Promise<void> {
     result.head = git({ args: ["rev-parse", "HEAD"], cwd: worktree });
     writeJson({ run, name: "result.json", value: result });
     idle();
-    console.log(`\nworktree: ${worktree}\nbranch:   ${branch}\noutcome:  ${result.outcome}${result.prUrl ? `\npr:       ${result.prUrl}` : ""}`);
+    console.log(`\nworktree: ${worktree}\nbranch:   ${branch}\noutcome:  ${result.outcome}${result.prUrl ? `\npr:       ${result.prUrl}` : ""}${result.reason && result.outcome !== "failed" ? `\nleft:     ${result.reason}` : ""}`);
     console.log(`FACTORY_RESULT ${join(run.dir, "result.json")}`);
   }
   process.exitCode = result.outcome === "failed" ? 1 : 0;
@@ -126,9 +126,11 @@ async function runPhase({ run, agents, input, base, branch, maxRounds, noPr, res
   result.demo = { command: demo.command, starts: demo.starts };
 
   const prUrl = noPr ? undefined : await stage({ run, name: "pr", fn: () => openPr({ run, agents, base, branch, classification, review, demo }) });
-  Object.assign(result, { outcome: prUrl ? "pr" : "no-pr", prUrl }); // the PR exists even if the plan update fails
+  // Cap reached with work left: the PR lists it, but a --no-pr run would end looking clean.
+  const reason = review.toFix.length || review.unmet.length ? `${review.toFix.length} finding(s) and ${review.unmet.length} unmet criteria left after ${maxRounds} review rounds: ${join(run.dir, `review-${maxRounds}.json`)}` : undefined;
+  Object.assign(result, { outcome: prUrl ? "pr" : "no-pr", prUrl, reason }); // the PR exists even if the plan update fails
   await stage({ run, name: "plan-update", fn: () => proposePlanUpdate({ run, agents, input }) });
-  return { outcome: prUrl ? "pr" : "no-pr", prUrl };
+  return { outcome: prUrl ? "pr" : "no-pr", prUrl, reason };
 }
 
 async function implement({ run, agents, gates }: { run: Run; agents: Agents; gates: Gates }): Promise<void> {
@@ -148,7 +150,8 @@ ${decisionsText(run)}
 How to work:
 - Follow the repo's CLAUDE.md/AGENTS.md, .claude/conventions.md (avoid list) and CONTEXT.md (domain terms) when present, and the patterns of the code next to yours.
 - Each acceptance criterion gets at least one test that fails without your change.
-- Unsure about something the plan, code, ADRs and docs do not settle → the ask tool. Say what you checked and the default you'd pick; blocking only when the answer changes behavior, scope, data or acceptance criteria. Never ask what the code answers.
+- Unsure about something the plan, code, ADRs and docs do not settle → the ask tool. Say what you checked and the default you'd pick; blocking only when the answer changes behavior, scope, data or acceptance criteria, or your default departs from the plan. Never ask what the code answers.
+- Every question goes through the ask tool, never as text at the end of your turn: nobody reads that text, and ending your turn ends the phase. An answer that asks for more (an explanation, a comparison, a second opinion) → do it, then ask again with the ask tool, the result in the question.
 - A criterion is wrong or incomplete → propose_acceptance. What you learned invalidates the phase → replan, then stop.
 - Before finishing, run the gates and make them pass: ${gates.required.map((g) => `\`just --justfile '${gates.justfile}' --working-directory . ${g}\``).join(", ")}.
 - Do not commit; the script commits.`,

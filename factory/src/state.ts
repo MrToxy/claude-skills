@@ -116,7 +116,7 @@ const questionShape = {
   question: z.string(),
   checked: z.array(z.string()).describe("What you read before asking: plan sections, files, ADRs, docs"),
   default: z.string().describe("What you will do if nobody answers, and why"),
-  blocking: z.boolean().describe("true when the answer changes behavior, scope, data or acceptance criteria"),
+  blocking: z.boolean().describe("true when the answer changes behavior, scope, data or acceptance criteria, or your default departs from the plan"),
 };
 export const questionSchema = z.object(questionShape);
 
