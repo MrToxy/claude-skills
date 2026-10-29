@@ -33,7 +33,8 @@ export async function reviewRound({ run, agents, risk, from, start }: { run: Run
     verify({ run, agents, start }),
   ]);
   const { agreed, single } = group(reviews);
-  const confirmed = reviewers.length > 1 ? await crossCheck({ run, reviewers, findings: single, diff: delta }) : single;
+  // Confirmers are every review model, even on LOW risk where one reviewed: no single model's finding reaches fix unchecked.
+  const confirmed = agents.review.length > 1 ? await crossCheck({ run, reviewers: agents.review, findings: single, diff: delta }) : single;
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
   const toFix = [...agreed, ...confirmed, ...conventions].filter(keep);
   const key = (f: Finding) => `${f.file}|${f.line}|${f.issue_identity}`;
