@@ -34,7 +34,7 @@ risk rules): [`SETUP.md`](SETUP.md).
 | `input` | plan file (any format) or a prompt |
 | `phase` | as written in the plan; `""` = the whole input is one phase |
 | `base` | branch to start from (default `main`) |
-| `--agent stage=model:effort` | per-run override, repeatable; arrays: `review=opus:high,codex:high` |
+| `--agent <agent>=model:effort` | per-run model override of `agents/<agent>.md`, repeatable; arrays: `review=opus:high,codex:high` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied |
 | `--no-pr` | everything except push + PR |
 | `--max-rounds N` | review/fix rounds (default 3) |
@@ -52,6 +52,14 @@ FACTORY_RESULT …/.factory/result.json
 
 Questions arrive on the terminal as `❓ question / checked / default`; press enter to take
 the default. Approvals (gate recipes, acceptance-criteria changes, plan updates) are `[y/N]`.
+Either can also be answered on the progress page; the first answer wins.
+
+## Progress page
+
+`http://localhost:4477` (`FACTORY_UI_PORT`): every run on this machine, its stages with their checks and
+artifacts, the ledger, decisions and agents. Answers open questions and resumes a stopped run. A run starts it
+when it is not up (the run prints `ui: …/#<slug>`); `just ui` starts it by hand. Runs are listed from
+`~/.factory/runs.jsonl` (`FACTORY_HOME`).
 
 Outcomes:
 - `pr`: opened. Draft when an acceptance criterion is unmet or findings are left after the last round.
@@ -63,25 +71,31 @@ Push/PR use whatever `gh` is logged in as. For TheTruckCompany repos:
 
 ## What a run does
 
+Read top-down in `buildPhase` (`src/flow.ts`). Each stage writes an artifact (schema in `src/artifacts.ts`),
+and the script checks it before the next stage starts ("agent proposes, code disposes"):
+
 ```
 extract phase ── not found / ambiguous → exit, no worktree
 worktree <repo>.worktrees/<slug>, branch factory/<slug>
-gates:prepare   justfile recipes (drafted + approved if missing), just setup, baseline
-preflight       answers what the code answers, asks you the rest in one batch
-implement       ask / propose_acceptance / replan tools; script commits
-gates           format?, typecheck, lint, build?, test — fix agent until green (exit code decides)
-simplify        /simplify skill, then gates
-classify        globs + deps + config + size (code), then Claude and Codex (union) → risk, review map
-review × N      reviewers on the delta, conventions-reviewer, Codex verifier on the latest criteria
-                agreed → fix; one model only → the other confirms first; then gates
-demo            one command in .factory/demo/, checked to start
-pr              push, gh pr create, /visual-pr body, attention block on top (draft if anything is unresolved)
-plan-update     proposed edits to later phases; applied only on your yes
+stage             artifact                 checked
+commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
+preflight         preflight.json           every answered + asked question is in decisions.md
+implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan tools
+gates.implement   gates.implement.json     format?, typecheck, lint, build?, test — fix-gate agent until green (exit code decides)
+simplify          simplify.json            no test file deleted
+gates.simplify    gates.simplify.json
+classify          classify.json            every flag is in the review map; globs + deps + config + size, then Claude and Codex (union)
+review × N        review-N.json            findings point at real files; reviewers on the delta, confirm, conventions, verifier
+fix × N           fix-N.json               HEAD moved; agreed findings, or confirmed by the other model
+gates.fix × N     gates.fix-N.json
+demo              demo.json                a command, worktree clean; files in .factory/demo/
+pr                pr.json                  url is a PR; push, gh pr create (or the open one), /visual-pr, attention block
+plan-update       plan-update.json         proposed edits to later phases; applied only on your yes; failure is not fatal
 ```
 
-Everything the run knows is in `<worktree>/.factory/` (git-ignored): `result.json`,
-`log.jsonl` (stage durations), `decisions.md`, `questions.jsonl`, `phase.json`,
-`classify.json`, `review-N.json`, `demo.json`, `replan.md`, `plan-update.md`.
+Everything the run knows is in `<worktree>/.factory/` (git-ignored): the artifacts above, `result.json`,
+`log.jsonl` (stage durations), `events.jsonl` (what the progress page and resume read), `decisions.md`,
+`questions.jsonl`, `phase.json`, `run.json`, `replan.md`, `plan-update.md`.
 
 ## Recovery
 
@@ -109,6 +123,7 @@ Not handled yet:
 
 - `agents/<name>.md` — one per agent: frontmatter (purpose, models + effort, access, tools, skills,
   definition) and the prompt as its body, `{{var}}` filled by the stage. See [`agents/README.md`](agents/README.md).
+- `src/flow.ts` — the stages, in order; `src/artifacts.ts` — what each one leaves.
 - Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
 - Target repo `.review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids.
 

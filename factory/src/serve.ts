@@ -109,8 +109,10 @@ function events(run: Known): Record<string, unknown>[] {
   return readJsonl({ file: join(run.dir, "events.jsonl") });
 }
 
+// Questions a live run waits on. A run that died mid-question leaves its file; resuming asks again.
 function pending(run: Known): unknown[] {
   const dir = join(run.dir, "pending");
+  if (!alive(run)) return [];
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => readJson(join(dir, f))) : [];
 }
 

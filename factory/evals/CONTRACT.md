@@ -54,8 +54,10 @@ Files the factory writes in `<worktree>/.factory/`:
 
 | File | Shape |
 |---|---|
-| `result.json` | `{ outcome: "pr" \| "no-pr" \| "replan" \| "failed", worktree, branch, start, head, risk, demo?: { command }, prUrl?, reason? }` |
-| `log.jsonl` | one line per stage: `{ stage, startedAt, ms, ok, round?, detail? }` |
+| `result.json` | `{ outcome: "pr" \| "no-pr" \| "replan" \| "failed", worktree, branch, start, head, risk, demo?: { command, starts }, gates?: { required, baselineRed }, prUrl?, reason? }` |
+| `log.jsonl` | one line per stage run: `{ stage, startedAt, ms, ok, round?, detail? }`. Stages: `commands`, `preflight`, `implement`, `gates.implement`, `simplify`, `gates.simplify`, `classify`, `review`/`fix`/`gates.fix` (with `round`), `demo`, `pr`, `plan-update`. A stage skipped on resume writes no line |
+| `<stage>[-<round>].json` | the stage's artifact, schema in `src/artifacts.ts`; present = the stage is done |
+| `events.jsonl` | `{ t, type, … }`: `line` (ledger text), `stage` (start with `head` / done / failed / skipped), `check`, `session`, `session-end` |
 | `classify.json` | `{ risk, flags: [{ rule, file, lines: [from, to], by }], disagreements, reviewMap }` |
 | `decisions.md` | every question, answer, and who answered |
 | `questions.jsonl` | every `ask`: `{ question, checked, default, blocking, answer, by }` |

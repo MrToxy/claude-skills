@@ -41,12 +41,12 @@ just -f <factory>/justfile phase <input> [phase] [base] [flags…]
 | `base` | branch to start from; pass the previous phase's branch to stack | `main` | `factory/phase-2-kanban-20261027101500` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied | off | |
 | `--no-pr` | everything except push + PR | off | |
-| `--agent stage=model:effort` | per-run model override, repeatable; comma list for multi-agent stages | `agents/*.md` | `--agent implement=opus:max --agent review=opus:high,codex:high` |
+| `--agent <agent>=model:effort` | per-run model override, repeatable; comma list for multi-model agents | `agents/*.md` | `--agent implement=opus:max --agent review=opus:high,codex:high` |
 | `--max-rounds N` | review/fix rounds, ≥ 1 | `3` | |
 | `--repo <path>` | target repo when not run from inside it | cwd | |
 
-Stages for `--agent`: `extract preflight bootstrap implement fix simplify classify review
-conventions verify demo pr plan`. Models: Claude aliases or ids (`opus`, `sonnet`, `haiku`,
+Agents for `--agent` (one file each in `agents/`): `extract bootstrap preflight implement fix-gate fix
+simplify classify review confirm conventions verify demo pr plan`; `confirm` follows `review`'s models. Models: Claude aliases or ids (`opus`, `sonnet`, `haiku`,
 `claude-opus-5-5`), `codex` (Codex's configured default), `codex:<model>`.
 
 GitHub account: push and PR use whatever `gh` is logged in as. For an org that needs another
@@ -66,7 +66,8 @@ stdin. An agent's shell tool can't answer those, so pick one:
    just -f <factory>/justfile wait <terminal> [<cursor answered>]   # blocks until a prompt or FACTORY_EXIT
    orca terminal send --terminal <terminal> --text '<answer>' --enter
    ```
-   `wait` prints `cursor: N`, then the question block or the run's last lines. Before `send`,
+   `wait` prints `cursor: N`, then the question block or the run's last lines. A question answered on the
+   progress page moves the cursor too (the terminal prints `answered on the page: …`). Before `send`,
    run `wait` again: an unchanged cursor means nobody answered in the terminal meanwhile. Pass
    the answered cursor to the next `wait` so it skips that prompt. Loop in `SKILL.md` step 2.
    No Orca: the agent prints the `just …` command and you run it in your own terminal.
@@ -76,6 +77,13 @@ stdin. An agent's shell tool can't answer those, so pick one:
    nohup just -f <factory>/justfile phase '<input>' '<phase>' <base> --yes > <log> 2>&1 &
    ```
    Done when the log's last line starts with `FACTORY_RESULT `. A run takes 15–60 min.
+
+## Resume a stopped run
+
+Crash, sleep, kill, or `outcome: failed` you fixed by hand: `just -f <factory>/justfile resume <worktree>`
+(same terminal rules as `phase`), or Resume on the progress page (`http://localhost:4477`). Stages with an
+artifact are skipped; the one cut short resumes its Claude sessions or restarts from the commit it began on.
+`README.md` § Recovery lists what is not handled yet.
 
 ## Sandbox, per agent
 
@@ -97,7 +105,8 @@ Report from files, never from terminal scroll. The last stdout line is
 |---|---|
 | `result.json` | `outcome` (`pr` \| `no-pr` \| `replan` \| `failed`), `prUrl`, `risk`, `demo.command`, `reason`, `gates.baselineRed` |
 | `decisions.md` | every question + who answered; the `by: auto` ones are yours to confirm |
-| `log.jsonl` | one line per stage: `stage`, `ms`, `ok`, `round` |
+| `log.jsonl` | one line per stage run: `stage`, `ms`, `ok`, `round` |
+| `<stage>[-N].json` | each stage's artifact; schema in `src/artifacts.ts` |
 | `review-N.json` | findings fixed per round; `unmet` acceptance criteria |
 | `replan.md` | why the phase no longer holds (outcome `replan`) |
 | `plan-update.md` | proposed plan edits that were not applied |
@@ -112,6 +121,8 @@ git worktree list | grep factory/      # one worktree per run
 cat <worktree>/.factory/result.json
 tail -1 <worktree>/.factory/log.jsonl
 ```
+
+Or the progress page: `just -f <factory>/justfile ui`, then `http://localhost:4477`.
 
 ## Evals
 

@@ -6,6 +6,15 @@ tsx := justfile_directory() / "node_modules/.bin/tsx"
 phase input phase="" base="main" *flags:
     {{tsx}} {{justfile_directory()}}/src/factory.ts "{{input}}" "{{phase}}" --base {{base}} {{flags}}
 
+# Picks up a run that stopped (crash, sleep, kill): done stages are skipped, see README "Recovery".
+[no-cd]
+resume worktree:
+    {{tsx}} {{justfile_directory()}}/src/factory.ts --resume "{{worktree}}"
+
+# The progress page for every run on this machine; a run starts it when it is not up.
+ui:
+    {{tsx}} {{justfile_directory()}}/src/serve.ts
+
 # Blocks until the run in Orca terminal <terminal> waits on a question or approval, or ends.
 # Prints `cursor: N`, then the question block or the run's last lines. `after` = a cursor already
 # handled: output that has not moved past it is skipped, so an answered prompt is not returned twice.

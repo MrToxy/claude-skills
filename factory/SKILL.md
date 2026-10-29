@@ -5,8 +5,8 @@ description: >-
   worktree, runs the verification loop (gates, simplify, risk classification, Claude + Codex
   review rounds, conventions, acceptance verifier), builds a demo and opens one PR via
   /visual-pr. User-invoked only (Claude Code /factory, pi /skill:factory, Codex $factory):
-  <plan-file | "prompt"> ["phase"] [base] [--yes] [--no-pr] [--agent stage=model:effort].
-  Also: setup, eval [case], status.
+  <plan-file | "prompt"> ["phase"] [base] [--yes] [--no-pr] [--agent agent=model:effort].
+  Also: setup, resume <worktree>, eval [case], status.
 disable-model-invocation: true
 metadata:
   author: joaopetinga
@@ -67,13 +67,19 @@ writing anything.
    never from the terminal scroll:
    - `<worktree>/.factory/result.json` — outcome (`pr` | `no-pr` | `replan` | `failed`),
      PR url, risk, demo command, reason. The path is on the last line: `FACTORY_RESULT <path>`.
-   - `log.jsonl` — stages, durations, which failed.
+   - `log.jsonl` — stages, durations, which failed; each stage's artifact is `<stage>[-N].json`.
    - `decisions.md` — every question asked and who answered; list the `by: auto` ones,
      those are João's to confirm.
    - `replan.md` when the outcome is `replan`; `plan-update.md` when a plan update was proposed
      and not applied.
 
    Worktrees live next to the repo: `<repo>.worktrees/<slug>`, branch `factory/<slug>`.
+   Live progress for João: the run prints `ui: http://localhost:4477/#<slug>`; he can answer there too.
+
+## Resume
+
+`resume <worktree>`: same as Run a phase step 2, with the command
+`just -f <FACTORY>/justfile resume '<worktree>'`. Done stages are skipped.
 
 ## Evals
 
