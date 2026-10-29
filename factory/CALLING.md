@@ -57,11 +57,18 @@ account, prefix the command: `GH_TOKEN=$(gh auth token --user joaottc) just -f �
 The run asks blocking questions (`❓ … answer (enter = default)`) and approvals (`[y/N]`) on
 stdin. An agent's shell tool can't answer those, so pick one:
 
-1. **Interactive (default)**: open it in an Orca terminal where you can type:
+1. **Interactive (default)**: open it in an Orca terminal; the agent relays each question to
+   you in its own session and types your answer into the terminal. You can also type there
+   yourself.
    ```sh
-   orca terminal create --worktree path:<repo> --title "factory: <phase>" --focus --json \
-     --command "just -f <factory>/justfile phase '<input>' '<phase>' <base>"
+   orca terminal create --worktree path:<repo> --title "factory: <phase>" --json \
+     --command "just -f <factory>/justfile phase '<input>' '<phase>' <base>; echo \"FACTORY_EXIT \$?\""
+   just -f <factory>/justfile wait <terminal> [<cursor answered>]   # blocks until a prompt or FACTORY_EXIT
+   orca terminal send --terminal <terminal> --text '<answer>' --enter
    ```
+   `wait` prints `cursor: N`, then the question block or the run's last lines. Before `send`,
+   run `wait` again: an unchanged cursor means nobody answered in the terminal meanwhile. Pass
+   the answered cursor to the next `wait` so it skips that prompt. Loop in `SKILL.md` step 2.
    No Orca: the agent prints the `just …` command and you run it in your own terminal.
 2. **Unattended** (you said "overnight", "don't ask me"): add `--yes`, run in the background,
    write the output to a log:

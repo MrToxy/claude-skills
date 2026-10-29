@@ -35,20 +35,35 @@ writing anything.
    (make it absolute) or the prompt text. Phase = free text as written in the plan; empty
    means the whole input is one phase. Base defaults to `main`; for stacked phases pass the
    previous phase's branch.
-2. The run asks blocking questions and approvals on stdin, so it needs a terminal João can
-   type in. Start it in an Orca terminal, outside your sandbox (`CALLING.md` § Sandbox):
+2. The run asks blocking questions and approvals on stdin. Start it in an Orca terminal,
+   outside your sandbox (`CALLING.md` § Sandbox), and relay its questions to João in this
+   session:
 
    ```
-   orca terminal create --worktree path:<repo> --title "factory: <phase>" --focus --json \
-     --command "just -f <FACTORY>/justfile phase '<input>' '<phase>' <base> <flags>"
+   orca terminal create --worktree path:<repo> --title "factory: <phase>" --json \
+     --command "just -f <FACTORY>/justfile phase '<input>' '<phase>' <base> <flags>; echo \"FACTORY_EXIT \$?\""
    ```
 
-   Orca unavailable → give João the same `just …` command to run in his own terminal, then stop.
+   Loop, with `T` = the handle from `create` and `C` = the last cursor answered (empty at first):
+   1. `just -f <FACTORY>/justfile wait <T> <C>` — blocks until a prompt or the end. It prints
+      `cursor: N`, then the question block (`❓ …` or `── title ── … Apply? [y/N]`) or the run's
+      last lines. Claude Code: Bash `run_in_background`; pi and Codex: foreground, longest
+      timeout, re-run on timeout.
+   2. Last lines contain `FACTORY_EXIT` → the run is over; report (step 3 below).
+   3. Ask João with `AskUserQuestion`: a question gets its `default` as option 1
+      "(Recommended)"; an approval gets Apply / Reject. pi and Codex: ask in chat.
+   4. Run `wait <T>` once more: a different cursor means João answered in the terminal himself;
+      go back to 2 with that output. Same cursor →
+      `orca terminal send --terminal <T> --text '<answer>' --enter` (empty text = the default;
+      approvals: `y` or `n`), set `C` to that cursor, repeat.
+
+   Orca unavailable, or João would rather type in the terminal → give him the `just …` command
+   and wait for him to say it is done.
    He said "unattended" / "overnight" / "don't ask me" → add `--yes` and run it in the
    background with its output in a log (`CALLING.md` § Interactive or unattended).
    `--yes` never applies plan updates or gate recipes; blocking questions take the agent's
    default and are marked `by: auto` in the decisions log.
-3. When it finishes (terminal exit, or the background notification), report from files,
+3. When it finishes (`FACTORY_EXIT` from `wait`, or the background notification), report from files,
    never from the terminal scroll:
    - `<worktree>/.factory/result.json` — outcome (`pr` | `no-pr` | `replan` | `failed`),
      PR url, risk, demo command, reason. The path is on the last line: `FACTORY_RESULT <path>`.

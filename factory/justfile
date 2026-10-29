@@ -6,6 +6,30 @@ tsx := justfile_directory() / "node_modules/.bin/tsx"
 phase input phase="" base="main" *flags:
     {{tsx}} {{justfile_directory()}}/src/factory.ts "{{input}}" "{{phase}}" --base {{base}} {{flags}}
 
+# Blocks until the run in Orca terminal <terminal> waits on a question or approval, or ends.
+# Prints `cursor: N`, then the question block or the run's last lines. `after` = a cursor already
+# handled: output that has not moved past it is skipped, so an answered prompt is not returned twice.
+wait terminal after="":
+    #!/usr/bin/env bash
+    while true; do
+      out=$(orca terminal read --terminal {{terminal}} --json) || { echo "terminal gone: {{terminal}}"; exit 1; }
+      lines=$(jq -r '.result.terminal.tail[]' <<<"$out" | sed '/^[[:space:]]*$/d')
+      last=$(tail -1 <<<"$lines")
+      cursor="cursor: $(jq -r '.result.terminal.nextCursor' <<<"$out")"
+      [[ $cursor == "cursor: {{after}}" ]] && { sleep 3; continue; }
+      if [[ $last =~ (answer\ \(enter\ =\ default\):|Apply\?\ \[y/N\])$ ]]; then
+        echo "$cursor"
+        awk '/^(❓|── )/ { block = "" } { block = block $0 "\n" } END { printf "%s", block }' <<<"$lines"
+        exit 0
+      fi
+      if grep -q '^FACTORY_EXIT ' <<<"$lines"; then
+        echo "$cursor"
+        tail -8 <<<"$lines"
+        exit 0
+      fi
+      sleep 3
+    done
+
 eval case="":
     {{tsx}} evals/run.ts {{case}}
 
