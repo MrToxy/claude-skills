@@ -2,8 +2,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { commitAll, tail, type Run as RunResult } from "./shell.ts";
+import { busy, line } from "./ledger.ts";
 import { approve, record, type Run } from "./state.ts";
 
 // The gate contract: the script only ever calls these recipes, and only their exit codes count.
@@ -18,17 +19,22 @@ export type Gates = { justfile: string; required: Check[]; baselineRed: Check[] 
 // A check already red at the base is reported, not required: the phase can't be blamed for it.
 export async function prepareGates({ run, agents }: { run: Run; agents: Agents }): Promise<Gates> {
   const justfile = await resolveJustfile({ run, agents });
-  const setup = just({ run, justfile, recipe: "setup" });
+  const setup = await just({ run, justfile, recipe: "setup" });
   if (setup.code !== 0) throw new Error(`just setup failed (exit ${setup.code}):\n${tail({ text: setup.out, lines: 40 })}`);
   const present = CHECKS.filter((check) => hasRecipe({ cwd: run.worktree, justfile, recipe: check }));
-  const baselineRed = present.filter((check) => just({ run, justfile, recipe: check }).code !== 0);
+  const baselineRed: Check[] = [];
+  for (const check of present) {
+    const { code } = await just({ run, justfile, recipe: check });
+    line(`  ${code === 0 ? "✓" : "✗"} just ${check} (baseline)`);
+    if (code !== 0) baselineRed.push(check);
+  }
   return { justfile, required: present.filter((c) => !baselineRed.includes(c)), baselineRed };
 }
 
 // Runs the required checks; on the first red one a fix agent gets the output tail. Exit code decides.
 export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { run: Run; gates: Gates; agents: Agents; attempts?: number }): Promise<void> {
   for (let attempt = 1; ; attempt++) {
-    const red = firstRed({ run, gates });
+    const red = await firstRed({ run, gates });
     if (!red) return;
     if (attempt > attempts) throw new Error(`gate ${red.check} still red after ${attempts} fix attempts:\n${tail({ text: red.out, lines: 40 })}`);
     await runAgent({
@@ -47,26 +53,34 @@ ${tail({ text: red.out, lines: 200 })}
   }
 }
 
-function firstRed({ run, gates }: { run: Run; gates: Gates }): { check: Check; out: string } | null {
+async function firstRed({ run, gates }: { run: Run; gates: Gates }): Promise<{ check: Check; out: string } | null> {
   for (const check of gates.required) {
-    const result = just({ run, justfile: gates.justfile, recipe: check });
-    console.log(`  ${result.code === 0 ? "✓" : "✗"} just ${check}`);
+    const result = await just({ run, justfile: gates.justfile, recipe: check });
+    line(`  ${result.code === 0 ? "✓" : "✗"} just ${check}`);
     if (result.code !== 0) return { check, out: result.out };
   }
   return null;
 }
 
-function just({ run, justfile, recipe }: { run: Run; justfile: string; recipe: string }): RunResult {
-  return justIn({ cwd: run.worktree, args: ["--justfile", justfile, "--working-directory", ".", recipe] });
+// Async so the ledger's spinner keeps ticking through a long recipe; every chunk of output is a sign of life.
+function just({ run, justfile, recipe }: { run: Run; justfile: string; recipe: string }): Promise<RunResult> {
+  busy({ detail: `just ${recipe}` });
+  return new Promise((resolve, reject) => {
+    const child = spawn("just", ["--justfile", justfile, "--working-directory", ".", recipe], { cwd: run.worktree });
+    let out = "";
+    const take = (chunk: Buffer) => {
+      out += chunk.toString();
+      busy({ detail: `just ${recipe}` });
+    };
+    child.stdout.on("data", take);
+    child.stderr.on("data", take);
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ code: status ?? 1, out }));
+  });
 }
 
 function hasRecipe({ cwd, justfile, recipe }: { cwd: string; justfile: string; recipe: string }): boolean {
-  return justIn({ cwd, args: ["--justfile", justfile, "--show", recipe] }).code === 0;
-}
-
-function justIn({ cwd, args }: { cwd: string; args: string[] }): RunResult {
-  const r = spawnSync("just", args, { cwd, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
-  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  return spawnSync("just", ["--justfile", justfile, "--show", recipe], { cwd }).status === 0;
 }
 
 const drafted = z.object({ justfile: z.string().describe("A complete justfile: setup, typecheck, lint, test, plus format and build when the repo has them"), notes: z.string() });

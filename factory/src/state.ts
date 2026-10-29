@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { busy, idle, line } from "./ledger.ts";
 
 export type Phase = { title: string; goal: string; acceptance: string[]; context: string };
 export type Question = { question: string; checked: string[]; default: string; blocking: boolean };
@@ -39,15 +40,19 @@ export function decisionsText(run: Run): string {
 export async function stage<T>({ run, name, round, fn }: { run: Run; name: string; round?: number; fn: () => Promise<T> }): Promise<T> {
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
-  console.log(`▶ ${name}${round === undefined ? "" : ` (round ${round})`}`);
-  const line = (ok: boolean, detail?: unknown) =>
+  const label = `${name}${round === undefined ? "" : ` (round ${round})`}`;
+  line(`▶ ${label}`);
+  busy({ stage: label });
+  const done = (ok: boolean, detail?: unknown) => {
     appendFileSync(join(run.dir, "log.jsonl"), `${JSON.stringify({ stage: name, startedAt, ms: Date.now() - t0, ok, round, detail })}\n`);
+    line(`${ok ? "✓" : "✗"} ${label} ${Math.round((Date.now() - t0) / 1000)}s`);
+  };
   try {
     const value = await fn();
-    line(true, summarize(value));
+    done(true, summarize(value));
     return value;
   } catch (error) {
-    line(false, String(error));
+    done(false, String(error));
     throw error;
   }
 }
@@ -87,19 +92,24 @@ export function record({ run, decision }: { run: Run; decision: Decision }): voi
 // Yes/no for proposals that change the repo or the plan. --yes never approves.
 export async function approve({ run, title, body }: { run: Run; title: string; body: string }): Promise<boolean> {
   if (run.yes) return false;
-  console.log(`\n── ${title} ──\n${body}\n`);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const reply = await rl.question("Apply? [y/N] ");
-  rl.close();
+  const reply = await askTerminal({ text: `\n── ${title} ──\n${body}\n`, question: "Apply? [y/N] " });
   return /^y(es)?$/i.test(reply.trim());
 }
 
 async function prompt(question: Question): Promise<string> {
-  console.log(`\n❓ ${question.question}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`);
+  const text = `\n❓ ${question.question}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`;
+  return (await askTerminal({ text, question: "   answer (enter = default): " })).trim();
+}
+
+// The spinner stops while the terminal waits on me, so the prompt stays the last line (`just wait` reads it).
+async function askTerminal({ text, question }: { text: string; question: string }): Promise<string> {
+  const resume = idle();
+  console.log(text);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const reply = await rl.question("   answer (enter = default): ");
+  const reply = await rl.question(question);
   rl.close();
-  return reply.trim();
+  resume();
+  return reply;
 }
 
 const questionShape = {

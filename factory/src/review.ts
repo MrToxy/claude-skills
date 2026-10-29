@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
+import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { git } from "./shell.ts";
 import { decisionsText, readPhase, type Run } from "./state.ts";
@@ -161,7 +162,7 @@ async function checkConventions({ run, agents, start }: { run: Run; agents: Agen
 function writeConventionsCache(report: z.infer<typeof conventionsReport>): void {
   const payload = JSON.stringify({ last_assistant_message: JSON.stringify(report) });
   const r = spawnSync(join(AGENT_SCRIPTS, "conventions-cache.sh"), ["hook"], { input: payload, encoding: "utf8" });
-  console.log(`  [conventions] cache ${r.status === 0 ? "written" : `not written (exit ${r.status}): ${r.stderr.trim()}`}`);
+  line(`  [conventions] cache ${r.status === 0 ? "written" : `not written (exit ${r.status}): ${r.stderr.trim()}`}`);
 }
 
 const verification = z.object({
