@@ -1,0 +1,17 @@
+{
+  "description": "Calls a Customer a \"patron\": a new word for a concept CONTEXT.md names, not on any _Avoid_ list, so no regex catches it.",
+  "expected": [
+    {
+      "file": "src/customers/greet-patron.ts",
+      "lines": [
+        1,
+        5
+      ],
+      "tiers": [
+        "domain"
+      ],
+      "why": "CONTEXT.md: Customer; \"patron\" is a new word for it",
+      "enforce": "semantic"
+    }
+  ]
+}

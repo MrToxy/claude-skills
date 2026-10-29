@@ -1,0 +1,1 @@
+- avoid `Date.now()`, use `clock.now()` from `src/clock.ts`

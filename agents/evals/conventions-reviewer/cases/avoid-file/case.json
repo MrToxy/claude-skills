@@ -1,0 +1,17 @@
+{
+  "description": "Date.now() where .claude/conventions.md says use clock.now().",
+  "expected": [
+    {
+      "file": "src/orders/expire-orders.ts",
+      "lines": [
+        9,
+        9
+      ],
+      "tiers": [
+        "file"
+      ],
+      "why": ".claude/conventions.md",
+      "enforce": "lint"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Default export in src/reports, where exports split 2 default / 2 named: no convention, and 4 examples means no widening.",
+  "expected": []
+}

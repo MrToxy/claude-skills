@@ -1,0 +1,17 @@
+{
+  "description": "`any` parameter; only the global rules forbid it.",
+  "expected": [
+    {
+      "file": "src/orders/calculate-order-total.ts",
+      "lines": [
+        5,
+        5
+      ],
+      "tiers": [
+        "global"
+      ],
+      "why": "global-rules.md: never use any",
+      "enforce": "lint"
+    }
+  ]
+}

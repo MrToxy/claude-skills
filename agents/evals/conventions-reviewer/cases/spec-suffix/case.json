@@ -1,0 +1,17 @@
+{
+  "description": "New test named *.spec.ts where every test is *.test.ts.",
+  "expected": [
+    {
+      "file": "src/orders/archive-order.spec.ts",
+      "lines": [
+        0,
+        1
+      ],
+      "tiers": [
+        "inferred"
+      ],
+      "why": "tests are *.test.ts (3/3 in src/orders)",
+      "enforce": "lint"
+    }
+  ]
+}
