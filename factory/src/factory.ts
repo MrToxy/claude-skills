@@ -132,7 +132,7 @@ async function runPhase({ run, agents, input, base, branch, maxRounds, noPr, res
 }
 
 async function implement({ run, agents, gates }: { run: Run; agents: Agents; gates: Gates }): Promise<void> {
-  await runAgent({
+  const { text } = await runAgent({
     spec: agents.implement[0],
     label: "implement",
     cwd: run.worktree,
@@ -153,7 +153,9 @@ How to work:
 - Before finishing, run the gates and make them pass: ${gates.required.map((g) => `\`just --justfile '${gates.justfile}' --working-directory . ${g}\``).join(", ")}.
 - Do not commit; the script commits.`,
   });
-  commitAll({ cwd: run.worktree, message: `feat: ${readPhase(run).title}` });
+  // An agent that ends its turn with a question in prose changes nothing; the review would then see an empty diff.
+  if (!commitAll({ cwd: run.worktree, message: `feat: ${readPhase(run).title}` }) && !run.replan)
+    throw new Error(`implement ended without changing any code. Its last words:\n${text.slice(-1500)}`);
 }
 
 async function simplify({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<void> {

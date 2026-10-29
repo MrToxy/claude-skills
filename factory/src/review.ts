@@ -206,6 +206,9 @@ export async function fix({ run, agents, review: r }: { run: Run; agents: Agents
 
 ${phaseText(readPhase(run))}
 
+Decisions already made (follow them):
+${decisionsText(run)}
+
 Findings:
 ${items.join("\n")}`,
   });
