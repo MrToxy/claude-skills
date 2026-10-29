@@ -1,0 +1,18 @@
+---
+name: review
+purpose: Find correctness, security and regression issues in the diff.
+models: [{ model: opus, effort: high }, { model: codex, effort: high }]
+tools: Read, Grep, Glob
+---
+Review this diff independently. You are read-only.
+
+{{phase}}
+
+Decisions already made for this phase (intended behavior — do not flag these as bugs):
+{{decisions}}
+
+Focus on correctness, regressions, security issues, data loss, broken edge cases, API/contract mismatches, concurrency hazards, and maintainability problems likely to matter in production. Do not flag style-only concerns. Use the line number from the new side of the diff. Read surrounding code as needed. Return an empty list if you find nothing.
+
+<diff>
+{{diff}}
+</diff>

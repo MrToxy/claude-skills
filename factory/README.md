@@ -34,7 +34,7 @@ risk rules): [`SETUP.md`](SETUP.md).
 | `input` | plan file (any format) or a prompt |
 | `phase` | as written in the plan; `""` = the whole input is one phase |
 | `base` | branch to start from (default `main`) |
-| `--agent stage=model:effort` | per-run override, repeatable; arrays: `review=opus:high,codex:high` |
+| `--agent <agent>=model:effort` | per-run model override of `agents/<agent>.md`, repeatable; arrays: `review=opus:high,codex:high` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied |
 | `--no-pr` | everything except push + PR |
 | `--max-rounds N` | review/fix rounds (default 3) |
@@ -52,6 +52,14 @@ FACTORY_RESULT …/.factory/result.json
 
 Questions arrive on the terminal as `❓ question / checked / default`; press enter to take
 the default. Approvals (gate recipes, acceptance-criteria changes, plan updates) are `[y/N]`.
+Either can also be answered on the progress page; the first answer wins.
+
+## Progress page
+
+`http://localhost:4477` (`FACTORY_UI_PORT`): every run on this machine, its stages with their checks and
+artifacts, the ledger, decisions and agents. Answers open questions and resumes a stopped run. A run starts it
+when it is not up (the run prints `ui: …/#<slug>`); `just ui` starts it by hand. Runs are listed from
+`~/.factory/runs.jsonl` (`FACTORY_HOME`).
 
 Outcomes:
 - `pr`: opened. Draft when an acceptance criterion is unmet or findings are left after the last round.
@@ -63,30 +71,59 @@ Push/PR use whatever `gh` is logged in as. For TheTruckCompany repos:
 
 ## What a run does
 
+Read top-down in `buildPhase` (`src/flow.ts`). Each stage writes an artifact (schema in `src/artifacts.ts`),
+and the script checks it before the next stage starts ("agent proposes, code disposes"):
+
 ```
 extract phase ── not found / ambiguous → exit, no worktree
 worktree <repo>.worktrees/<slug>, branch factory/<slug>
-gates:prepare   justfile recipes (drafted + approved if missing), just setup, baseline
-preflight       answers what the code answers, asks you the rest in one batch
-implement       ask / propose_acceptance / replan tools; script commits
-gates           format?, typecheck, lint, build?, test — fix agent until green (exit code decides)
-simplify        /simplify skill, then gates
-classify        globs + deps + config + size (code), then Claude and Codex (union) → risk, review map
-review × N      reviewers on the delta, conventions-reviewer, Codex verifier on the latest criteria
-                agreed → fix; one model only → the other confirms first; then gates
-demo            one command in .factory/demo/, checked to start
-pr              push, gh pr create, /visual-pr body, attention block on top (draft if anything is unresolved)
-plan-update     proposed edits to later phases; applied only on your yes
+stage             artifact                 checked
+commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
+preflight         preflight.json           every answered + asked question is in decisions.md
+implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan tools
+gates.implement   gates.implement.json     format?, typecheck, lint, build?, test — fix-gate agent until green (exit code decides)
+simplify          simplify.json            no test file deleted
+gates.simplify    gates.simplify.json
+classify          classify.json            every flag is in the review map; globs + deps + config + size, then Claude and Codex (union)
+review × N        review-N.json            findings point at real files; reviewers on the delta, confirm, conventions, verifier
+fix × N           fix-N.json               HEAD moved; agreed findings, or confirmed by the other model
+gates.fix × N     gates.fix-N.json
+demo              demo.json                a command, worktree clean; files in .factory/demo/
+pr                pr.json                  url is a PR; push, gh pr create (or the open one), /visual-pr, attention block
+plan-update       plan-update.json         proposed edits to later phases; applied only on your yes; failure is not fatal
 ```
 
-Everything the run knows is in `<worktree>/.factory/` (git-ignored): `result.json`,
-`log.jsonl` (stage durations), `decisions.md`, `questions.jsonl`, `phase.json`,
-`classify.json`, `review-N.json`, `demo.json`, `replan.md`, `plan-update.md`.
+Everything the run knows is in `<worktree>/.factory/` (git-ignored): the artifacts above, `result.json`,
+`log.jsonl` (stage durations), `events.jsonl` (what the progress page and resume read), `decisions.md`,
+`questions.jsonl`, `phase.json`, `run.json`, `replan.md`, `plan-update.md`.
+
+## Recovery
+
+The machine dies, sleeps through a dropped request, or the run is killed: `just resume <worktree>` (or Resume
+on the progress page) picks it up.
+
+- A stage whose artifact (`.factory/<stage>[-round].json`) exists and parses is skipped. Artifacts are written
+  to a temp file and renamed, so a crash never leaves half of one.
+- The stage that was cut short: its Claude sessions that never ended resume from their transcript
+  (`~/.claude/projects/…/<sessionId>.jsonl`), edits kept. No such session → `git reset --hard` to the commit the
+  stage started on, and the stage runs again.
+- `events.jsonl` tells which stage and sessions those are. A line cut short by power loss is skipped.
+- `pr` finds the branch's open PR instead of creating a second one.
+
+Not handled yet:
+- An agent that finished inside a stage that did not runs again: its output was only in memory. Worst case,
+  implement ends and the machine dies before the commit; the reset drops its edits. Fix: save each agent's
+  output (`.factory/agents/<label>.json`) when its session ends and return it on the rerun.
+- Questions and approvals are asked again when their stage reruns, and preflight duplicates its entries in
+  `decisions.md`. Fix: `ask()` returns the answer `questions.jsonl` already holds for the same question.
+- Codex agents restart instead of resuming: `codex exec resume <id>` exists, not wired.
+- Nothing resumes by itself after a reboot, and the progress page is down until `just ui` or the next run.
 
 ## Configuration
 
-- `agents.yml` — model + effort per stage. `codex` = Codex CLI with its configured model
-  (`~/.codex/config.toml`); `codex:<model>` picks one.
+- `agents/<name>.md` — one per agent: frontmatter (purpose, models + effort, access, tools, skills,
+  definition) and the prompt as its body, `{{var}}` filled by the stage. See [`agents/README.md`](agents/README.md).
+- `src/flow.ts` — the stages, in order; `src/artifacts.ts` — what each one leaves.
 - Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
 - Target repo `.review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids.
 
@@ -108,7 +145,7 @@ See [`evals/CONTRACT.md`](evals/CONTRACT.md).
 | Codex headless from TS? | `codex exec --json -s read-only\|workspace-write -C <dir> --output-schema <file> -o <file> -c model_reasoning_effort="<e>" -` with the prompt on stdin. Exits 0; `-o` holds the schema-valid JSON. | Probe |
 | Model + effort per agent? | SDK: `query({ options: { model, effort } })`. Codex: `-m <model>` + `-c model_reasoning_effort=…`. On a ChatGPT account `-m gpt-5.3-codex` is rejected, so `codex` = config default (gpt-6.1-sol). | Probe + `sdk.d.ts` |
 | Can a running agent ask and wait? | Custom in-process MCP tool (`tool()` + `createSdkMcpServer`). The handler held 130 s and the agent kept waiting (`MCP_TOOL_TIMEOUT` set to 24 h). The built-in question tool can't be answered from a script. | Probe |
-| Resume after the script exits? | `options.resume: <sessionId>`; the run prints each Claude session id. Not wired into a command yet: that is "unattended questions", listed under Later. | Docs (Context7), not exercised |
+| Resume after the script exits? | `options.resume: <sessionId>`; `just resume <worktree>` passes it for each Claude session cut short. See [Recovery](#recovery). | Docs (Context7), not exercised |
 | consult-llm per-call model / effort? | Model yes (`-m`, repeatable). Effort no: it is config-only (`consult-llm config set <provider>.reasoning_effort`). So reviewers run through the factory's own runner, not consult-llm. | `consult-llm --help`, `consult-llm docs` |
 | Does review-panel merge/verify findings? | It merges (same file + hunk + `issue_identity`, highest severity wins, single-reviewer nits dropped). It does not verify: no cross-check. The factory reuses its finding format and grouping and adds the cross-check. | `review-panel/SKILL.md` |
 | Invoke my skills through the SDK? | `options.skills: ["visual-pr"]` with `settingSources: ["user", "project"]`; the prompt starts with `/visual-pr`. | Docs (Context7); the smoke run exercised `simplify` |

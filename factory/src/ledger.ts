@@ -1,5 +1,8 @@
+import { appendFileSync } from "node:fs";
+
 // The run's terminal ledger: every event is a timestamped line. On a TTY a spinner line under them
 // names what is running and when it last showed a sign of life, so a quiet stage reads as busy, not stuck.
+// Every line and event also goes to .factory/events.jsonl once attached, for the progress page.
 const FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 const tty = Boolean(process.stdout.isTTY);
 
@@ -9,11 +12,22 @@ let detail = "";
 let updatedAt = Date.now();
 let frame = 0;
 let timer: NodeJS.Timeout | undefined;
+let eventsFile = "";
+
+export function attach(file: string): void {
+  eventsFile = file;
+}
+
+// A structured row for the page (stage start/end, agent sessions); the terminal sees only line().
+export function event(value: Record<string, unknown>): void {
+  if (eventsFile) appendFileSync(eventsFile, `${JSON.stringify({ t: new Date().toISOString(), ...value })}\n`);
+}
 
 // A permanent row: clears the spinner, prints, redraws it.
 export function line(text: string): void {
   clear();
   console.log(`${clock(Date.now())} ${text}`);
+  event({ type: "line", text });
   updatedAt = Date.now();
   draw();
 }

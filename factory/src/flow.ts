@@ -1,0 +1,254 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
+import type { Agents, Stage } from "./agents.ts";
+import {
+  Change, Classification, Commands, Demo, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
+  type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult,
+} from "./artifacts.ts";
+import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
+import { buildDemo, openPr, proposePlanUpdate } from "./deliver.ts";
+import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
+import { implementPhase, simplifyChange } from "./implement.ts";
+import { preflight } from "./phase.ts";
+import { fixFindings, reviewRound } from "./review.ts";
+import { commitAll, git, head } from "./shell.ts";
+import { decisionsText, readPhase, stage, type Checked, type Run } from "./state.ts";
+
+// The factory's flow: one phase of a plan, from a fresh worktree to a PR. Each call below is one stage.
+// A stage leaves an artifact, .factory/<stage>[-<round>].json (shapes in artifacts.ts); the lines after
+// it read that artifact, and a resumed run skips every stage whose artifact is already there.
+// Each stage's `checks` are what the code verifies about its output before trusting it.
+
+type Ctx = { run: Run; agents: Agents };
+export type Outcome = { outcome: "pr" | "no-pr" | "replan" | "failed"; prUrl?: string; reason?: string };
+
+// The stages in the order the flow runs them, the agents (agents/*.md) each one runs, and the artifact
+// it leaves; the progress page draws from this. review, fix and gates.fix repeat once per round.
+export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
+  { stage: "commands", agents: ["bootstrap"], artifact: "commands.json" },
+  { stage: "preflight", agents: ["preflight"], artifact: "preflight.json" },
+  { stage: "implement", agents: ["implement"], artifact: "implement.json" },
+  { stage: "gates.implement", agents: ["fix-gate"], artifact: "gates.implement.json" },
+  { stage: "simplify", agents: ["simplify"], artifact: "simplify.json" },
+  { stage: "gates.simplify", agents: ["fix-gate"], artifact: "gates.simplify.json" },
+  { stage: "classify", agents: ["classify"], artifact: "classify.json" },
+  { stage: "review", agents: ["review", "confirm", "conventions", "verify"], artifact: "review-<round>.json" },
+  { stage: "fix", agents: ["fix"], artifact: "fix-<round>.json" },
+  { stage: "gates.fix", agents: ["fix-gate"], artifact: "gates.fix-<round>.json" },
+  { stage: "demo", agents: ["demo"], artifact: "demo.json" },
+  { stage: "pr", agents: ["pr"], artifact: "pr.json" },
+  { stage: "plan-update", agents: ["plan"], artifact: "plan-update.json" },
+];
+
+export async function buildPhase(c: Ctx): Promise<Outcome> {
+  const commands = await determineProjectCommands(c);
+  await preparePhase(c);
+  const { start, replan } = await implement({ ...c, commands });
+  if (replan) return stopForReplan({ run: c.run, replan });
+  await gates({ ...c, commands, after: "implement" });
+  await simplify({ ...c, start });
+  await gates({ ...c, commands, after: "simplify" });
+  const classification = await classifyRisk({ ...c, start });
+  const review = await reviewUntilClean({ ...c, commands, risk: classification.risk, start });
+  const demoRun = await demo({ ...c, start });
+  const pr = c.run.noPr ? null : await pullRequest({ ...c, classification, review, demo: demoRun });
+  const outcome: Outcome = { outcome: pr ? "pr" : "no-pr", prUrl: pr?.url, reason: leftover({ run: c.run, review }) };
+  try {
+    await updatePlan(c);
+  } catch (error) {
+    return { ...outcome, reason: `plan update failed: ${error instanceof Error ? error.message : error}` }; // the PR stands
+  }
+  return outcome;
+}
+
+// The justfile recipes every gate runs: the repo's own, or drafted and approved. → commands.json
+function determineProjectCommands({ run, agents }: Ctx): Promise<ProjectCommands> {
+  return stage({
+    run, name: "commands", schema: Commands,
+    fn: () => prepareGates({ run, agents }),
+    checks: (commands) => [
+      { check: "justfile exists", ok: existsSync(commands.justfile), note: commands.justfile },
+      ...commands.required.map((recipe) => ({ check: `recipe ${recipe}`, ok: hasRecipe({ cwd: run.worktree, justfile: commands.justfile, recipe }), note: "just --show" })),
+    ],
+  });
+}
+
+// Answers what the code answers, asks me the rest. → preflight.json, entries in decisions.md
+function preparePhase({ run, agents }: Ctx): Promise<{ answered: number; asked: number }> {
+  return stage({
+    run, name: "preflight", schema: Preflight,
+    fn: () => preflight({ run, phase: readPhase(run), agents }),
+    checks: ({ answered, asked }) => {
+      const logged = (decisionsText(run).match(/^## /gm) ?? []).length;
+      return [{ check: "every question in decisions.md", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` }];
+    },
+  });
+}
+
+// The implementing agent; the script commits its work. → implement.json
+function implement({ run, agents, commands }: Ctx & { commands: ProjectCommands }): Promise<Implemented> {
+  return stage({
+    run, name: "implement", schema: Implemented,
+    fn: () => implementPhase({ run, agents, commands }),
+    checks: ({ start, head: end, replan }) => {
+      if (replan) return [{ check: "replan has a reason", ok: Boolean(replan.why.trim()), note: replan.why.slice(0, 120) }];
+      const files = changed({ run, from: start, to: end });
+      const tests = files.filter(isTest);
+      return [
+        { check: "code changed", ok: files.length > 0, note: `${files.length} file(s)` },
+        { check: "tests changed", ok: tests.length > 0, note: tests.slice(0, 5).join(", ") || "no test file in the diff" },
+      ];
+    },
+  });
+}
+
+// Required checks green, a fix agent per red one (max 3). → gates.<after>[-<round>].json
+function gates({ run, agents, commands, after, round }: Ctx & { commands: ProjectCommands; after: "implement" | "simplify" | "fix"; round?: number }) {
+  return stage({
+    run, name: `gates.${after}`, round, schema: GatesRun,
+    fn: () => gatesUntilGreen({ run, gates: commands, agents }),
+  });
+}
+
+// /simplify on the phase's diff. → simplify.json
+function simplify({ run, agents, start }: Ctx & { start: string }): Promise<Change> {
+  return stage({
+    run, name: "simplify", schema: Change,
+    fn: async () => {
+      const before = head({ cwd: run.worktree });
+      await simplifyChange({ run, agents, start });
+      commitAll({ cwd: run.worktree, message: "refactor: simplify" });
+      return { before, after: head({ cwd: run.worktree }) };
+    },
+    checks: ({ before, after }) => {
+      const deleted = git({ args: ["diff", "--name-only", "--diff-filter=D", before, after], cwd: run.worktree }).split("\n").filter(isTest);
+      return [{ check: "no test deleted", ok: deleted.length === 0, note: deleted.join(", ") || "none" }];
+    },
+  });
+}
+
+// Code rules, then Claude and Codex; union, never downgraded. Rules as of `start`: the branch can't loosen them. → classify.json
+function classifyRisk({ run, agents, start }: Ctx & { start: string }): Promise<Risk> {
+  return stage({
+    run, name: "classify", schema: Classification,
+    fn: () => classify({ diff: git({ args: [...DIFF_ARGS, start, "HEAD"], cwd: run.worktree }), rules: loadRules({ run, rev: start }), cwd: run.worktree, agents }),
+    checks: ({ flags, reviewMap }) => {
+      const mapped = new Set(reviewMap.map((e) => e.file));
+      const unmapped = flags.filter((f) => !mapped.has(f.file));
+      return [{ check: "every flag in the review map", ok: unmapped.length === 0, note: unmapped.map((f) => f.file).join(", ") || `${flags.length} flag(s)` }];
+    },
+  });
+}
+
+// Review → fix → gates until nothing is left or the round cap; what is left goes to the PR as unresolved.
+async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<ReviewResult> {
+  let from = start;
+  for (let round = 1; ; round++) {
+    const found = await review({ run, agents, risk, from, start, round });
+    if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) return found;
+    from = (await fix({ run, agents, review: found, round })).before;
+    await gates({ run, agents, commands, after: "fix", round });
+  }
+}
+
+// Reviewers on the delta since `from`, conventions on the whole phase, verifier on the criteria. → review-<round>.json
+function review({ run, agents, risk, from, start, round }: Ctx & { risk: Risk["risk"]; from: string; start: string; round: number }): Promise<ReviewResult> {
+  return stage({
+    run, name: "review", round, schema: Review,
+    fn: () => reviewRound({ run, agents, risk, from, start }),
+    checks: ({ toFix }) => {
+      const missing = toFix.filter((f) => !existsSync(join(run.worktree, f.file)));
+      return [{ check: "findings point at real files", ok: missing.length === 0, note: missing.map((f) => f.file).join(", ") || `${toFix.length} finding(s)` }];
+    },
+  });
+}
+
+// One fix agent for everything the round surfaced. → fix-<round>.json
+function fix({ run, agents, review: found, round }: Ctx & { review: ReviewResult; round: number }): Promise<Change> {
+  return stage({
+    run, name: "fix", round, schema: Change,
+    fn: async () => {
+      const before = head({ cwd: run.worktree });
+      await fixFindings({ run, agents, review: found });
+      commitAll({ cwd: run.worktree, message: `fix: review round ${round}` });
+      return { before, after: head({ cwd: run.worktree }) };
+    },
+    checks: ({ before, after }) => [{ check: "fix changed code", ok: before !== after, note: `${before.slice(0, 7)}..${after.slice(0, 7)}` }],
+  });
+}
+
+// One command to try the flow by hand, its files in .factory/demo/. → demo.json
+function demo({ run, agents, start }: Ctx & { start: string }) {
+  return stage({
+    run, name: "demo", schema: Demo,
+    fn: () => buildDemo({ run, agents, start }),
+    checks: (d) => [{ check: "command given", ok: Boolean(d.command.trim()), note: d.command }, cleanWorktree(run)],
+  });
+}
+
+// Push, open the PR, /visual-pr body, attention block on top. → pr.json
+function pullRequest({ run, agents, classification, review: found, demo: d }: Ctx & { classification: Risk; review: ReviewResult; demo: Demo }) {
+  return stage({
+    run, name: "pr", schema: Pr,
+    fn: async () => ({ url: await openPr({ run, agents, base: run.base, branch: run.branch, classification, review: found, demo: d }) }),
+    checks: ({ url }) => [{ check: "PR url", ok: /\/pull\/\d+$/.test(url), note: url }],
+  });
+}
+
+// Edits to the plan's later phases, applied only on my yes. → plan-update.json
+function updatePlan({ run, agents }: Ctx) {
+  return stage({ run, name: "plan-update", schema: PlanUpdate, fn: () => proposePlanUpdate({ run, agents, input: run.input }) });
+}
+
+function stopForReplan({ run, replan }: { run: Run; replan: { found: string; why: string } }): Outcome {
+  writeFileSync(join(run.dir, "replan.md"), `# Replan\n\n## Found\n${replan.found}\n\n## Why the phase no longer holds\n${replan.why}\n`);
+  return { outcome: "replan", reason: replan.why };
+}
+
+// Cap reached with work left: the PR lists it, but a --no-pr run would end looking clean.
+function leftover({ run, review: r }: { run: Run; review: ReviewResult }): string | undefined {
+  if (!r.toFix.length && !r.unmet.length) return undefined;
+  return `${r.toFix.length} finding(s) and ${r.unmet.length} unmet criteria left after ${run.maxRounds} review rounds: ${join(run.dir, `review-${run.maxRounds}.json`)}`;
+}
+
+// A tracked file changed and not committed: an agent touched what it was told to leave alone.
+function cleanWorktree(run: Run): Checked {
+  const dirty = git({ args: ["status", "--porcelain", "--untracked-files=no"], cwd: run.worktree });
+  return { check: "worktree clean", ok: !dirty, note: dirty.split("\n").slice(0, 5).join(", ") || "nothing uncommitted" };
+}
+
+function changed({ run, from, to }: { run: Run; from: string; to: string }): string[] {
+  return git({ args: ["diff", "--name-only", from, to], cwd: run.worktree }).split("\n").filter(Boolean);
+}
+
+function isTest(path: string): boolean {
+  return /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[a-z]+$|_test\.go$/.test(path);
+}
+
+function loadRules({ run, rev }: { run: Run; rev: string }): Rule[] {
+  try {
+    return (parseYaml(git({ args: ["show", `${rev}:.review-rules.yml`], cwd: run.worktree })) as Rule[] | null) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// What result.json reports, read back from whatever artifacts exist, so a failed run still says how far it got.
+export function progress(run: Run): {
+  start?: string; risk?: Risk["risk"]; demo?: { command: string; starts: boolean }; prUrl?: string; gates?: { required: string[]; baselineRed: string[] };
+} {
+  const read = (name: string) => {
+    const file = join(run.dir, name);
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+  };
+  const commands = read("commands.json") as ProjectCommands | undefined;
+  const demoRun = read("demo.json") as Demo | undefined;
+  return {
+    start: (read("implement.json") as Implemented | undefined)?.start,
+    risk: (read("classify.json") as Risk | undefined)?.risk,
+    demo: demoRun && { command: demoRun.command, starts: demoRun.starts },
+    prUrl: (read("pr.json") as { url: string } | undefined)?.url,
+    gates: commands && { required: commands.required, baselineRed: commands.baselineRed },
+  };
+}
