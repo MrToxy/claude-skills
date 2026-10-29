@@ -9,6 +9,7 @@ import { buildDemo, openPr, proposePlanUpdate, type Demo } from "./deliver.ts";
 import { gatesUntilGreen, prepareGates, type Gates } from "./gates.ts";
 import { extractPhase, phaseText, preflight } from "./phase.ts";
 import { fix, reviewRound, type Review } from "./review.ts";
+import { idle } from "./ledger.ts";
 import { commitAll, git } from "./shell.ts";
 import { answer, createRun, decisionsText, readPhase, runTools, stage, writeJson, type Run } from "./state.ts";
 
@@ -68,10 +69,12 @@ async function main(): Promise<void> {
     Object.assign(result, await runPhase({ run, agents, input: inputPath, base: values.base, branch, maxRounds, noPr: values["no-pr"], result }));
   } catch (error) {
     result.reason = error instanceof Error ? error.message : String(error);
+    idle();
     console.error(`\n✗ ${result.reason}`);
   } finally {
     result.head = git({ args: ["rev-parse", "HEAD"], cwd: worktree });
     writeJson({ run, name: "result.json", value: result });
+    idle();
     console.log(`\nworktree: ${worktree}\nbranch:   ${branch}\noutcome:  ${result.outcome}${result.prUrl ? `\npr:       ${result.prUrl}` : ""}`);
     console.log(`FACTORY_RESULT ${join(run.dir, "result.json")}`);
   }

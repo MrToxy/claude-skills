@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { query, type McpSdkServerConfigWithInstance, type Options, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { busy, line } from "./ledger.ts";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
@@ -84,12 +85,13 @@ async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: u
   })) {
     if (m.type === "system" && m.subtype === "init") {
       sessionId = m.session_id;
-      console.log(`  [${call.label}] session ${sessionId} (${call.spec.model}, ${call.spec.effort})`);
+      line(`  [${call.label}] session ${sessionId} (${call.spec.model}, ${call.spec.effort})`);
       if (!SUBSCRIPTION_SOURCES.has(m.apiKeySource))
         throw new Error(`${call.label}: Claude session uses ${m.apiKeySource}, not the subscription. Unset it and rerun.`);
     }
+    busy({ detail: call.label });
     if (m.type === "assistant")
-      for (const block of m.message.content) if (block.type === "tool_use") console.log(`  [${call.label}] ${block.name}`);
+      for (const block of m.message.content) if (block.type === "tool_use") line(`  [${call.label}] ${block.name}`);
     if (m.type === "result") {
       if (m.subtype !== "success") throw new Error(`${call.label}: agent ended with ${m.subtype}`);
       text = m.result;
@@ -107,7 +109,7 @@ async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: un
     return await runCodexOnce(call);
   } catch (error) {
     if (!(error instanceof CodexStalled)) throw error;
-    console.log(`  [${call.label}] ${error.message}; retrying once`);
+    line(`  [${call.label}] ${error.message}; retrying once`);
     return runCodexOnce(call);
   }
 }
@@ -144,13 +146,14 @@ async function runCodexOnce<T>(call: AgentCall<T>): Promise<{ text: string; data
     child.stdout.on("data", (chunk: Buffer) => {
       clearTimeout(idle);
       idle = setTimeout(stall, CODEX_IDLE_MS);
+      busy({ detail: call.label });
       buffer += chunk.toString();
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const event = safeJson(line) as { type?: string; thread_id?: string; item?: { type?: string } } | null;
+      for (const raw of lines) {
+        const event = safeJson(raw) as { type?: string; thread_id?: string; item?: { type?: string } } | null;
         if (event?.type === "thread.started") sessionId = event.thread_id ?? null;
-        if (event?.type === "item.completed" && event.item?.type === "command_execution") console.log(`  [${call.label}] shell`);
+        if (event?.type === "item.completed" && event.item?.type === "command_execution") line(`  [${call.label}] shell`);
       }
     });
     child.on("error", reject);
