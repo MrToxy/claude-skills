@@ -83,10 +83,32 @@ Everything the run knows is in `<worktree>/.factory/` (git-ignored): `result.jso
 `log.jsonl` (stage durations), `decisions.md`, `questions.jsonl`, `phase.json`,
 `classify.json`, `review-N.json`, `demo.json`, `replan.md`, `plan-update.md`.
 
+## Recovery
+
+The machine dies, sleeps through a dropped request, or the run is killed: `just resume <worktree>` (or Resume
+on the progress page) picks it up.
+
+- A stage whose artifact (`.factory/<stage>[-round].json`) exists and parses is skipped. Artifacts are written
+  to a temp file and renamed, so a crash never leaves half of one.
+- The stage that was cut short: its Claude sessions that never ended resume from their transcript
+  (`~/.claude/projects/…/<sessionId>.jsonl`), edits kept. No such session → `git reset --hard` to the commit the
+  stage started on, and the stage runs again.
+- `events.jsonl` tells which stage and sessions those are. A line cut short by power loss is skipped.
+- `pr` finds the branch's open PR instead of creating a second one.
+
+Not handled yet:
+- An agent that finished inside a stage that did not runs again: its output was only in memory. Worst case,
+  implement ends and the machine dies before the commit; the reset drops its edits. Fix: save each agent's
+  output (`.factory/agents/<label>.json`) when its session ends and return it on the rerun.
+- Questions and approvals are asked again when their stage reruns, and preflight duplicates its entries in
+  `decisions.md`. Fix: `ask()` returns the answer `questions.jsonl` already holds for the same question.
+- Codex agents restart instead of resuming: `codex exec resume <id>` exists, not wired.
+- Nothing resumes by itself after a reboot, and the progress page is down until `just ui` or the next run.
+
 ## Configuration
 
-- `agents.yml` — model + effort per stage. `codex` = Codex CLI with its configured model
-  (`~/.codex/config.toml`); `codex:<model>` picks one.
+- `agents/<name>.md` — one per agent: frontmatter (purpose, models + effort, access, tools, skills,
+  definition) and the prompt as its body, `{{var}}` filled by the stage. See [`agents/README.md`](agents/README.md).
 - Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
 - Target repo `.review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids.
 
@@ -108,7 +130,7 @@ See [`evals/CONTRACT.md`](evals/CONTRACT.md).
 | Codex headless from TS? | `codex exec --json -s read-only\|workspace-write -C <dir> --output-schema <file> -o <file> -c model_reasoning_effort="<e>" -` with the prompt on stdin. Exits 0; `-o` holds the schema-valid JSON. | Probe |
 | Model + effort per agent? | SDK: `query({ options: { model, effort } })`. Codex: `-m <model>` + `-c model_reasoning_effort=…`. On a ChatGPT account `-m gpt-5.3-codex` is rejected, so `codex` = config default (gpt-6.1-sol). | Probe + `sdk.d.ts` |
 | Can a running agent ask and wait? | Custom in-process MCP tool (`tool()` + `createSdkMcpServer`). The handler held 130 s and the agent kept waiting (`MCP_TOOL_TIMEOUT` set to 24 h). The built-in question tool can't be answered from a script. | Probe |
-| Resume after the script exits? | `options.resume: <sessionId>`; the run prints each Claude session id. Not wired into a command yet: that is "unattended questions", listed under Later. | Docs (Context7), not exercised |
+| Resume after the script exits? | `options.resume: <sessionId>`; `just resume <worktree>` passes it for each Claude session cut short. See [Recovery](#recovery). | Docs (Context7), not exercised |
 | consult-llm per-call model / effort? | Model yes (`-m`, repeatable). Effort no: it is config-only (`consult-llm config set <provider>.reasoning_effort`). So reviewers run through the factory's own runner, not consult-llm. | `consult-llm --help`, `consult-llm docs` |
 | Does review-panel merge/verify findings? | It merges (same file + hunk + `issue_identity`, highest severity wins, single-reviewer nits dropped). It does not verify: no cross-check. The factory reuses its finding format and grouping and adds the cross-check. | `review-panel/SKILL.md` |
 | Invoke my skills through the SDK? | `options.skills: ["visual-pr"]` with `settingSources: ["user", "project"]`; the prompt starts with `/visual-pr`. | Docs (Context7); the smoke run exercised `simplify` |

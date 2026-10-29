@@ -19,6 +19,10 @@ export function git({ args, cwd }: { args: string[]; cwd: string }): string {
   return exec({ file: "git", args, cwd });
 }
 
+export function head({ cwd }: { cwd: string }): string {
+  return git({ args: ["rev-parse", "HEAD"], cwd });
+}
+
 export function gh({ args, cwd }: { args: string[]; cwd: string }): string {
   return exec({ file: "gh", args, cwd });
 }

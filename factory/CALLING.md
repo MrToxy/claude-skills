@@ -41,7 +41,7 @@ just -f <factory>/justfile phase <input> [phase] [base] [flags…]
 | `base` | branch to start from; pass the previous phase's branch to stack | `main` | `factory/phase-2-kanban-20261027101500` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied | off | |
 | `--no-pr` | everything except push + PR | off | |
-| `--agent stage=model:effort` | per-run model override, repeatable; comma list for multi-agent stages | `agents.yml` | `--agent implement=opus:max --agent review=opus:high,codex:high` |
+| `--agent stage=model:effort` | per-run model override, repeatable; comma list for multi-agent stages | `agents/*.md` | `--agent implement=opus:max --agent review=opus:high,codex:high` |
 | `--max-rounds N` | review/fix rounds, ≥ 1 | `3` | |
 | `--repo <path>` | target repo when not run from inside it | cwd | |
 

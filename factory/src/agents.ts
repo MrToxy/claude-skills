@@ -1,41 +1,59 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { query, type McpSdkServerConfigWithInstance, type Options, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { busy, line } from "./ledger.ts";
+import { busy, event, line } from "./ledger.ts";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
 export type Stage =
-  | "extract" | "preflight" | "bootstrap" | "implement" | "fix" | "simplify" | "classify"
-  | "review" | "conventions" | "verify" | "demo" | "pr" | "plan";
-export type Agents = Record<Stage, AgentSpec[]>;
+  | "extract" | "preflight" | "bootstrap" | "implement" | "fix-gate" | "fix" | "simplify" | "classify"
+  | "review" | "confirm" | "conventions" | "verify" | "demo" | "pr" | "plan";
+// One agent: agents/<name>.md, its frontmatter plus its body as the prompt.
+export type Role = {
+  name: string;
+  purpose: string;
+  models: AgentSpec[];
+  tools?: string[]; // as in a Claude Code agent: built-in tools plus mcp__factory__* (state.ts runTools); omitted = all built-ins
+  skills?: string[];
+  definition?: string; // run a ~/.claude/agents/<name>.md definition as the session
+  prompt: string; // the body, with {{var}} placeholders the stage fills
+};
+export type Agents = Record<Stage, Role>;
 
 export type AgentCall<T> = {
-  spec: AgentSpec;
+  role: Role;
+  spec?: AgentSpec; // which of the role's models; the first by default
   label: string;
-  prompt: string;
+  vars?: Record<string, string>; // fills the role's {{var}} placeholders
   cwd: string;
-  access: "read" | "write";
   schema?: z.ZodType<T>;
   mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
-  skills?: string[];
-  agent?: string; // run a ~/.claude/agents/<name>.md definition as the session
   hooks?: Options["hooks"]; // SDK callbacks run even with disableAllHooks
 };
 export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
 
 // Runs one stage agent on Claude (Agent SDK) or Codex (`codex exec`), chosen by the spec's model.
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
-  const result = isCodex(call.spec) ? await runCodex(call) : await runClaude(call);
+  const spec = call.spec ?? call.role.models[0];
+  const prompt = render({ role: call.role, vars: call.vars ?? {} });
+  const result = isCodex(spec) ? await runCodex({ ...call, spec, prompt }) : await runClaude({ ...call, spec, prompt });
   if (!call.schema) return { ...result, data: undefined as T };
   // An agent definition can answer in prose around the JSON instead of through structured output.
   const parsed = call.schema.safeParse(result.data ?? lastJson(result.text));
   if (!parsed.success) throw new Error(`${call.label}: output does not match the schema: ${parsed.error.message}\n${result.text.slice(-1500)}`);
   return { ...result, data: parsed.data };
+}
+
+// Every {{var}} in the body must be given; a typo in either place fails before the agent runs.
+function render({ role, vars }: { role: Role; vars: Record<string, string> }): string {
+  const missing = [...role.prompt.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]).filter((v) => !(v in vars));
+  if (missing.length) throw new Error(`agents/${role.name}.md: no value for ${[...new Set(missing)].map((v) => `{{${v}}}`).join(", ")}`);
+  return role.prompt.replace(/\{\{(\w+)\}\}/g, (_, v: string) => vars[v]);
 }
 
 function lastJson(text: string): unknown {
@@ -52,40 +70,55 @@ function isCodex(spec: AgentSpec): boolean {
   return spec.model === "codex" || spec.model.startsWith("codex:");
 }
 
+// Sessions a resumed run picks back up, by label: Claude agents that were killed mid-turn.
+const interrupted = new Map<string, string>();
+
+export function resumeSessions(sessions: Map<string, string>): void {
+  for (const [label, id] of sessions) interrupted.set(label, id);
+}
+
 // Subscription auth only: the API key is stripped and the session must report no key source.
 const SUBSCRIPTION_SOURCES = new Set(["none", "oauth", "/login managed key"]);
 
-async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+type Resolved<T> = AgentCall<T> & { spec: AgentSpec; prompt: string };
+
+async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
   const env: Record<string, string | undefined> = { ...process.env, MCP_TOOL_TIMEOUT: "86400000" };
   delete env.ANTHROPIC_API_KEY;
-  const readOnly = call.access === "read";
-  const mcpTools = Object.keys(call.mcpServers ?? {}).map((name) => `mcp__${name}__*`);
+  const { skills, definition, tools } = call.role;
+  const builtIn = tools?.filter((t) => !t.startsWith("mcp__"));
   let text = "";
   let data: unknown;
   let sessionId: string | null = null;
+  const resume = interrupted.get(call.label);
+  interrupted.delete(call.label);
   for await (const m of query({
-    prompt: call.prompt,
+    prompt: resume ? `You were interrupted mid-task; your work so far is still in the worktree. Continue where you left off. The task:\n\n${call.prompt}` : call.prompt,
     options: {
+      resume,
       model: call.spec.model,
       effort: call.spec.effort,
       cwd: call.cwd,
       env,
       // Personal hooks (second brain, Orca) stay out of factory sessions.
       settings: { disableAllHooks: true },
-      skills: call.skills,
-      ...(call.agent ? agentSession(call.agent) : { settingSources: ["user", "project"] as SettingSource[] }),
+      skills,
+      ...(definition ? agentSession(definition) : { settingSources: ["user", "project"] as SettingSource[] }),
       hooks: call.hooks,
       mcpServers: call.mcpServers,
-      allowedTools: mcpTools,
-      ...(readOnly && !call.agent ? { tools: ["Read", "Grep", "Glob"] } : {}),
-      ...(readOnly ? {} : { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true }),
+      // `tools` limits the built-ins only; an MCP tool is reachable when allowed. Skills need the Skill tool.
+      allowedTools: tools?.filter((t) => t.startsWith("mcp__")),
+      ...(builtIn && !definition ? { tools: skills ? [...builtIn, "Skill"] : builtIn } : {}),
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
       disallowedTools: ["Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
       outputFormat: call.schema ? { type: "json_schema", schema: jsonSchema(call.schema) } : undefined,
     },
   })) {
     if (m.type === "system" && m.subtype === "init") {
       sessionId = m.session_id;
-      line(`  [${call.label}] session ${sessionId} (${call.spec.model}, ${call.spec.effort})`);
+      line(`  [${call.label}] session ${sessionId}${resume ? " resumed" : ""} (${call.spec.model}, ${call.spec.effort})`);
+      event({ type: "session", label: call.label, sessionId });
       if (!SUBSCRIPTION_SOURCES.has(m.apiKeySource))
         throw new Error(`${call.label}: Claude session uses ${m.apiKeySource}, not the subscription. Unset it and rerun.`);
     }
@@ -96,6 +129,7 @@ async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: u
       if (m.subtype !== "success") throw new Error(`${call.label}: agent ended with ${m.subtype}`);
       text = m.result;
       data = m.structured_output;
+      event({ type: "session-end", label: call.label, sessionId });
     }
   }
   return { text, data, sessionId };
@@ -104,7 +138,7 @@ async function runClaude<T>(call: AgentCall<T>): Promise<{ text: string; data: u
 // codex exec has no stall watchdog (one hung 7 h in an eval): no event for this long → kill, retry once.
 const CODEX_IDLE_MS = 20 * 60_000;
 
-async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+async function runCodex<T>(call: Resolved<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
   try {
     return await runCodexOnce(call);
   } catch (error) {
@@ -116,15 +150,16 @@ async function runCodex<T>(call: AgentCall<T>): Promise<{ text: string; data: un
 
 class CodexStalled extends Error {}
 
-async function runCodexOnce<T>(call: AgentCall<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
-  if (call.mcpServers || call.skills || call.agent || call.hooks)
+async function runCodexOnce<T>(call: Resolved<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+  if (call.mcpServers || call.role.skills || call.role.definition || call.role.tools?.some((t) => t.startsWith("mcp__")) || call.hooks)
     throw new Error(`${call.label}: Codex cannot run SDK tools, skills, agents or hooks; give this stage a Claude model.`);
   const dir = mkdtempSync(join(tmpdir(), "factory-codex-"));
   const last = join(dir, "last.txt");
   const model = call.spec.model.split(":")[1];
   const args = [
     "exec", "--json", "--skip-git-repo-check", "-C", call.cwd, "-o", last,
-    "-s", call.access === "read" ? "read-only" : "workspace-write",
+    // Codex's sandbox is all or nothing: any tool that edits files → workspace-write.
+    "-s", !call.role.tools || call.role.tools.some((t) => ["Edit", "Write", "NotebookEdit"].includes(t)) ? "workspace-write" : "read-only",
     "-c", `model_reasoning_effort="${codexEffort(call.spec.effort)}"`,
     ...(model ? ["-m", model] : []),
   ];
@@ -205,17 +240,31 @@ function safeJson(line: string): unknown {
   }
 }
 
-// agents.yml, then per-run overrides: "implement=opus:high", "review=opus:high,codex:high".
-export function loadAgents({ file, overrides }: { file: string; overrides: string[] }): Agents {
-  const raw = parseYaml(readFileSync(file, "utf8")) as Record<string, AgentSpec | AgentSpec[]>;
-  const agents = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v : [v]])) as Agents;
+const AGENTS_DIR = join(dirname(dirname(fileURLToPath(import.meta.url))), "agents");
+
+// agents/*.md, then per-run overrides of an agent's models: "implement=opus:high", "review=opus:high,codex:high".
+// `models: <agent>` shares that agent's models, overrides included (confirm runs on review's models).
+export function loadAgents({ overrides }: { overrides: string[] }): Agents {
+  const agents = Object.fromEntries(
+    readdirSync(AGENTS_DIR).filter((f) => f.endsWith(".md") && f !== "README.md").map((f) => {
+      const file = join(AGENTS_DIR, f);
+      const [, front, ...body] = readFileSync(file, "utf8").split(/^---\s*$/m);
+      const meta = parseYaml(front) as Omit<Role, "prompt" | "tools"> & { tools?: string };
+      const role: Role = { ...meta, tools: meta.tools?.split(/,\s*/), prompt: body.join("---").trim() };
+      if (role.name !== basename(f, ".md") || !role.purpose || !role.models)
+        throw new Error(`${file}: needs name (= file name), purpose and models`);
+      return [role.name, role];
+    }),
+  ) as Agents;
   for (const override of overrides) {
     const [stage, value] = override.split("=");
-    if (!(stage in agents) || !value) throw new Error(`--agent ${override}: expected <stage>=<model>:<effort>[,…]`);
-    agents[stage as Stage] = value.split(",").map((part) => {
+    if (!(stage in agents) || !value) throw new Error(`--agent ${override}: expected <agent>=<model>:<effort>[,…]`);
+    agents[stage as Stage].models = value.split(",").map((part) => {
       const at = part.lastIndexOf(":");
       return { model: part.slice(0, at), effort: part.slice(at + 1) as Effort };
     });
   }
+  for (const role of Object.values(agents) as { models: AgentSpec[] | Stage }[])
+    if (typeof role.models === "string") role.models = agents[role.models].models;
   return agents;
 }

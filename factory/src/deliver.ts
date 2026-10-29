@@ -3,29 +3,21 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
-import type { Classification } from "./classify.ts";
+import type { Classification, Demo, Review } from "./artifacts.ts";
 import { phaseText } from "./phase.ts";
-import type { Review } from "./review.ts";
 import { gh, git } from "./shell.ts";
 import { approve, decisionsText, readPhase, record, type Run } from "./state.ts";
-
-export type Demo = { command: string; howToTest: string[]; starts: boolean; output: string };
 
 const demoPlan = z.object({ command: z.string().describe("One shell command, run from the worktree root"), howToTest: z.array(z.string()) });
 
 // A one-command way for me to try the phase's flow. Its files live in .factory/demo/, never in the product code.
 export async function buildDemo({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Demo> {
   const { data } = await runAgent({
-    spec: agents.demo[0],
+    role: agents.demo,
     label: "demo",
     cwd: run.worktree,
-    access: "write",
     schema: demoPlan,
-    prompt: `Make this phase's flow runnable with one command so a person can try it by hand: a seed + dev server, a script that calls the new endpoint, a story, a CLI call — whatever fits. Inspect the change with \`git diff ${start} HEAD\`.
-Put every file you create under .factory/demo/. Do not change product code, tests, or config outside .factory/.
-The command must start without errors from the worktree root (a server may keep running). Return it and the steps to test the flow with it.
-
-${phaseText(readPhase(run))}`,
+    vars: { start, phase: phaseText(readPhase(run)) },
   });
   const check = await startsCleanly({ cwd: run.worktree, command: data.command });
   return { ...data, ...check };
@@ -58,23 +50,29 @@ export async function openPr({ run, agents, base, branch, classification, review
   git({ args: ["push", "-u", "origin", branch], cwd: run.worktree });
   const placeholder = join(run.dir, "pr-body.md");
   writeFileSync(placeholder, phase.goal);
-  const url = gh({
+  // A run cut short after creating the PR finds it on resume instead of failing on "already exists".
+  const url = openPrUrl({ cwd: run.worktree, branch }) ?? gh({
     args: ["pr", "create", "--base", base, "--head", branch, "--title", phase.title, "--body-file", placeholder, ...(unresolved ? ["--draft"] : [])],
     cwd: run.worktree,
   });
   await runAgent({
-    spec: agents.pr[0],
+    role: agents.pr,
     label: "pr",
     cwd: run.worktree,
-    access: "write",
-    skills: ["visual-pr"],
-    prompt: `/visual-pr for ${url}. The PR exists and the branch is pushed: do not commit, push, or create a PR; update its body.
-Context files: .factory/phase.json (goal, acceptance), .factory/decisions.md (decisions and assumptions), .factory/classify.json (risk, review map), .factory/demo.json (demo command).`,
+    vars: { url },
   });
   const body = gh({ args: ["pr", "view", url, "--json", "body", "-q", ".body"], cwd: run.worktree });
   writeFileSync(placeholder, `${attention({ classification, review, demo })}\n${body}\n\n<details><summary>Decisions log</summary>\n\n${decisionsText(run)}\n</details>\n`);
   gh({ args: ["pr", "edit", url, "--body-file", placeholder], cwd: run.worktree });
   return url;
+}
+
+function openPrUrl({ cwd, branch }: { cwd: string; branch: string }): string | null {
+  try {
+    return gh({ args: ["pr", "view", branch, "--json", "url,state", "-q", 'select(.state == "OPEN") | .url'], cwd }) || null;
+  } catch {
+    return null;
+  }
 }
 
 // The top of the PR body: what I must look at, before /visual-pr's description.
@@ -93,28 +91,19 @@ function attention({ classification, review, demo }: { classification: Classific
 const planUpdate = z.object({ summary: z.array(z.string()), plan: z.string().describe("The full updated plan text") });
 
 // Proposes edits to the plan's later phases from what this phase learned. Applied only on my yes.
-export async function proposePlanUpdate({ run, agents, input }: { run: Run; agents: Agents; input: string }): Promise<void> {
-  if (!existsSync(input)) return;
+export async function proposePlanUpdate({ run, agents, input }: { run: Run; agents: Agents; input: string }): Promise<{ summary: string[]; applied: boolean }> {
+  if (!existsSync(input)) return { summary: [], applied: false };
   const { data } = await runAgent({
-    spec: agents.plan[0],
+    role: agents.plan,
     label: "plan",
     cwd: run.worktree,
-    access: "read",
     schema: planUpdate,
-    prompt: `This phase is built. From its decisions and what changed, propose edits to the plan's LATER phases only: assumptions that turned out wrong, new prerequisites, criteria that must change. No edits needed → empty summary and the plan unchanged.
-
-${phaseText(readPhase(run))}
-
-Decisions:
-${decisionsText(run)}
-
-<plan path="${input}">
-${readFileSync(input, "utf8")}
-</plan>`,
+    vars: { phase: phaseText(readPhase(run)), decisions: decisionsText(run), path: input, plan: readFileSync(input, "utf8") },
   });
-  if (!data.summary.length) return;
+  if (!data.summary.length) return { summary: [], applied: false };
   writeFileSync(join(run.dir, "plan-update.md"), `# Proposed plan update\n\n${data.summary.map((s) => `- ${s}`).join("\n")}\n\n---\n\n${data.plan}`);
   const ok = await approve({ run, title: `Plan update for ${input}`, body: data.summary.map((s) => `- ${s}`).join("\n") });
   record({ run, decision: { question: `Apply plan update to ${input}?`, checked: data.summary, default: "leave the plan unchanged", blocking: true, answer: ok ? "applied" : "not applied; proposal in .factory/plan-update.md", by: run.yes ? "auto" : "me" } });
   if (ok) writeFileSync(input, data.plan);
+  return { summary: data.summary, applied: ok };
 }

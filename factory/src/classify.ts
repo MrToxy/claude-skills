@@ -1,16 +1,12 @@
 import { matchesGlob } from "node:path";
 import { z } from "zod";
-import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
+import { loadAgents, runAgent, type Agents, type AgentSpec, type Role } from "./agents.ts";
+import type { Classification } from "./artifacts.ts";
 
+export type { Classification };
 export type Rule = { id: string; why: string; globs: string[] };
-export type Flag = { rule: string; file: string; lines: [number, number]; by: string };
-export type ReviewMapEntry = { file: string; lines: [number, number]; rules: string[]; why: string };
-export type Classification = {
-  risk: "HIGH" | "LOW";
-  flags: Flag[];
-  disagreements: { rule: string; file: string; by: string }[];
-  reviewMap: ReviewMapEntry[];
-};
+type Flag = Classification["flags"][number];
+type ReviewMapEntry = Classification["reviewMap"][number];
 
 // Structural triggers the code checks without a rule file; they cite these ids.
 const BUILTIN: Rule[] = [
@@ -27,9 +23,9 @@ export const DIFF_ARGS = ["-c", "core.quotePath=false", "diff", "--no-renames", 
 export async function classify({ diff, rules, cwd, agents }: { diff: string; rules: Rule[]; cwd: string; agents?: Agents }): Promise<Classification> {
   const files = parseDiff(diff);
   const codeFlags = flagByCode({ files, rules });
-  const specs = agents?.classify ?? [{ model: "opus", effort: "medium" }, { model: "codex", effort: "medium" }];
+  const role = (agents ?? loadAgents({ overrides: [] })).classify;
   const known = new Set([...rules, ...BUILTIN].map((r) => r.id));
-  const modelFlags = await Promise.all(specs.map((spec) => flagByModel({ spec, diff, rules, cwd })));
+  const modelFlags = await Promise.all(role.models.map((spec) => flagByModel({ role, spec, diff, rules, cwd })));
   const kept = modelFlags.map((flags) => flags.filter((f) => known.has(f.rule)));
   const flags = dedupe([...codeFlags, ...kept.flat()]);
   return {
@@ -75,24 +71,17 @@ const modelOutput = z.object({
   flags: z.array(z.object({ rule: z.string(), file: z.string(), from: z.number(), to: z.number(), why: z.string() })),
 });
 
-async function flagByModel({ spec, diff, rules, cwd }: { spec: AgentSpec; diff: string; rules: Rule[]; cwd: string }): Promise<Flag[]> {
+async function flagByModel({ role, spec, diff, rules, cwd }: { role: Role; spec: AgentSpec; diff: string; rules: Rule[]; cwd: string }): Promise<Flag[]> {
   const { data } = await runAgent({
+    role,
     spec,
     label: `classify:${spec.model}`,
     cwd,
-    access: "read",
     schema: modelOutput,
-    prompt: `Classify the risk of this diff against the review rules. Read surrounding code if you need to.
-Flag every place the diff changes what a rule protects, even when the glob does not match (e.g. a tenant filter removed in a file outside src/tenancy).
-Calling protected code the diff leaves unchanged is not a flag; changing its inputs, filters, permissions or contract is.
-Each flag cites one rule id from the list, the file, and the new-side line range. No rule fits → no flag. Return an empty list when nothing applies.
-
-Rules:
-${[...rules, ...BUILTIN.filter((r) => r.id !== "size")].map((r) => `- ${r.id}: ${r.why}`).join("\n")}
-
-<diff>
-${clip(diff)}
-</diff>`,
+    vars: {
+      rules: [...rules, ...BUILTIN.filter((r) => r.id !== "size")].map((r) => `- ${r.id}: ${r.why}`).join("\n"),
+      diff: clip(diff),
+    },
   });
   return data.flags.map((f) => ({ rule: f.rule, file: f.file, lines: [f.from, f.to], by: spec.model }));
 }
