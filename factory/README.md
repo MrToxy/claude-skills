@@ -57,9 +57,16 @@ Either can also be answered on the progress page; the first answer wins.
 ## Progress page
 
 `http://localhost:4477` (`FACTORY_UI_PORT`): every run on this machine, its stages with their checks and
-artifacts, the ledger, decisions and agents. Answers open questions and resumes a stopped run. A run starts it
-when it is not up (the run prints `ui: …/#<slug>`); `just ui` starts it by hand. Runs are listed from
-`~/.factory/runs.jsonl` (`FACTORY_HOME`).
+artifacts, the ledger, decisions and agents. A run starts it when it is not up (the run prints `ui: …/#<slug>`);
+`just ui` starts it by hand at `https://factory.localhost` (portless; the first time asks for sudo). Runs are listed from `~/.factory/runs.jsonl` (`FACTORY_HOME`). From the page:
+
+- **New run**: same as `just phase` (repo, plan or prompt, phase, base, agent overrides, no PR). It shows under
+  Starting while the phase is extracted, then opens; a start that dies first shows its log
+  (`~/.factory/launches/<id>.log`). With no terminal, its questions wait on the page.
+- **Steer**: a message for the Claude agents working now (or one picked from them), read once their running
+  tool calls finish; with none live (or the picked one ended), the next Claude agent gets it. Each one is also kept in `decisions.md`.
+  Codex agents take one prompt and never get one.
+- Answer open questions; resume a stopped run.
 
 Outcomes:
 - `pr`: opened. Draft when an acceptance criterion is unmet or findings are left after the last round.

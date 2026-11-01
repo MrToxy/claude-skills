@@ -85,6 +85,9 @@ Crash, sleep, kill, or `outcome: failed` you fixed by hand: `just -f <factory>/j
 artifact are skipped; the one cut short resumes its Claude sessions or restarts from the commit it began on.
 `README.md` § Recovery lists what is not handled yet.
 
+A run can also be started and steered from the progress page (`README.md` § Progress page); those are João's,
+not yours to drive.
+
 ## Sandbox, per agent
 
 The run needs network (Claude, Codex, npm registry, GitHub), writes outside the repo (the

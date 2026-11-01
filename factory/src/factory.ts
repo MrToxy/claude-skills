@@ -8,7 +8,7 @@ import { buildPhase, progress, type Outcome } from "./flow.ts";
 import { idle, line } from "./ledger.ts";
 import { extractPhase } from "./phase.ts";
 import { git, head } from "./shell.ts";
-import { answer, createRun, openRun, readJsonl, UI_PORT, writeJson, type Run } from "./state.ts";
+import { answer, createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -27,6 +27,7 @@ async function main(): Promise<void> {
   });
   const run = values.resume ? resumeRun({ worktree: resolve(values.resume) }) : await startRun({ values, positionals });
   await ensureUi(run);
+  watchSteering(run);
 
   let outcome: Outcome;
   try {
@@ -52,7 +53,7 @@ async function startRun({ values, positionals }: {
   const [input, phaseArg = ""] = positionals;
   const maxRounds = Number(values["max-rounds"]);
   if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`--max-rounds must be a whole number ≥ 1, got ${values["max-rounds"]}`);
-  if (!input) throw new Error("usage: factory <plan-file | prompt> [phase] [--base main] [--repo .] [--agent stage=model:effort] [--yes] [--no-pr] | --resume <worktree>");
+  if (!input) throw new Error("usage: factory <plan-file | prompt> [phase] [--base main] [--repo .] [--agent agent=model:effort] [--yes] [--no-pr] | --resume <worktree>");
   const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: resolve(values.repo) });
   const inputPath = existsSync(input) ? resolve(input) : input;
   const agents = loadAgents({ overrides: values.agent });

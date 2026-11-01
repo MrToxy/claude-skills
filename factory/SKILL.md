@@ -74,7 +74,8 @@ writing anything.
      and not applied.
 
    Worktrees live next to the repo: `<repo>.worktrees/<slug>`, branch `factory/<slug>`.
-   Live progress for João: the run prints `ui: http://localhost:4477/#<slug>`; he can answer there too.
+   Live progress for João: the run prints `ui: http://localhost:4477/#<slug>`; he can answer and steer there too.
+   He can also start runs from that page; `status` lists them like any other.
 
 ## Resume
 

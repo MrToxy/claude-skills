@@ -11,8 +11,11 @@ phase input phase="" base="main" *flags:
 resume worktree:
     {{tsx}} {{justfile_directory()}}/src/factory.ts --resume "{{worktree}}"
 
-# The progress page for every run on this machine; a run starts it when it is not up.
+# The portless proxy (port 443) is installed on first use (sudo once) and starts at login.
+# The progress page for every run on this machine, at https://factory.localhost; a run starts it when it is not up.
 ui:
+    test -f /Library/LaunchDaemons/sh.portless.proxy.plist || npx -y portless service install
+    npx -y portless alias factory {{env("FACTORY_UI_PORT", "4477")}} --force
     {{tsx}} {{justfile_directory()}}/src/serve.ts
 
 # Blocks until the run in Orca terminal <terminal> waits on a question or approval, or ends.

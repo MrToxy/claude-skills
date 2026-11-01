@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { query, type McpSdkServerConfigWithInstance, type Options, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
+import { query, type McpSdkServerConfigWithInstance, type Options, type SDKUserMessage, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { checkWrites, snapshot, writeGuard } from "./guard.ts";
@@ -98,47 +98,103 @@ async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: un
   let sessionId: string | null = null;
   const resume = interrupted.get(call.label);
   interrupted.delete(call.label);
-  for await (const m of query({
-    prompt: resume ? `You were interrupted mid-task; your work so far is still in the worktree. Continue where you left off. The task:\n\n${call.prompt}` : call.prompt,
-    options: {
-      resume: resume ?? call.resume,
-      model: call.spec.model,
-      effort: call.spec.effort,
-      cwd: call.cwd,
-      env,
-      // Personal hooks (second brain, Orca) stay out of factory sessions.
-      settings: { disableAllHooks: true },
-      skills,
-      ...(definition ? agentSession(definition) : { settingSources: ["user", "project"] as SettingSource[] }),
-      hooks: call.hooks,
-      mcpServers: call.mcpServers,
-      // `tools` limits the built-ins only; an MCP tool is reachable when allowed. Skills need the Skill tool.
-      allowedTools: tools?.filter((t) => t.startsWith("mcp__")),
-      ...(builtIn && !definition ? { tools: skills ? [...builtIn, "Skill"] : builtIn } : {}),
-      permissionMode: "bypassPermissions",
-      allowDangerouslySkipPermissions: true,
-      disallowedTools: ["Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
-      outputFormat: call.schema ? { type: "json_schema", schema: jsonSchema(call.schema) } : undefined,
-    },
-  })) {
-    if (m.type === "system" && m.subtype === "init") {
-      sessionId = m.session_id;
-      line(`  [${call.label}] session ${sessionId}${resume ? " resumed" : ""} (${call.spec.model}, ${call.spec.effort})`);
-      event({ type: "session", label: call.label, sessionId });
-      if (!SUBSCRIPTION_SOURCES.has(m.apiKeySource))
-        throw new Error(`${call.label}: Claude session uses ${m.apiKeySource}, not the subscription. Unset it and rerun.`);
+  const input = inbox({ label: call.label, prompt: resume ? `You were interrupted mid-task; your work so far is still in the worktree. Continue where you left off. The task:\n\n${call.prompt}` : call.prompt });
+  try {
+    for await (const m of query({
+      prompt: input.messages,
+      options: {
+        resume: resume ?? call.resume,
+        model: call.spec.model,
+        effort: call.spec.effort,
+        cwd: call.cwd,
+        env,
+        // Personal hooks (second brain, Orca) stay out of factory sessions.
+        settings: { disableAllHooks: true },
+        skills,
+        ...(definition ? agentSession(definition) : { settingSources: ["user", "project"] as SettingSource[] }),
+        hooks: call.hooks,
+        mcpServers: call.mcpServers,
+        // `tools` limits the built-ins only; an MCP tool is reachable when allowed. Skills need the Skill tool.
+        allowedTools: tools?.filter((t) => t.startsWith("mcp__")),
+        ...(builtIn && !definition ? { tools: skills ? [...builtIn, "Skill"] : builtIn } : {}),
+        permissionMode: "bypassPermissions",
+        allowDangerouslySkipPermissions: true,
+        disallowedTools: ["Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
+        outputFormat: call.schema ? { type: "json_schema", schema: jsonSchema(call.schema) } : undefined,
+      },
+    })) {
+      if (m.type === "system" && m.subtype === "init") {
+        sessionId = m.session_id;
+        line(`  [${call.label}] session ${sessionId}${resume ? " resumed" : ""} (${call.spec.model}, ${call.spec.effort})`);
+        event({ type: "session", label: call.label, sessionId });
+        if (!SUBSCRIPTION_SOURCES.has(m.apiKeySource))
+          throw new Error(`${call.label}: Claude session uses ${m.apiKeySource}, not the subscription. Unset it and rerun.`);
+      }
+      busy({ detail: call.label });
+      if (m.type === "assistant")
+        for (const block of m.message.content) if (block.type === "tool_use") line(`  [${call.label}] ${block.name}`);
+      if (m.type === "result") {
+        if (m.subtype !== "success") throw new Error(`${call.label}: agent ended with ${m.subtype}`);
+        text = m.result;
+        data = m.structured_output;
+        event({ type: "session-end", label: call.label, sessionId });
+        input.close();
+      }
     }
-    busy({ detail: call.label });
-    if (m.type === "assistant")
-      for (const block of m.message.content) if (block.type === "tool_use") line(`  [${call.label}] ${block.name}`);
-    if (m.type === "result") {
-      if (m.subtype !== "success") throw new Error(`${call.label}: agent ended with ${m.subtype}`);
-      text = m.result;
-      data = m.structured_output;
-      event({ type: "session-end", label: call.label, sessionId });
-    }
+  } finally {
+    input.close();
   }
   return { text, data, sessionId };
+}
+
+// Messages from the page, for the live Claude sessions by label. One sent while none is live waits in
+// `queued` for the next Claude agent that starts. Codex runs one prompt, so it never gets one.
+const live = new Map<string, (message: string) => void>();
+const queued: string[] = [];
+
+// Hands a message to the live session it names ("all" = every one); none live → queued. Returns who got it.
+export function steer({ message, to }: { message: string; to: string }): string[] {
+  const targets = to === "all" ? [...live.keys()] : live.has(to) ? [to] : [];
+  if (!targets.length) queued.push(message);
+  for (const label of targets) live.get(label)?.(message);
+  return targets;
+}
+
+// The prompt as a stream: the task, then each message from the page, which the agent reads once its running
+// tool calls finish. Closed when the session ends; what it never read goes back to `queued`.
+function inbox({ label, prompt }: { label: string; prompt: string }): { messages: AsyncGenerator<SDKUserMessage>; close: () => void } {
+  const waiting = queued.splice(0);
+  let wake = () => {};
+  let closed = false;
+  live.set(label, (message) => {
+    waiting.push(message);
+    wake();
+  });
+  async function* messages(): AsyncGenerator<SDKUserMessage> {
+    yield user(prompt);
+    while (!closed) {
+      const message = waiting.shift();
+      if (message === undefined) await new Promise<void>((resolve) => (wake = resolve));
+      else {
+        line(`  [${label}] ✉ ${message}`);
+        yield user(`Message from the operator, mid-task:\n\n${message}`);
+      }
+    }
+  }
+  return {
+    messages: messages(),
+    close: () => {
+      if (closed) return;
+      closed = true;
+      live.delete(label);
+      queued.push(...waiting.splice(0));
+      wake();
+    },
+  };
+}
+
+function user(text: string): SDKUserMessage {
+  return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null };
 }
 
 // codex exec has no stall watchdog (one hung 7 h in an eval): no event for this long → kill, retry once.

@@ -1,9 +1,10 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { steer } from "./agents.ts";
 import { owned } from "./guard.ts";
 import { attach, busy, event, idle, line } from "./ledger.ts";
 import { head } from "./shell.ts";
@@ -224,6 +225,23 @@ async function ask({ run, pending, text, question }: { run: Run; pending: Record
   return reply;
 }
 
+// Messages the page sends the agents, .factory/steer/<id>.json. Each also goes into decisions.md, so later
+// agents and a resumed run know it; a blockquote, so the preflight check's count of "## " stays questions only.
+export function watchSteering(run: Run): void {
+  const dir = join(run.dir, "steer");
+  setInterval(() => {
+    if (!existsSync(dir)) return;
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+      const { message, to } = JSON.parse(readFileSync(join(dir, f), "utf8")) as { message: string; to: string };
+      rmSync(join(dir, f));
+      const got = steer({ message, to });
+      appendFileSync(join(run.dir, "decisions.md"), `\n> **Steer from me** (to ${to}): ${message.replace(/\n/g, "\n> ")}\n`);
+      owned({ file: join(run.dir, "decisions.md") });
+      line(`✉ from the page → ${got.join(", ") || "queued for the next agent"}: ${message}`);
+      event({ type: "steer", message, to, delivered: got });
+    }
+  }, 1000).unref();
+}
 
 const questionShape = {
   question: z.string(),
