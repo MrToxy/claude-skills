@@ -21,13 +21,16 @@ export async function reviewRound({ run, agents, risk, from, start }: { run: Run
   ]);
   const { agreed, single } = group(reviews);
   // Confirmers are every review model, even on LOW risk where one reviewed: no single model's finding reaches fix unchecked.
-  const confirmed = agents.review.models.length > 1 ? await crossCheck({ run, agents, findings: single, diff: delta }) : single;
+  // One no other model confirmed goes to tiebreak; it is dropped only when tiebreak rejects it too.
+  const { confirmed, rejected } = await crossCheck({ run, agents, findings: single, diff: delta });
+  const upheld = await tiebreak({ run, agents, findings: rejected, diff: delta });
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
-  const toFix = [...agreed, ...confirmed, ...conventions].filter(keep);
-  const key = (f: Finding) => `${f.file}|${f.line}|${f.issue_identity}`;
-  const kept = new Set(confirmed.map(key));
+  const toFix = [...agreed, ...confirmed, ...upheld, ...conventions].filter(keep);
+  const kept = new Set([...confirmed, ...upheld].map(key));
   return { toFix, dropped: single.filter((f) => !kept.has(key(f))), unmet };
 }
+
+const key = (f: Finding) => `${f.file}|${f.line}|${f.issue_identity}`;
 
 async function review({ run, agents, spec, diff }: { run: Run; agents: Agents; spec: AgentSpec; diff: string }): Promise<Finding[]> {
   if (!diff.trim()) return [];
@@ -62,12 +65,16 @@ function rank(severity: Finding["severity"]): number {
 
 const verdicts = z.object({ verdicts: z.array(z.object({ index: z.number(), real: z.boolean(), why: z.string() })) });
 
+type Disputed = Finding & { rejected: string };
+
 // A finding only one model raised is fixed only after another model confirms it against the code.
-async function crossCheck({ run, agents, findings, diff }: { run: Run; agents: Agents; findings: Finding[]; diff: string }): Promise<Finding[]> {
+// The rest come back with each rejecter's reason (none when no other model could check it), for tiebreak.
+async function crossCheck({ run, agents, findings, diff }: { run: Run; agents: Agents; findings: Finding[]; diff: string }): Promise<{ confirmed: Finding[]; rejected: Disputed[] }> {
   const confirmed: Finding[] = [];
+  const reasons = new Map<Finding, string[]>();
   await Promise.all(
     agents.confirm.models.map(async (spec) => {
-      const theirs = findings.filter((f) => !f.by.includes(spec.model) && f.severity !== "nit");
+      const theirs = findings.filter((f) => !f.by.includes(spec.model));
       if (!theirs.length) return;
       const { data } = await runAgent({
         role: agents.confirm,
@@ -81,10 +88,41 @@ async function crossCheck({ run, agents, findings, diff }: { run: Run; agents: A
           diff,
         },
       });
-      for (const v of data.verdicts) if (v.real && theirs[v.index]) confirmed.push({ ...theirs[v.index], by: [...theirs[v.index].by, spec.model] });
+      for (const v of data.verdicts) {
+        const f = theirs[v.index];
+        if (!f) continue;
+        if (v.real) confirmed.push({ ...f, by: [...f.by, spec.model] });
+        else reasons.set(f, [...(reasons.get(f) ?? []), `${spec.model}: ${v.why}`]);
+      }
     }),
   );
-  return confirmed;
+  const done = new Set(confirmed.map(key));
+  const rejected = findings
+    .filter((f) => !done.has(key(f)))
+    .map((f) => ({ ...f, rejected: (reasons.get(f) ?? ["no other review model checked it"]).join("; ") }));
+  return { confirmed, rejected };
+}
+
+// One more call on what no second model confirmed: upheld → fix, rejected → dropped.
+async function tiebreak({ run, agents, findings, diff }: { run: Run; agents: Agents; findings: Disputed[]; diff: string }): Promise<Finding[]> {
+  if (!findings.length) return [];
+  const { data } = await runAgent({
+    role: agents.tiebreak,
+    label: "tiebreak",
+    cwd: run.worktree,
+    schema: verdicts,
+    vars: {
+      decisions: decisionsText(run),
+      findings: findings.map((f, i) => `[${i}] ${f.file}:${f.line} (${f.severity}) ${f.issue_identity}\n  raised by ${f.by.join("+")}: ${f.rationale}\n  rejected by ${f.rejected}`).join("\n"),
+      diff,
+    },
+  });
+  return data.verdicts.flatMap((v) => {
+    const f = findings[v.index];
+    if (!v.real || !f) return [];
+    const { rejected: _, ...upheld } = f;
+    return [{ ...upheld, by: [...upheld.by, "tiebreak"] }];
+  });
 }
 
 const conventionsReport = z.object({

@@ -12,7 +12,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
 export type Stage =
   | "extract" | "preflight" | "bootstrap" | "implement" | "fix-gate" | "fix" | "simplify" | "classify"
-  | "review" | "confirm" | "conventions" | "verify" | "demo" | "pr" | "plan";
+  | "review" | "confirm" | "tiebreak" | "conventions" | "verify" | "demo" | "pr" | "plan";
 // One agent: agents/<name>.md, its frontmatter plus its body as the prompt.
 export type Role = {
   name: string;

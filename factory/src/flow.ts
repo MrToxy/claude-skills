@@ -33,7 +33,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "simplify", agents: ["simplify"], artifact: "simplify.json" },
   { stage: "gates.simplify", agents: ["fix-gate"], artifact: "gates.simplify.json" },
   { stage: "classify", agents: ["classify"], artifact: "classify.json" },
-  { stage: "review", agents: ["review", "confirm", "conventions", "verify"], artifact: "review-<round>.json" },
+  { stage: "review", agents: ["review", "confirm", "tiebreak", "conventions", "verify"], artifact: "review-<round>.json" },
   { stage: "fix", agents: ["fix"], artifact: "fix-<round>.json" },
   { stage: "gates.fix", agents: ["fix-gate"], artifact: "gates.fix-<round>.json" },
   { stage: "demo", agents: ["demo"], artifact: "demo.json" },

@@ -86,7 +86,7 @@ simplify          simplify.json            no test file deleted
 gates.simplify    gates.simplify.json
 classify          classify.json            every flag is in the review map; globs + deps + config + size, then Claude and Codex (union)
 review × N        review-N.json            findings point at real files; reviewers on the delta, confirm, conventions, verifier
-fix × N           fix-N.json               HEAD moved; agreed findings, or confirmed by the other model
+fix × N           fix-N.json               HEAD moved; agreed findings, or confirmed by the other model or tiebreak
 gates.fix × N     gates.fix-N.json
 demo              demo.json                a command, worktree clean; files in .factory/demo/
 pr                pr.json                  url is a PR; push, gh pr create (or the open one), /visual-pr, attention block
@@ -162,7 +162,7 @@ Built autonomously; each is João's to confirm or reverse.
 - **Baseline gates**: a check already red at `base` is reported (`result.json` `gates.baselineRed`) and not required. A phase can't fail on a pre-existing lint error.
 - **Missing recipes**: drafted by an agent; approved → committed to the repo justfile; not approved / `--yes` → used from `.factory/justfile` for this run only.
 - **Drafted acceptance criteria** are a blocking question. Enter accepts them, or type your own separated by `|`.
-- **Triage**: two reviewers within 5 lines with the same identity (or the same line) count as agreed → fix. Single-reviewer findings go to the other model to confirm, on LOW risk too, where only one model reviews. Nits only when both raise them. Conventions findings and unmet criteria go straight to fix.
+- **Triage**: two reviewers within 5 lines with the same identity (or the same line) count as agreed → fix. Single-reviewer findings, nits included, go to the other model to confirm, on LOW risk too, where only one model reviews. One it rejects (or no other model could check) goes to `tiebreak`; dropped only when tiebreak rejects it too. Conventions findings and unmet criteria go straight to fix.
 - **Verifier on every round**: full phase diff, latest `phase.json`. Its verdicts become fix items or the "not met" block on the PR. They never pass or fail the run.
 - **Round cap reached** → PR opens as draft with the leftovers listed on top.
 - **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.
