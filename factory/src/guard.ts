@@ -6,8 +6,9 @@ import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/cla
 // .factory/ is the script's: the stage results a resumed run trusts, the decisions, the run's settings. Agents read
 // it and write it only through the factory tools; demo/ is the demo agent's own workspace.
 const DEMO = "demo/";
-// What the script and the page write while an agent runs and never read back as a result: logs, page messages.
-const UNCHECKED = [DEMO, "events.jsonl", "log.jsonl", "pending/", "answers/", "steer/"];
+// What the script and the page write while an agent runs and never read back as a result: logs (resume.log: a
+// resume started from the page), page messages.
+const UNCHECKED = [DEMO, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/"];
 
 // Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run.
 export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {

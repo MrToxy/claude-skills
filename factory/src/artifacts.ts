@@ -33,7 +33,7 @@ export const Change = z.object({ before: z.string(), after: z.string() });
 export type Change = z.infer<typeof Change>;
 
 // fix-<round>.json: also how many findings were dropped because they would undo a recorded decision.
-export const Fixed = Change.extend({ dropped: z.number() });
+export const Fixed = Change.extend({ dropped: z.number().default(0) }); // default: fix-N.json from before decisions
 export type Fixed = z.infer<typeof Fixed>;
 
 // classify.json
