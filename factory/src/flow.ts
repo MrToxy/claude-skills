@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Agents, Stage } from "./agents.ts";
 import {
-  Change, Classification, Commands, Demo, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
+  Change, Classification, Commands, Demo, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
   type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult,
 } from "./artifacts.ts";
 import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
@@ -34,7 +34,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "gates.simplify", agents: ["fix-gate"], artifact: "gates.simplify.json" },
   { stage: "classify", agents: ["classify"], artifact: "classify.json" },
   { stage: "review", agents: ["review", "confirm", "tiebreak", "conventions", "verify"], artifact: "review-<round>.json" },
-  { stage: "fix", agents: ["fix"], artifact: "fix-<round>.json" },
+  { stage: "fix", agents: ["fix", "tiebreak"], artifact: "fix-<round>.json" },
   { stage: "gates.fix", agents: ["fix-gate"], artifact: "gates.fix-<round>.json" },
   { stage: "demo", agents: ["demo"], artifact: "demo.json" },
   { stage: "pr", agents: ["pr"], artifact: "pr.json" },
@@ -147,7 +147,7 @@ async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { 
   for (let round = 1; ; round++) {
     const found = await review({ run, agents, risk, from, start, round });
     if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) return found;
-    from = (await fix({ run, agents, review: found, round })).before;
+    from = (await fix({ run, agents, review: found, from, round })).before;
     await gates({ run, agents, commands, after: "fix", round });
   }
 }
@@ -164,17 +164,17 @@ function review({ run, agents, risk, from, start, round }: Ctx & { risk: Risk["r
   });
 }
 
-// One fix agent for everything the round surfaced. → fix-<round>.json
-function fix({ run, agents, review: found, round }: Ctx & { review: ReviewResult; round: number }): Promise<Change> {
+// One fix agent for everything the round surfaced; findings that would undo a decision go to tiebreak. → fix-<round>.json
+function fix({ run, agents, review: found, from, round }: Ctx & { review: ReviewResult; from: string; round: number }): Promise<Fixed> {
   return stage({
-    run, name: "fix", round, schema: Change,
+    run, name: "fix", round, schema: Fixed,
     fn: async () => {
       const before = head({ cwd: run.worktree });
-      await fixFindings({ run, agents, review: found });
+      const { dropped } = await fixFindings({ run, agents, review: found, from });
       commitAll({ cwd: run.worktree, message: `fix: review round ${round}` });
-      return { before, after: head({ cwd: run.worktree }) };
+      return { before, after: head({ cwd: run.worktree }), dropped };
     },
-    checks: ({ before, after }) => [{ check: "fix changed code", ok: before !== after, note: `${before.slice(0, 7)}..${after.slice(0, 7)}` }],
+    checks: ({ before, after, dropped }) => [{ check: "fix changed code", ok: before !== after || dropped > 0, note: `${before.slice(0, 7)}..${after.slice(0, 7)}${dropped ? `, ${dropped} dropped for a recorded decision` : ""}` }],
   });
 }
 

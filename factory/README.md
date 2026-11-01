@@ -80,13 +80,13 @@ worktree <repo>.worktrees/<slug>, branch factory/<slug>
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
 preflight         preflight.json           every answered + asked question is in decisions.md
-implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan tools
-gates.implement   gates.implement.json     format?, typecheck, lint, build?, test — fix-gate agent until green (exit code decides)
+implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
+gates.implement   gates.implement.json     format?, typecheck, lint, build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
 simplify          simplify.json            no test file deleted
 gates.simplify    gates.simplify.json
 classify          classify.json            every flag is in the review map; globs + deps + config + size, then Claude and Codex (union)
 review × N        review-N.json            findings point at real files; reviewers on the delta, confirm, conventions, verifier
-fix × N           fix-N.json               HEAD moved; agreed findings, or confirmed by the other model or tiebreak
+fix × N           fix-N.json               HEAD moved or a finding dropped for a decision; decisions / decide / conflict tools; tiebreak on conflicts
 gates.fix × N     gates.fix-N.json
 demo              demo.json                a command, worktree clean; files in .factory/demo/
 pr                pr.json                  url is a PR; push, gh pr create (or the open one), /visual-pr, attention block
@@ -163,6 +163,8 @@ Built autonomously; each is João's to confirm or reverse.
 - **Missing recipes**: drafted by an agent; approved → committed to the repo justfile; not approved / `--yes` → used from `.factory/justfile` for this run only.
 - **Drafted acceptance criteria** are a blocking question. Enter accepts them, or type your own separated by `|`.
 - **Triage**: two reviewers within 5 lines with the same identity (or the same line) count as agreed → fix. Single-reviewer findings, nits included, go to the other model to confirm, on LOW risk too, where only one model reviews. One it rejects (or no other model could check) goes to `tiebreak`; dropped only when tiebreak rejects it too. Conventions findings and unmet criteria go straight to fix.
+- **Decisions**: `decide` records a choice the code won't explain (question, answer, why, ruled out, files, supersedes), id `d<n>`, in `questions.jsonl` and `decisions.md`. Fix calls `decisions` (the finding's files, else words) before changing code; a finding that would undo one → `conflict`, skipped. Against one of mine → dropped. Against an agent's → `tiebreak`: upheld supersedes it (by tiebreak) and a second fix applies it; rejected → dropped. Agents can't supersede mine.
+- **`.factory/` is read-only to agents**: a `PreToolUse` hook denies Write/Edit there (except `demo/`) on every Claude call; after every call, Claude or Codex, any file there the script didn't write fails the run.
 - **Verifier on every round**: full phase diff, latest `phase.json`. Its verdicts become fix items or the "not met" block on the PR. They never pass or fail the run.
 - **Round cap reached** → PR opens as draft with the leftovers listed on top.
 - **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.

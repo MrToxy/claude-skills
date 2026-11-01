@@ -32,6 +32,10 @@ export const GatesRun = z.object({ green: z.array(z.enum(CHECKS)), fixes: z.numb
 export const Change = z.object({ before: z.string(), after: z.string() });
 export type Change = z.infer<typeof Change>;
 
+// fix-<round>.json: also how many findings were dropped because they would undo a recorded decision.
+export const Fixed = Change.extend({ dropped: z.number() });
+export type Fixed = z.infer<typeof Fixed>;
+
 // classify.json
 export const Classification = z.object({
   risk: z.enum(["HIGH", "LOW"]),

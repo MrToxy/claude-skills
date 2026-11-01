@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { query, type McpSdkServerConfigWithInstance, type Options, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { checkWrites, snapshot, writeGuard } from "./guard.ts";
 import { busy, event, line } from "./ledger.ts";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -34,6 +35,7 @@ export type AgentCall<T> = {
   schema?: z.ZodType<T>;
   mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
   hooks?: Options["hooks"]; // SDK callbacks run even with disableAllHooks
+  resume?: string; // a Claude session to continue, e.g. the last attempt at the same red gate
 };
 export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
 
@@ -41,7 +43,11 @@ export type AgentResult<T> = { text: string; data: T; sessionId: string | null }
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
   const spec = call.spec ?? call.role.models[0];
   const prompt = render({ role: call.role, vars: call.vars ?? {} });
-  const result = isCodex(spec) ? await runCodex({ ...call, spec, prompt }) : await runClaude({ ...call, spec, prompt });
+  const before = snapshot({ cwd: call.cwd });
+  const result = isCodex(spec)
+    ? await runCodex({ ...call, spec, prompt })
+    : await runClaude({ ...call, spec, prompt, hooks: { ...call.hooks, PreToolUse: [writeGuard({ cwd: call.cwd }), ...(call.hooks?.PreToolUse ?? [])] } });
+  checkWrites({ cwd: call.cwd, before, label: call.label });
   if (!call.schema) return { ...result, data: undefined as T };
   // An agent definition can answer in prose around the JSON instead of through structured output.
   const parsed = call.schema.safeParse(result.data ?? lastJson(result.text));
@@ -95,7 +101,7 @@ async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: un
   for await (const m of query({
     prompt: resume ? `You were interrupted mid-task; your work so far is still in the worktree. Continue where you left off. The task:\n\n${call.prompt}` : call.prompt,
     options: {
-      resume,
+      resume: resume ?? call.resume,
       model: call.spec.model,
       effort: call.spec.effort,
       cwd: call.cwd,

@@ -4,12 +4,25 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { owned } from "./guard.ts";
 import { attach, busy, event, idle, line } from "./ledger.ts";
 import { head } from "./shell.ts";
 
 export type Phase = { title: string; goal: string; acceptance: string[]; context: string };
 export type Question = { question: string; checked: string[]; default: string; blocking: boolean };
-export type Decision = Question & { answer: string; by: "agent" | "me" | "auto" };
+// One settled choice. Questions and answers (preflight, ask, approvals) and the choices agents record with `decide`
+// share .factory/questions.jsonl, each with an id (d1, d2, …). `supersedes` retires an earlier one.
+export type Decision = Question & {
+  answer: string;
+  by: "agent" | "me" | "auto" | "implement" | "fix" | "tiebreak";
+  why?: string;
+  ruled_out?: string;
+  files?: string[];
+  supersedes?: string;
+};
+export type Recorded = Decision & { id: string; supersededBy?: string };
+// A finding fix left alone because applying it would undo a recorded decision; tiebreak settles which stands.
+export type Conflict = { finding: number; decision: string; why: string };
 
 // How the run was started; .factory/run.json, so `resume` and the page know it too.
 export type RunOptions = {
@@ -55,6 +68,7 @@ function openDir(options: RunOptions): Run {
 
 export function writeJson({ run, name, value }: { run: Run; name: string; value: unknown }): void {
   writeFileSync(join(run.dir, name), `${JSON.stringify(value, null, 2)}\n`);
+  owned({ file: join(run.dir, name) });
 }
 
 export function readPhase(run: Run): Phase {
@@ -106,6 +120,7 @@ export async function stage<T>({ run, name, round, schema, fn, checks }: {
     // Written whole, then renamed: a crash mid-write leaves the old file or none, never half an artifact.
     writeFileSync(`${file}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
     renameSync(`${file}.tmp`, file);
+    owned({ file });
     done(true, summarize(value));
     return value;
   } catch (error) {
@@ -131,19 +146,39 @@ export async function answer({ run, question }: { run: Run; question: Question }
   return decision;
 }
 
-export function record({ run, decision }: { run: Run; decision: Decision }): void {
-  appendFileSync(join(run.dir, "questions.jsonl"), `${JSON.stringify(decision)}\n`);
+export function record({ run, decision }: { run: Run; decision: Decision }): string {
+  const id = `d${readDecisions(run).length + 1}`;
+  const store = join(run.dir, "questions.jsonl");
+  const log = join(run.dir, "decisions.md");
+  appendFileSync(store, `${JSON.stringify({ id, ...decision })}\n`);
   appendFileSync(
-    join(run.dir, "decisions.md"),
+    log,
     [
-      `\n## ${decision.question}`,
+      `\n## ${id} · ${decision.question}`,
       `- answer: ${decision.answer}`,
       `- by: ${decision.by}${decision.blocking ? " (blocking)" : ""}`,
-      `- checked: ${decision.checked.join("; ") || "—"}`,
+      ...(decision.why ? [`- why: ${decision.why}`] : []),
+      ...(decision.ruled_out ? [`- ruled out: ${decision.ruled_out}`] : []),
+      ...(decision.files?.length ? [`- files: ${decision.files.join(", ")}`] : []),
+      ...(decision.supersedes ? [`- supersedes: ${decision.supersedes}`] : []),
+      ...(decision.checked.length ? [`- checked: ${decision.checked.join("; ")}`] : []),
       `- proposed default: ${decision.default}`,
       "",
     ].join("\n"),
   );
+  owned({ file: store });
+  owned({ file: log });
+  return id;
+}
+
+// Every decision in order, each with its id and, once retired, the id that retired it.
+export function readDecisions(run: Run): Recorded[] {
+  const all = readJsonl<Decision & { id?: string }>({ file: join(run.dir, "questions.jsonl") }).map((d, i): Recorded => ({ ...d, id: d.id ?? `d${i + 1}` }));
+  for (const d of all) {
+    const retired = d.supersedes && all.find((old) => old.id === d.supersedes);
+    if (retired) retired.supersededBy = d.id;
+  }
+  return all;
 }
 
 // Yes/no for proposals that change the repo or the plan. --yes never approves.
@@ -189,6 +224,7 @@ async function ask({ run, pending, text, question }: { run: Run; pending: Record
   return reply;
 }
 
+
 const questionShape = {
   question: z.string(),
   checked: z.array(z.string()).describe("What you read before asking: plan sections, files, ADRs, docs"),
@@ -197,8 +233,9 @@ const questionShape = {
 };
 export const questionSchema = z.object(questionShape);
 
-// The tools the implementing agents get: ask, propose_acceptance, replan.
-export function runTools(run: Run) {
+// The tools agents get to settle things. implement: ask, propose_acceptance, replan, decide. fix: decide, decisions,
+// decisions_all, and conflict when it is given somewhere to put them.
+export function runTools({ run, by, conflicts }: { run: Run; by: "implement" | "fix"; conflicts?: Conflict[] }) {
   const ask = tool(
     "ask",
     "Ask the operator a question you could not answer from the plan, code, ADRs or docs. Non-blocking questions return your default immediately.",
@@ -230,7 +267,66 @@ export function runTools(run: Run) {
       return text("Recorded. End your turn now without further changes.");
     },
   );
-  return { factory: createSdkMcpServer({ name: "factory", version: "1.0.0", tools: [ask, proposeAcceptance, replan] }) };
+  const decide = tool(
+    "decide",
+    "Record a choice a later reader of the code could not infer from it: what you chose, why, and what you ruled out. Returns its id.",
+    {
+      question: z.string().describe("The choice, as a question"),
+      answer: z.string().describe("What you chose"),
+      why: z.string(),
+      ruled_out: z.string().describe("The alternatives you rejected, and why"),
+      files: z.array(z.string()).describe("The files the choice shapes"),
+      supersedes: z.string().optional().describe("The id of an earlier decision this one replaces"),
+    },
+    async ({ supersedes, ...choice }) => {
+      const refused = supersedes && refuseSupersede({ run, id: supersedes });
+      if (refused) return text(refused);
+      return text(record({ run, decision: { ...choice, ...(supersedes ? { supersedes } : {}), checked: [], default: choice.answer, blocking: false, by } }));
+    },
+  );
+  const decisions = tool(
+    "decisions",
+    "The active decisions that touch these files or mention these words. Call it before changing code someone chose on purpose.",
+    { files: z.array(z.string()).optional(), query: z.string().optional().describe("Words to look for in the question, answer and why") },
+    async ({ files, query }) => text(JSON.stringify(relevant({ run, files, query }), null, 2)),
+  );
+  const decisionsAll = tool("decisions_all", "Every decision of this run, superseded ones included.", {}, async () => text(JSON.stringify(readDecisions(run), null, 2)));
+  const conflict = tool(
+    "conflict",
+    "A finding you did not apply because doing so would undo a recorded decision. Skip the finding; tiebreak settles which stands.",
+    { finding: z.number().int().describe("The finding's [n]"), decision: z.string().describe("The decision's id"), why: z.string().describe("How the finding contradicts it") },
+    async (entry) => {
+      conflicts?.push(entry);
+      return text("Recorded. Skip this finding and go on with the rest.");
+    },
+  );
+  const tools = by === "implement" ? [ask, proposeAcceptance, replan, decide] : [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])];
+  return { factory: createSdkMcpServer({ name: "factory", version: "1.0.0", tools }) };
+}
+
+// Agents may replace an agent's decision, never one I made.
+function refuseSupersede({ run, id }: { run: Run; id: string }): string | null {
+  const target = readDecisions(run).find((d) => d.id === id);
+  if (!target) return `No decision ${id}. Call decisions_all for the ids.`;
+  if (target.supersededBy) return `${id} is already superseded by ${target.supersededBy}.`;
+  if (target.by === "me") return `${id} was decided by the operator; only the operator can replace it. Follow it.`;
+  return null;
+}
+
+// Active decisions naming any of the files (line numbers ignored), else any word of 4+ letters from the query.
+// No arguments: every active decision.
+export function relevant({ run, files, query }: { run: Run; files?: string[]; query?: string }): Recorded[] {
+  const active = readDecisions(run).filter((d) => !d.supersededBy);
+  const bare = (file: string) => file.replace(/:\d+(-\d+)?$/, "").replace(/^\.\//, "");
+  const wanted = new Set((files ?? []).map(bare));
+  const byFile = active.filter((d) => d.files?.some((f) => wanted.has(bare(f))));
+  if (byFile.length) return byFile;
+  const words = (query ?? "").toLowerCase().split(/\W+/).filter((w) => w.length >= 4);
+  if (!words.length) return wanted.size ? [] : active;
+  return active.filter((d) => {
+    const body = [d.question, d.answer, d.why ?? ""].join(" ").toLowerCase();
+    return words.some((w) => body.includes(w));
+  });
 }
 
 function text(value: string) {

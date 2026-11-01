@@ -10,7 +10,7 @@ export async function implementPhase({ run, agents, commands }: { run: Run; agen
     role: agents.implement,
     label: "implement",
     cwd: run.worktree,
-    mcpServers: runTools(run),
+    mcpServers: runTools({ run, by: "implement" }),
     vars: {
       phase: phaseText(readPhase(run)),
       decisions: decisionsText(run),

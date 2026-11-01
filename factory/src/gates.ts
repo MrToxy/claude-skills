@@ -29,21 +29,25 @@ export async function prepareGates({ run, agents }: { run: Run; agents: Agents }
 }
 
 // Runs the required checks; on the first red one a fix agent gets the output tail. Exit code decides.
+// The same check still red: the next attempt continues the last one's session, so it sees what it already tried.
 export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { run: Run; gates: Commands; agents: Agents; attempts?: number }): Promise<{ green: Check[]; fixes: number; head: string }> {
+  let last = null as { check: Check; sessionId: string | null } | null;
   for (let attempt = 1; ; attempt++) {
     const red = await firstRed({ run, gates });
     if (!red) return { green: gates.required, fixes: attempt - 1, head: head({ cwd: run.worktree }) };
     if (attempt > attempts) throw new Error(`gate ${red.check} still red after ${attempts} fix attempts:\n${tail({ text: red.out, lines: 40 })}`);
-    await runAgent({
+    const { sessionId } = await runAgent({
       role: agents["fix-gate"],
       label: `fix:${red.check}`,
       cwd: run.worktree,
+      resume: last?.check === red.check ? (last.sessionId ?? undefined) : undefined,
       vars: {
         check: red.check,
         format_hint: red.check === "format" ? "; run the repo's own formatter on the files the phase changed" : "",
         output: tail({ text: red.out, lines: 200 }),
       },
     });
+    last = { check: red.check, sessionId };
     commitAll({ cwd: run.worktree, message: `fix: make ${red.check} pass` });
   }
 }

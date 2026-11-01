@@ -8,7 +8,7 @@ import { finding, type Finding, type Review, type Unmet } from "./artifacts.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { git } from "./shell.ts";
-import { decisionsText, readPhase, type Run } from "./state.ts";
+import { decisionsText, readDecisions, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
 export async function reviewRound({ run, agents, risk, from, start }: { run: Run; agents: Agents; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
@@ -104,11 +104,11 @@ async function crossCheck({ run, agents, findings, diff }: { run: Run; agents: A
 }
 
 // One more call on what no second model confirmed: upheld → fix, rejected → dropped.
-async function tiebreak({ run, agents, findings, diff }: { run: Run; agents: Agents; findings: Disputed[]; diff: string }): Promise<Finding[]> {
+async function tiebreak({ run, agents, findings, diff, label = "tiebreak" }: { run: Run; agents: Agents; findings: Disputed[]; diff: string; label?: string }): Promise<Finding[]> {
   if (!findings.length) return [];
   const { data } = await runAgent({
     role: agents.tiebreak,
-    label: "tiebreak",
+    label,
     cwd: run.worktree,
     schema: verdicts,
     vars: {
@@ -190,16 +190,51 @@ async function verify({ run, agents, start }: { run: Run; agents: Agents; start:
   return data.criteria.filter((c) => !c.met).map((c) => ({ criterion: c.criterion, evidence: c.evidence }));
 }
 
-// One fix agent for everything this round surfaced.
-export async function fixFindings({ run, agents, review: r }: { run: Run; agents: Agents; review: Review }): Promise<void> {
+// One fix agent for everything this round surfaced. A finding that would undo a recorded decision is skipped and
+// reported: against one of mine it is dropped; against an agent's, tiebreak settles it, and an upheld finding
+// supersedes the decision and goes to a second fix call. Returns how many findings were dropped that way.
+export async function fixFindings({ run, agents, review: r, from }: { run: Run; agents: Agents; review: Review; from: string }): Promise<{ dropped: number }> {
+  const conflicts: Conflict[] = [];
+  await callFix({ run, agents, findings: r.toFix, unmet: r.unmet, conflicts });
+  const all = readDecisions(run);
+  const disputed: (Disputed & { decision: Recorded; why: string })[] = [];
+  const unrecorded: Finding[] = [];
+  let dropped = 0;
+  for (const c of conflicts) {
+    const f = r.toFix[c.finding];
+    const decision = all.find((d) => d.id === c.decision);
+    if (!f) continue;
+    if (!decision) unrecorded.push(f);
+    else if (decision.by === "me") dropped++;
+    else disputed.push({ ...f, decision, why: c.why, rejected: `recorded decision ${decision.id} (by ${decision.by}): ${decision.question} → ${decision.answer}${decision.why ? ` — ${decision.why}` : ""}; fix: ${c.why}` });
+  }
+  const diff = git({ args: ["diff", from], cwd: run.worktree });
+  const upheld = await tiebreak({ run, agents, findings: disputed, diff, label: "tiebreak:decisions" });
+  dropped += disputed.length - upheld.length;
+  for (const f of upheld) {
+    const d = disputed.find((x) => key(x) === key(f));
+    if (!d) continue;
+    record({
+      run,
+      decision: { question: d.decision.question, answer: `${f.issue_identity}: ${f.fix ?? f.rationale}`, why: d.why, files: d.decision.files ?? [f.file], supersedes: d.decision.id, checked: [d.rejected], default: d.decision.answer, blocking: false, by: "tiebreak" },
+    });
+  }
+  const again = [...upheld, ...unrecorded];
+  if (again.length) await callFix({ run, agents, findings: again, unmet: [] });
+  return { dropped };
+}
+
+// conflicts given: fix may report findings it skipped; without, it applies every one.
+async function callFix({ run, agents, findings, unmet, conflicts }: { run: Run; agents: Agents; findings: Finding[]; unmet: Unmet[]; conflicts?: Conflict[] }): Promise<void> {
   const items = [
-    ...r.toFix.map((f) => `- ${f.file}:${f.line} [${f.severity}, ${f.by.join("+")}] ${f.issue_identity}: ${f.rationale}${f.fix ? `\n  fix: ${f.fix}` : ""}`),
-    ...r.unmet.map((u) => `- acceptance criterion not met: ${u.criterion}\n  verifier: ${u.evidence}`),
+    ...findings.map((f, i) => `- [${i}] ${f.file}:${f.line} [${f.severity}, ${f.by.join("+")}] ${f.issue_identity}: ${f.rationale}${f.fix ? `\n  fix: ${f.fix}` : ""}`),
+    ...unmet.map((u) => `- acceptance criterion not met: ${u.criterion}\n  verifier: ${u.evidence}`),
   ];
   await runAgent({
     role: agents.fix,
-    label: "fix",
+    label: conflicts ? "fix" : "fix:upheld",
     cwd: run.worktree,
-    vars: { phase: phaseText(readPhase(run)), decisions: decisionsText(run), findings: items.join("\n") },
+    mcpServers: runTools({ run, by: "fix", conflicts }),
+    vars: { phase: phaseText(readPhase(run)), findings: items.join("\n") },
   });
 }

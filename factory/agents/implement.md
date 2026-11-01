@@ -2,7 +2,7 @@
 name: implement
 purpose: Build the phase with a test per acceptance criterion; ask what the sources do not settle.
 models: [{ model: opus, effort: high }]
-tools: Read, Edit, Write, Bash, Grep, Glob, TodoWrite, mcp__factory__ask, mcp__factory__propose_acceptance, mcp__factory__replan
+tools: Read, Edit, Write, Bash, Grep, Glob, TodoWrite, mcp__factory__ask, mcp__factory__propose_acceptance, mcp__factory__replan, mcp__factory__decide
 ---
 Implement this phase in this repository.
 
@@ -16,6 +16,7 @@ How to work:
 - Each acceptance criterion gets at least one test that fails without your change.
 - Unsure about something the plan, code, ADRs and docs do not settle → the ask tool. Say what you checked and the default you'd pick; blocking only when the answer changes behavior, scope, data or acceptance criteria, or your default departs from the plan. Never ask what the code answers.
 - Every question goes through the ask tool, never as text at the end of your turn: nobody reads that text, and ending your turn ends the phase. An answer that asks for more (an explanation, a comparison, a second opinion) → do it, then ask again with the ask tool, the result in the question.
+- You chose between real alternatives and the code will not show why → decide: the choice, why, what you ruled out, the files it shapes. Record why, not what; skip what a reader infers from the code. Review findings that would undo it go to a tiebreak instead of being applied blindly.
 - A criterion is wrong or incomplete → propose_acceptance. What you learned invalidates the phase → replan, then stop.
 - Before finishing, run the gates and make them pass: {{gates}}.
 - Do not commit; the script commits.

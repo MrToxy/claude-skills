@@ -1,0 +1,75 @@
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
+
+// .factory/ is the script's: the stage results a resumed run trusts, the decisions, the run's settings. Agents read
+// it and write it only through the factory tools; demo/ is the demo agent's own workspace.
+const DEMO = "demo/";
+// What the script and the page write while an agent runs and never read back as a result: logs, page messages.
+const UNCHECKED = [DEMO, "events.jsonl", "log.jsonl", "pending/", "answers/", "steer/"];
+
+// Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run.
+export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
+  return {
+    matcher: "Write|Edit|MultiEdit|NotebookEdit",
+    hooks: [
+      async (input) => {
+        const { tool_input } = input as PreToolUseHookInput;
+        const { file_path, notebook_path } = tool_input as { file_path?: string; notebook_path?: string };
+        const path = file_path ?? notebook_path;
+        const inside = path === undefined ? null : runPath({ cwd, file: resolve(cwd, path) });
+        if (inside === null || inside.startsWith(DEMO)) return {};
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse" as const,
+            permissionDecision: "deny" as const,
+            permissionDecisionReason: ".factory/ is the factory's run state. Read it; record decisions with the factory tools.",
+          },
+        };
+      },
+    ],
+  };
+}
+
+// Every agent, Bash and Codex included: after the call, .factory/ must hold only what the script wrote.
+// The script calls `owned` after each write it makes while an agent may be running.
+const written = new Map<string, string>();
+
+export function owned({ file }: { file: string }): void {
+  written.set(file, digest({ file }));
+}
+
+export function snapshot({ cwd }: { cwd: string }): Map<string, string> {
+  const files = new Map<string, string>();
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const file = join(dir, name);
+      const inside = `${runPath({ cwd, file })}/`;
+      if (UNCHECKED.some((skip) => inside.startsWith(skip))) continue;
+      if (statSync(file).isDirectory()) walk(file);
+      else files.set(file, digest({ file }));
+    }
+  };
+  if (existsSync(join(cwd, ".factory"))) walk(join(cwd, ".factory"));
+  return files;
+}
+
+export function checkWrites({ cwd, before, label }: { cwd: string; before: Map<string, string>; label: string }): void {
+  const after = snapshot({ cwd });
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
+    (file) => before.get(file) !== after.get(file) && (!after.has(file) || written.get(file) !== after.get(file)),
+  );
+  if (changed.length)
+    throw new Error(`${label} changed the factory's run state, which agents only read: ${changed.map((file) => relative(cwd, file)).join(", ")}`);
+}
+
+// The path inside <cwd>/.factory/, or null when the file is elsewhere.
+function runPath({ cwd, file }: { cwd: string; file: string }): string | null {
+  const inside = relative(join(cwd, ".factory"), file);
+  return inside.startsWith("..") ? null : inside;
+}
+
+function digest({ file }: { file: string }): string {
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
+}
