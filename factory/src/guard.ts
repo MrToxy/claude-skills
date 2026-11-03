@@ -4,11 +4,11 @@ import { join, relative, resolve, sep } from "node:path";
 import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
 // .factory/ is the script's: the stage results a resumed run trusts, the decisions, the run's settings. Agents read
-// it and write it only through the factory tools; demo/ is the demo agent's own workspace.
-const DEMO = "demo/";
+// it and write it only through the factory tools; demo/ and evidence/ are the demo and evidence agents' workspaces.
+const WORKSPACES = ["demo/", "evidence/"];
 // What the script and the page write while an agent runs and never read back as a result: logs (resume.log: a
 // resume started from the page), page messages.
-const UNCHECKED = [DEMO, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/"];
+const UNCHECKED = [...WORKSPACES, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/"];
 
 // Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run, the run's own and any
 // other, such as the plan's decisions store in the main checkout.
@@ -23,7 +23,7 @@ export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
         if (path === undefined) return {};
         const file = resolve(cwd, path);
         const inside = runPath({ cwd, file });
-        if (inside === null ? !file.split(sep).includes(".factory") : inside.startsWith(DEMO)) return {};
+        if (inside === null ? !file.split(sep).includes(".factory") : WORKSPACES.some((w) => inside.startsWith(w))) return {};
         return {
           hookSpecificOutput: {
             hookEventName: "PreToolUse" as const,

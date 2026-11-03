@@ -8,6 +8,9 @@ Implement this phase in this repository.
 
 {{phase}}
 
+The design note you build to (approved; stay inside its non-goals, write the tests it names):
+{{design}}
+
 Conventions that need judgment:
 {{conventions}}
 

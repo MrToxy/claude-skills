@@ -1,15 +1,16 @@
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
-import { finding, type Finding, type Review, type Unmet } from "./artifacts.ts";
+import { finding, type Evidence, type Finding, type Review, type Unmet } from "./artifacts.ts";
 import { semanticRules } from "./conventions.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { git } from "./shell.ts";
-import { decisionsText, readDecisions, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
+import { decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
 export async function reviewRound({ run, agents, risk, from, start }: { run: Run; agents: Agents; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
@@ -176,19 +177,39 @@ function writeConventionsCache(report: z.infer<typeof conventionsReport>): void 
 
 const verification = z.object({
   criteria: z.array(z.object({ criterion: z.string(), met: z.boolean(), evidence: z.string().describe("file:line, test name, or command output that shows it") })),
+  crossed: z.array(z.object({ nonGoal: z.string(), where: z.string().describe("file:line in the diff") })).describe("Non-goals the change does anyway"),
 });
 
+// The last word before the PR: the verifier with the captured evidence, plus every test the design names, present.
+export async function verifyDone({ run, agents, start, evidence }: { run: Run; agents: Agents; start: string; evidence: Evidence }): Promise<Review> {
+  const shown = evidence.items.map((e, i) => `${i + 1}. ${e.criterion}\n   ${e.kind}: ${e.file}\n   ${e.excerpt}`).join("\n");
+  const unmet = await verify({ run, agents, start, evidence: shown, label: "verify-done" });
+  return { toFix: [], dropped: [], unmet: [...missingTests({ run, start }), ...unmet] };
+}
+
+function missingTests({ run, start }: { run: Run; start: string }): Unmet[] {
+  const changed = new Set(git({ args: ["diff", "--name-only", start, "HEAD"], cwd: run.worktree }).split("\n"));
+  const present = ({ file, name }: { file: string; name: string }) =>
+    changed.has(file) && existsSync(join(run.worktree, file)) && readFileSync(join(run.worktree, file), "utf8").includes(name);
+  return readDesign(run).acceptance.flatMap((a) =>
+    a.tests.filter((t) => !present(t)).map((t) => ({ criterion: a.criterion, evidence: `the design names test "${t.name}" in ${t.file}; it is not in this phase's diff` })));
+}
+
 // The verifier checks every acceptance criterion (latest version) against the whole phase diff.
-async function verify({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Unmet[]> {
-  const phase = readPhase(run);
+async function verify({ run, agents, start, evidence = "Not captured yet: judge from the code and tests.", label = "verify" }: {
+  run: Run; agents: Agents; start: string; evidence?: string; label?: string;
+}): Promise<Unmet[]> {
   const { data } = await runAgent({
     role: agents.verify,
-    label: "verify",
+    label,
     cwd: run.worktree,
     schema: verification,
-    vars: { start, phase: phaseText(readPhase(run)), decisions: decisionsText({ run }) },
+    vars: { start, phase: phaseText(readPhase(run)), design: designText(readDesign(run)), evidence, decisions: decisionsText({ run }) },
   });
-  return data.criteria.filter((c) => !c.met).map((c) => ({ criterion: c.criterion, evidence: c.evidence }));
+  return [
+    ...data.criteria.filter((c) => !c.met).map((c) => ({ criterion: c.criterion, evidence: c.evidence })),
+    ...data.crossed.map((c) => ({ criterion: `non-goal crossed: ${c.nonGoal}`, evidence: c.where })),
+  ];
 }
 
 // One fix agent for everything this round surfaced. A finding that would undo a recorded decision is skipped and

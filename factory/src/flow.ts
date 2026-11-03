@@ -1,20 +1,20 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Agents, Stage } from "./agents.ts";
 import {
-  Change, Classification, Commands, Conventions, Demo, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
+  Change, Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
   type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult,
 } from "./artifacts.ts";
 import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
-import { buildDemo, openPr, proposePlanUpdate } from "./deliver.ts";
+import { buildDemo, captureEvidence, openPr, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
-import { fixFindings, reviewRound } from "./review.ts";
+import { fixFindings, reviewRound, verifyDone } from "./review.ts";
 import { commitAll, git, head } from "./shell.ts";
-import { answer, readDecisions, readPhase, stage, type Checked, type Run } from "./state.ts";
+import { answer, readDecisions, readDesign, stage, type Checked, type Run } from "./state.ts";
 
 // The factory's flow: one phase of a plan, from a fresh worktree to a PR. Each call below is one stage.
 // A stage leaves an artifact, .factory/<stage>[-<round>].json (shapes in artifacts.ts); the lines after
@@ -38,6 +38,8 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "review", agents: ["review", "confirm", "tiebreak", "conventions", "verify"], artifact: "review-<round>.json" },
   { stage: "fix", agents: ["fix", "tiebreak"], artifact: "fix-<round>.json" },
   { stage: "gates.fix", agents: ["fix-gate"], artifact: "gates.fix-<round>.json" },
+  { stage: "evidence", agents: ["evidence"], artifact: "evidence-<round>.json" },
+  { stage: "verify-done", agents: ["verify"], artifact: "verify-done-<round>.json" },
   { stage: "demo", agents: ["demo"], artifact: "demo.json" },
   { stage: "pr", agents: ["pr"], artifact: "pr.json" },
   { stage: "plan-update", agents: ["plan"], artifact: "plan-update.json" },
@@ -53,9 +55,12 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   await simplify({ ...c, start });
   await gates({ ...c, commands, after: "simplify" });
   const classification = await classifyRisk({ ...c, start });
-  const review = await reviewUntilClean({ ...c, commands, risk: classification.risk, start });
+  const reviewed = await reviewUntilClean({ ...c, commands, risk: classification.risk, start });
+  const { done, evidence } = await finalCheck({ ...c, commands, start, round: reviewed.round });
+  // verify-done judged the final code, so its verdict replaces the last review's on the criteria.
+  const review = { ...reviewed.review, unmet: done.unmet };
   const demoRun = await demo({ ...c, start });
-  const pr = c.run.noPr ? null : await pullRequest({ ...c, classification, review, demo: demoRun });
+  const pr = c.run.noPr ? null : await pullRequest({ ...c, classification, review, demo: demoRun, evidence });
   const outcome: Outcome = { outcome: pr ? "pr" : "no-pr", prUrl: pr?.url, reason: leftover({ run: c.run, review }) };
   try {
     await updatePlan(c);
@@ -99,14 +104,18 @@ function conventions({ run, agents }: Ctx): Promise<Conventions> {
   });
 }
 
-// Answers what the code answers, asks me the rest. → preflight.json, entries in the decisions store
-function preparePhase({ run, agents }: Ctx): Promise<{ answered: number; asked: number }> {
+// Answers what the code answers, asks me the rest, then the design note I approve. → preflight.json, entries in the decisions store
+function preparePhase({ run, agents }: Ctx): Promise<Preflight> {
   return stage({
     run, name: "preflight", schema: Preflight,
-    fn: () => preflight({ run, phase: readPhase(run), agents }),
-    checks: ({ answered, asked }) => {
+    fn: () => preflight({ run, agents }),
+    checks: ({ answered, asked, design }) => {
       const logged = readDecisions(run).filter((d) => d.phase === run.slug).length;
-      return [{ check: "every question recorded", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` }];
+      const untested = design.acceptance.filter((a) => !a.tests.length).map((a) => a.criterion);
+      return [
+        { check: "every question recorded", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` },
+        { check: "every criterion has a test", ok: untested.length === 0, note: untested.join("; ") || `${design.acceptance.length} criteria` },
+      ];
     },
   });
 }
@@ -167,11 +176,11 @@ function classifyRisk({ run, agents, start }: Ctx & { start: string }): Promise<
 }
 
 // Review → fix → gates until nothing is left or the round cap; what is left goes to the PR as unresolved.
-async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<ReviewResult> {
+async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<{ review: ReviewResult; round: number }> {
   let from = start;
   for (let round = 1; ; round++) {
     const found = await review({ run, agents, risk, from, start, round });
-    if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) return found;
+    if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) return { review: found, round };
     from = (await fix({ run, agents, review: found, from, round })).before;
     await gates({ run, agents, commands, after: "fix", round });
   }
@@ -203,6 +212,34 @@ function fix({ run, agents, review: found, from, round }: Ctx & { review: Review
   });
 }
 
+// Evidence from the final code, then the verifier with it. Anything unmet or out of scope gets one fix round and
+// one more look; still unmet goes to the PR, which opens as a draft. → evidence-<n>.json, verify-done-<n>.json
+async function finalCheck({ run, agents, commands, start, round }: Ctx & { commands: ProjectCommands; start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence }> {
+  const first = await check({ run, agents, start, round: 1 });
+  if (!first.done.unmet.length) return first;
+  await fix({ run, agents, review: first.done, from: start, round: round + 1 });
+  await gates({ run, agents, commands, after: "fix", round: round + 1 });
+  return check({ run, agents, start, round: 2 });
+}
+
+async function check({ run, agents, start, round }: Ctx & { start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence }> {
+  const evidence = await stage({
+    run, name: "evidence", round, schema: Evidence,
+    fn: () => captureEvidence({ run, agents, start }),
+    checks: ({ items }) => {
+      const missing = items.filter((e) => !e.file.startsWith(".factory/evidence/") || !existsSync(join(run.worktree, e.file)) || !statSync(join(run.worktree, e.file)).size);
+      const expected = readDesign(run).acceptance.length;
+      return [
+        { check: "one item per criterion", ok: items.length === expected, note: `${items.length} of ${expected}` },
+        { check: "every item has a file in .factory/evidence/", ok: missing.length === 0, note: missing.map((e) => e.file).join(", ") || "all present" },
+        cleanWorktree(run),
+      ];
+    },
+  });
+  const done = await stage({ run, name: "verify-done", round, schema: Review, fn: () => verifyDone({ run, agents, start, evidence }) });
+  return { done, evidence };
+}
+
 // One command to try the flow by hand, its files in .factory/demo/. → demo.json
 function demo({ run, agents, start }: Ctx & { start: string }) {
   return stage({
@@ -213,10 +250,10 @@ function demo({ run, agents, start }: Ctx & { start: string }) {
 }
 
 // Push, open the PR, /visual-pr body, attention block on top. → pr.json
-function pullRequest({ run, agents, classification, review: found, demo: d }: Ctx & { classification: Risk; review: ReviewResult; demo: Demo }) {
+function pullRequest({ run, agents, classification, review: found, demo: d, evidence }: Ctx & { classification: Risk; review: ReviewResult; demo: Demo; evidence: Evidence }) {
   return stage({
     run, name: "pr", schema: Pr,
-    fn: async () => ({ url: await openPr({ run, agents, base: run.base, branch: run.branch, classification, review: found, demo: d }) }),
+    fn: async () => ({ url: await openPr({ run, agents, base: run.base, branch: run.branch, classification, review: found, demo: d, evidence }) }),
     checks: ({ url }) => [{ check: "PR url", ok: /\/pull\/\d+$/.test(url), note: url }],
   });
 }

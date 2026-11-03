@@ -9,7 +9,13 @@ A criterion is met only when code implements it AND a test or a traced code path
 
 {{phase}}
 
+The approved design note: its criteria, non-goals and what done means:
+{{design}}
+
+Evidence captured for each criterion (read the files; an image or log that shows the criterion failing makes it unmet):
+{{evidence}}
+
 Decisions:
 {{decisions}}
 
-Return one entry per criterion, in order.
+Return one entry per criterion, in order. List in crossed every non-goal the diff does anyway, with file:line.

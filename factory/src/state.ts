@@ -6,17 +6,19 @@ import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { steer } from "./agents.ts";
+import { Design } from "./artifacts.ts";
 import { owned } from "./guard.ts";
 import { attach, busy, event, idle, line } from "./ledger.ts";
 import { head } from "./shell.ts";
 
-export type Phase = { title: string; goal: string; acceptance: string[]; context: string };
+// drafted: the plan had no criteria, so extract wrote them; preflight's design note may replace them.
+export type Phase = { title: string; goal: string; acceptance: string[]; context: string; drafted?: boolean };
 export type Question = { question: string; checked: string[]; default: string; blocking: boolean };
 // One settled choice. Questions and answers (preflight, ask, approvals) and the choices agents record with `decide`
 // share questions.jsonl in the run's store, each with an id (p<phase>.d<n>). `supersedes` retires an earlier one.
 export type Decision = Question & {
   answer: string;
-  by: "agent" | "me" | "auto" | "implement" | "fix" | "tiebreak";
+  by: "agent" | "me" | "auto" | "implement" | "fix" | "preflight" | "tiebreak";
   why?: string;
   ruled_out?: string;
   files?: string[];
@@ -89,6 +91,11 @@ export function writeJson({ run, name, value }: { run: Run; name: string; value:
 
 export function readPhase(run: Run): Phase {
   return JSON.parse(readFileSync(join(run.dir, "phase.json"), "utf8")) as Phase;
+}
+
+// The design note I approved in preflight.
+export function readDesign(run: Run): Design {
+  return Design.parse((JSON.parse(readFileSync(join(run.dir, "preflight.json"), "utf8")) as { design: unknown }).design);
 }
 
 // The plan's decisions, then this run's steer messages, as markdown. Prompts get the active ones, the page every
@@ -212,6 +219,31 @@ export async function approve({ run, title, body }: { run: Run; title: string; b
   return /^y(es)?$/i.test(reply.trim());
 }
 
+// A proposal I accept with enter or answer with what to change; "" = accepted. --yes accepts.
+async function propose({ run, title, body }: { run: Run; title: string; body: string }): Promise<string> {
+  if (run.yes) return "";
+  const pending = { kind: "question", question: title, body, checked: [], default: "approve" };
+  return (await ask({ run, pending, text: `\n── ${title} ──\n${body}\n`, question: "enter = approve, or what to change: " })).trim();
+}
+
+export function designText(design: Design): string {
+  return [
+    `Approach: ${design.approach}`,
+    "",
+    "Non-goals:",
+    ...design.nonGoals.map((n) => `- ${n}`),
+    "",
+    "Acceptance criteria:",
+    ...design.acceptance.flatMap((a, i) => [
+      `${i + 1}. ${a.criterion}`,
+      `   tests: ${a.tests.map((t) => `${t.file} › ${t.name}`).join("; ")}`,
+      `   evidence (${a.evidence.kind}): ${a.evidence.what}`,
+    ]),
+    "",
+    `Done: ${design.done}`,
+  ].join("\n");
+}
+
 async function prompt({ run, question }: { run: Run; question: Question }): Promise<string> {
   const text = `\n❓ ${question.question}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`;
   return (await ask({ run, pending: { kind: "question", ...question }, text, question: "   answer (enter = default): " })).trim();
@@ -280,12 +312,30 @@ export const questionSchema = z.object(questionShape);
 
 // The tools agents get to settle things. implement: ask, propose_acceptance, replan, decide, decisions,
 // decisions_all. fix: decide, decisions, decisions_all, and conflict when it is given somewhere to put them.
-export function runTools({ run, by, conflicts }: { run: Run; by: "implement" | "fix"; conflicts?: Conflict[] }) {
+// preflight: ask, propose_design, decisions, decisions_all; `preflight` gets the questions asked and the approved design.
+export function runTools({ run, by, conflicts, preflight }: {
+  run: Run; by: "implement" | "fix" | "preflight"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design };
+}) {
   const ask = tool(
     "ask",
     "Ask the operator a question you could not answer from the plan, code, ADRs or docs. Non-blocking questions return your default immediately.",
     questionShape,
-    async (question) => text((await answer({ run, question })).answer),
+    async (question) => {
+      if (preflight) preflight.asked++;
+      return text((await answer({ run, question })).answer);
+    },
+  );
+  const proposeDesign = tool(
+    "propose_design",
+    "Show the operator your design note. Returns approved, or what to change: revise the note and call this again.",
+    Design.shape,
+    async (design) => {
+      const reply = await propose({ run, title: "Design for this phase: approve, or say what to change", body: designText(design) });
+      record({ run, decision: { question: "Approve the design note?", checked: [], default: "approve", blocking: true, answer: reply || "approved", by: run.yes ? "auto" : "me" } });
+      if (reply) return text(`Not approved. The operator says: ${reply}\nRevise the note and call propose_design again.`);
+      if (preflight) preflight.design = design;
+      return text("Approved. End your turn.");
+    },
   );
   const proposeAcceptance = tool(
     "propose_acceptance",
@@ -345,7 +395,11 @@ export function runTools({ run, by, conflicts }: { run: Run; by: "implement" | "
       return text("Recorded. Skip this finding and go on with the rest.");
     },
   );
-  const tools = by === "implement" ? [ask, proposeAcceptance, replan, decide, decisions, decisionsAll] : [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])];
+  const tools = {
+    implement: [ask, proposeAcceptance, replan, decide, decisions, decisionsAll],
+    fix: [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])],
+    preflight: [ask, proposeDesign, decisions, decisionsAll],
+  }[by];
   return { factory: createSdkMcpServer({ name: "factory", version: "1.0.0", tools }) };
 }
 

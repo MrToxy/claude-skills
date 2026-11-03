@@ -8,7 +8,7 @@ import { buildPhase, progress, type Outcome } from "./flow.ts";
 import { idle, line } from "./ledger.ts";
 import { extractPhase } from "./phase.ts";
 import { git, head } from "./shell.ts";
-import { answer, createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
+import { createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -58,7 +58,7 @@ async function startRun({ values, positionals }: {
   const inputPath = existsSync(input) ? resolve(input) : input;
   const agents = loadAgents({ overrides: values.agent });
 
-  const { phase, drafted } = await extractPhase({ input: inputPath, phaseArg, agents, cwd: repo });
+  const { phase } = await extractPhase({ input: inputPath, phaseArg, agents, cwd: repo });
   const slug = `${phase.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}-${stamp()}`;
   const branch = `factory/${slug}`;
   const worktree = join(dirname(repo), `${basename(repo)}.worktrees`, slug);
@@ -66,12 +66,7 @@ async function startRun({ values, positionals }: {
   ignoreFactoryDir(worktree);
 
   const run = createRun({ repo, input: inputPath, slug, worktree, branch, base: values.base, maxRounds, noPr: values["no-pr"], yes: values.yes, agent: values.agent });
-  // Drafted criteria are a change to the plan, so they go through me; my answer replaces them ("a | b | c").
-  if (drafted) {
-    const proposed = phase.acceptance.join(" | ");
-    const { answer: approved } = await answer({ run, question: { question: "The plan has no acceptance criteria for this phase. Use these drafted ones? (enter = yes, or type your own, separated by |)", checked: [inputPath.slice(0, 200)], default: proposed, blocking: true } });
-    if (approved !== proposed) phase.acceptance = approved.split("|").map((a) => a.trim()).filter(Boolean);
-  }
+  // Drafted criteria reach me in preflight's design note.
   writeJson({ run, name: "phase.json", value: phase });
   return run;
 }

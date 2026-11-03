@@ -89,7 +89,7 @@ worktree <repo>.worktrees/<slug>, branch factory/<slug>
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
 conventions       conventions.json         rules frozen in .factory/conventions/ with base's violations; rebuilt when inputs changed (SETUP.md § 2)
-preflight         preflight.json           every answered + asked question is recorded; sees earlier phases' decisions
+preflight         preflight.json           every answered + asked question is recorded, every criterion has a test; asks blocking questions as it reads (ask tool), then a design note (approach, non-goals, criteria with tests + evidence, done) through propose_design until you approve; the note's criteria replace phase.json's
 implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
 gates.implement   gates.implement.json     format?, typecheck, lint (+ the factory's rules), build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
 simplify          simplify.json            no test file deleted
@@ -98,6 +98,8 @@ classify          classify.json            every flag is in the review map; glob
 review × N        review-N.json            findings point at real files; reviewers on the delta, confirm, conventions, verifier
 fix × N           fix-N.json               HEAD moved or a finding dropped for a decision; decisions / decide / conflict tools; tiebreak on conflicts
 gates.fix × N     gates.fix-N.json
+evidence × 1–2    evidence-N.json          one file per criterion in .factory/evidence/ (screenshot/video via agent-browser, or test output/log), worktree clean
+verify-done × 1–2 verify-done-N.json       verify agent with the evidence + design: unmet criteria, crossed non-goals, named tests missing from the diff; anything left → one fix + gates round, evidence + verify-done again, still unmet → draft PR
 demo              demo.json                a command, worktree clean; files in .factory/demo/
 pr                pr.json                  url is a PR; push, gh pr create (or the open one), /visual-pr, attention block
 plan-update       plan-update.json         proposed edits to later phases; applied only on your yes; failure is not fatal
@@ -176,14 +178,14 @@ Built autonomously; each is João's to confirm or reverse.
 - **Worktree before preflight**: preflight reads the code at `base`, not your current checkout. The flow is otherwise the handoff's.
 - **Baseline gates**: a check already red at `base` is reported (`result.json` `gates.baselineRed`) and not required. A phase can't fail on a pre-existing lint error.
 - **Missing recipes**: drafted by an agent; approved → committed to the repo justfile; not approved / `--yes` → used from `.factory/justfile` for this run only.
-- **Drafted acceptance criteria** are a blocking question. Enter accepts them, or type your own separated by `|`.
+- **Drafted acceptance criteria** reach you in preflight's design note: enter approves the note, any text sends it back for a revision. `--yes` approves the first note.
 - **Triage**: two reviewers within 5 lines with the same identity (or the same line) count as agreed → fix. Single-reviewer findings, nits included, go to the other model to confirm, on LOW risk too, where only one model reviews. One it rejects (or no other model could check) goes to `tiebreak`; dropped only when tiebreak rejects it too. Conventions findings and unmet criteria go straight to fix.
 - **Decisions**: `decide` records a choice the code won't explain (question, answer, why, ruled out, files, supersedes), id `p<phase>.d<n>`, in the plan's `questions.jsonl`. Prompts get the active ones, rendered; implement and fix also search them (`decisions`, `decisions_all`). Fix calls `decisions` (the finding's files, else words) before changing code; a finding that would undo one → `conflict`, skipped. Against one of mine → dropped. Against an agent's → `tiebreak`: upheld supersedes it (by tiebreak) and a second fix applies it; rejected → dropped. Agents can't supersede mine.
-- **`.factory/` is read-only to agents**: a `PreToolUse` hook denies Write/Edit there (except `demo/`) on every Claude call; after every call, Claude or Codex, any file there the script didn't write fails the run.
+- **`.factory/` is read-only to agents**: a `PreToolUse` hook denies Write/Edit there (except `demo/` and `evidence/`) on every Claude call; after every call, Claude or Codex, any file there the script didn't write fails the run.
 - **Verifier on every round**: full phase diff, latest `phase.json`. Its verdicts become fix items or the "not met" block on the PR. They never pass or fail the run.
 - **Round cap reached** → PR opens as draft with the leftovers listed on top.
 - **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.
-- **PR body**: `/visual-pr` writes the description; the script prepends the attention block (HIGH review map, unmet criteria, unresolved findings, demo command) and appends the decisions log.
+- **PR body**: `/visual-pr` writes the description; the script prepends the attention block (HIGH review map, unmet criteria from verify-done, unresolved findings, evidence per criterion, demo command) and appends the decisions log.
 - **Commits** use `--no-verify`: gates run anyway, and repo hooks would reformat mid-run.
 - **Golden set**: 5 shipped PRs from the work repos, picked from 8 mined candidates. Risk labels are `inferred: true` until you confirm them. Cases hold private code and review comments, and this repo is public, so `evals/cases/` is gitignored. Case list and the eval worker's decisions: `evals/cases/README.md`. Move the folder to a private repo to keep it.
 

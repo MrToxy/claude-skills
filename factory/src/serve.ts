@@ -29,6 +29,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!run) return send({ res, status: 404, body: { error: `no run ${parts[2]}` } });
   if (req.method === "GET" && parts.length === 3) return send({ res, status: 200, body: detail(run) });
   if (req.method === "POST" && parts[3] === "answers" && parts[4]) return send({ res, status: 200, body: answer({ run, id: parts[4], body: await json(req) }) });
+  if (req.method === "GET" && parts[3] === "evidence" && parts[4]) return evidenceFile({ res, run, name: parts[4] });
   if (req.method === "POST" && parts[3] === "resume") return send({ res, status: 200, body: resume(run) });
   if (req.method === "POST" && parts[3] === "steer") return send({ res, status: 200, body: steer({ run, body: await json(req) }) });
   send({ res, status: 404, body: { error: "not found" } });
@@ -207,6 +208,16 @@ async function json(req: IncomingMessage): Promise<unknown> {
   let text = "";
   for await (const chunk of req) text += chunk;
   return text ? JSON.parse(text) : {};
+}
+
+// One file the evidence stage captured, for the page to show beside its criterion.
+const MEDIA: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webm: "video/webm", mp4: "video/mp4", txt: "text/plain", log: "text/plain" };
+function evidenceFile({ res, run, name }: { res: ServerResponse; run: Known; name: string }): void {
+  const file = join(run.dir, "evidence", name);
+  const type = MEDIA[name.split(".").at(-1) ?? ""];
+  if (!/^[\w.-]+$/.test(name) || !type || !existsSync(file)) return send({ res, status: 404, body: { error: "no such evidence" } });
+  res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
+  res.end(readFileSync(file));
 }
 
 function send({ res, status, body, type = "application/json" }: { res: ServerResponse; status: number; body: unknown; type?: string }): void {

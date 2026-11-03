@@ -3,10 +3,22 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
-import type { Classification, Demo, Review } from "./artifacts.ts";
+import { Evidence, type Classification, type Demo, type Review } from "./artifacts.ts";
 import { phaseText } from "./phase.ts";
 import { gh, git } from "./shell.ts";
-import { approve, decisionsText, readPhase, record, type Run } from "./state.ts";
+import { approve, decisionsText, designText, readDesign, readPhase, record, type Run } from "./state.ts";
+
+// The proof the design note asks for, one file per criterion under .factory/evidence/, from the final code.
+export async function captureEvidence({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Evidence> {
+  const { data } = await runAgent({
+    role: agents.evidence,
+    label: "evidence",
+    cwd: run.worktree,
+    schema: Evidence,
+    vars: { start, design: designText(readDesign(run)) },
+  });
+  return data;
+}
 
 const demoPlan = z.object({ command: z.string().describe("One shell command, run from the worktree root"), howToTest: z.array(z.string()) });
 
@@ -42,8 +54,8 @@ async function startsCleanly({ cwd, command, graceMs = 45_000 }: { cwd: string; 
 }
 
 // Pushes, opens the PR, lets /visual-pr write the body, then puts what needs my attention on top.
-export async function openPr({ run, agents, base, branch, classification, review, demo }: {
-  run: Run; agents: Agents; base: string; branch: string; classification: Classification; review: Review; demo: Demo;
+export async function openPr({ run, agents, base, branch, classification, review, demo, evidence }: {
+  run: Run; agents: Agents; base: string; branch: string; classification: Classification; review: Review; demo: Demo; evidence: Evidence;
 }): Promise<string> {
   const phase = readPhase(run);
   const unresolved = review.toFix.length > 0 || review.unmet.length > 0;
@@ -62,7 +74,7 @@ export async function openPr({ run, agents, base, branch, classification, review
     vars: { url, decisions: decisionsText({ run, which: "mine" }) },
   });
   const body = gh({ args: ["pr", "view", url, "--json", "body", "-q", ".body"], cwd: run.worktree });
-  writeFileSync(placeholder, `${attention({ classification, review, demo })}\n${body}\n\n<details><summary>Decisions log</summary>\n\n${decisionsText({ run, which: "mine" })}\n</details>\n`);
+  writeFileSync(placeholder, `${attention({ classification, review, demo, evidence })}\n${body}\n\n<details><summary>Decisions log</summary>\n\n${decisionsText({ run, which: "mine" })}\n</details>\n`);
   gh({ args: ["pr", "edit", url, "--body-file", placeholder], cwd: run.worktree });
   return url;
 }
@@ -76,7 +88,7 @@ function openPrUrl({ cwd, branch }: { cwd: string; branch: string }): string | n
 }
 
 // The top of the PR body: what I must look at, before /visual-pr's description.
-function attention({ classification, review, demo }: { classification: Classification; review: Review; demo: Demo }): string {
+function attention({ classification, review, demo, evidence }: { classification: Classification; review: Review; demo: Demo; evidence: Evidence }): string {
   const parts: string[] = [];
   if (classification.risk === "HIGH")
     parts.push(`> [!WARNING]\n> **HIGH risk — review these first**\n${classification.reviewMap.map((e) => `> - \`${e.file}:${e.lines[0]}-${e.lines[1]}\` — ${e.rules.join(", ")}: ${e.why}`).join("\n")}`);
@@ -84,6 +96,8 @@ function attention({ classification, review, demo }: { classification: Classific
     parts.push(`> [!CAUTION]\n> **Acceptance criteria not met**\n${review.unmet.map((u) => `> - ${u.criterion} — ${u.evidence}`).join("\n")}`);
   if (review.toFix.length)
     parts.push(`> [!CAUTION]\n> **Unresolved findings after the last round**\n${review.toFix.map((f) => `> - \`${f.file}:${f.line}\` ${f.issue_identity} (${f.by.join("+")})`).join("\n")}`);
+  // Images and video stay on the progress page: gh cannot upload them.
+  parts.push(`**Evidence**\n${evidence.items.map((e) => `- ${e.criterion}\n  ${e.kind} \`${e.file}\`: ${e.excerpt.replaceAll("\n", " ").slice(0, 300)}`).join("\n")}`);
   parts.push(`**Try it:** \`${demo.command}\`${demo.starts ? "" : " ⚠️ did not start cleanly"}\n${demo.howToTest.map((s) => `- ${s}`).join("\n")}`);
   return `${parts.join("\n\n")}\n\n---\n`;
 }

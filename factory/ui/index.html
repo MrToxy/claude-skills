@@ -173,6 +173,9 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ask .buttons { display: flex; gap: 6px; justify-content: flex-end; }
 .ask textarea { background: var(--bg); min-height: 52px; }
 #pending { display: grid; gap: 10px; }
+.evidence { list-style: none; padding: 0; display: grid; gap: 10px; margin: 8px 0; }
+.evidence img, .evidence video { max-width: 100%; border: 1px solid var(--line, #ddd); border-radius: 6px; margin-top: 4px; }
+.evidence pre { max-height: 160px; overflow: auto; }
 #pending:empty { display: none; }
 
 .composer { position: relative; border: 1px solid var(--line-strong); background: var(--raise); border-radius: 8px; transition: border-color 150ms; }
@@ -637,6 +640,7 @@ function renderPending(d) {
     : `<form class="ask question" data-id="${esc(p.id)}">
         <h3>${icon("ask", "sm")}${esc(p.question)}</h3>
         <div class="facts">
+          ${p.body ? `<pre>${esc(p.body)}</pre>` : ""}
           ${p.checked?.length ? `<div>Checked: ${esc(p.checked.join("; "))}</div>` : ""}
           <div>Default: <b>${esc(p.default)}</b></div>
         </div>
@@ -739,9 +743,21 @@ function stagesTab(d, rows) {
       <div class="agents">${r.agents.map(esc).join(", ")}</div>
       ${r.last?.error ? `<div class="err">${esc(r.last.error.slice(0, 600))}</div>` : ""}
       ${r.checks.length ? `<ul>${r.checks.map((c) => `<li class="${c.ok ? "ok" : "no"}">${icon(c.ok ? "check" : "x", "sm")}<span>${esc(c.check)}${c.note ? ` <span class="faint">${esc(c.note)}</span>` : ""}</span></li>`).join("")}</ul>` : ""}
+      ${r.stage === "evidence" && r.artifact?.items ? evidenceList(d, r.artifact.items) : ""}
       ${r.artifact !== undefined ? `<details data-key="${esc(d.slug + r.file)}"><summary>${icon("chevron", "sm")}${esc(r.file)}</summary><pre>${esc(JSON.stringify(r.artifact, null, 2))}</pre></details>` : ""}
     </div>
   </div>`).join("");
+}
+
+// Each criterion with what proves it: the image or video inline, a log as its excerpt.
+function evidenceList(d, items) {
+  return `<ul class="evidence">${items.map((e) => {
+    const url = `/api/runs/${encodeURIComponent(d.slug)}/evidence/${encodeURIComponent(e.file.split("/").pop())}`;
+    const media = e.kind === "screenshot" ? `<a href="${url}" target="_blank"><img src="${url}" alt="${esc(e.criterion)}" loading="lazy"></a>`
+      : e.kind === "video" ? `<video src="${url}" controls preload="metadata"></video>`
+      : `<pre>${esc(e.excerpt)}</pre>`;
+    return `<li><div>${esc(e.criterion)}</div>${media}</li>`;
+  }).join("")}</ul>`;
 }
 
 // The plan's decisions as `## ` headings and `- ` lines, then this run's steer messages as `> ` quotes.

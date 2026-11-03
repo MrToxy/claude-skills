@@ -25,8 +25,26 @@ export const Conventions = z.object({
 });
 export type Conventions = z.infer<typeof Conventions>;
 
-// preflight.json: how many open questions the sources answered and how many went to me (the decisions store has them).
-export const Preflight = z.object({ answered: z.number(), asked: z.number() });
+// The design note preflight proposes and I approve: what implement builds, evidence captures and verify-done holds it to.
+export const Design = z.object({
+  approach: z.string().describe("Files touched, the approach, and what existing code it reuses"),
+  nonGoals: z.array(z.string()).describe("What this phase deliberately does not do"),
+  acceptance: z.array(z.object({
+    criterion: z.string().describe("One observable, testable statement; the plan's own verbatim, additions start with (added)"),
+    tests: z.array(z.object({ file: z.string(), name: z.string().describe("The test's name as written in the file") })),
+    evidence: z.object({
+      kind: z.enum(["screenshot", "video", "test", "log"]).describe("screenshot or video when a person sees the result in a UI; test output or a log otherwise"),
+      what: z.string().describe("What to capture and how: the page and state, or the command"),
+    }),
+  })),
+  done: z.string().describe("What done means for this phase, beyond the criteria"),
+});
+export type Design = z.infer<typeof Design>;
+
+// preflight.json: how many open questions the sources answered, how many went to me (the decisions store has
+// them), and the design note I approved.
+export const Preflight = z.object({ answered: z.number(), asked: z.number(), design: Design });
+export type Preflight = z.infer<typeof Preflight>;
 
 // implement.json: the phase's first commit, or the reason it no longer holds.
 export const Implemented = z.object({
@@ -77,6 +95,12 @@ export const Review = z.object({
 });
 export type Review = z.infer<typeof Review>;
 export type Unmet = Review["unmet"][number];
+
+// evidence-<round>.json: one file under .factory/evidence/ per acceptance criterion, in the design's order.
+export const Evidence = z.object({
+  items: z.array(z.object({ criterion: z.string(), kind: Design.shape.acceptance.element.shape.evidence.shape.kind, file: z.string(), excerpt: z.string() })),
+});
+export type Evidence = z.infer<typeof Evidence>;
 
 // demo.json
 export const Demo = z.object({ command: z.string(), howToTest: z.array(z.string()), starts: z.boolean(), output: z.string() });

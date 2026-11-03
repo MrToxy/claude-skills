@@ -17,11 +17,13 @@ const REQUIRED = ["setup", "typecheck", "lint", "test"] as const;
 // A check already red at the base is reported, not required: the phase can't be blamed for it.
 export async function prepareGates({ run, agents }: { run: Run; agents: Agents }): Promise<Commands> {
   const justfile = await resolveJustfile({ run, agents });
+  line("  … just setup");
   const setup = await just({ run, justfile, recipe: "setup" });
   if (setup.code !== 0) throw new Error(`just setup failed (exit ${setup.code}):\n${tail({ text: setup.out, lines: 40 })}`);
   const present = CHECKS.filter((check) => hasRecipe({ cwd: run.worktree, justfile, recipe: check }));
   const baselineRed: Check[] = [];
   for (const check of present) {
+    line(`  … just ${check} (baseline)`);
     const { code } = await just({ run, justfile, recipe: check });
     line(`  ${code === 0 ? "✓" : "✗"} just ${check} (baseline)`);
     if (code !== 0) baselineRed.push(check);
