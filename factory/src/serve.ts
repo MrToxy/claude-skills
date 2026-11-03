@@ -43,7 +43,8 @@ function runs(): Known[] {
     .map((worktree) => join(worktree, ".factory"))
     .filter((dir) => existsSync(join(dir, "run.json")))
     .map((dir) => {
-      const options = readJson(join(dir, "run.json")) as RunOptions & { pid?: number };
+      // {} while run.json is half-written, as the spread of undefined gave before.
+      const options = (readJson(join(dir, "run.json")) ?? {}) as RunOptions & { pid?: number };
       return { ...options, dir, store: options.store ?? dir };
     });
 }

@@ -183,7 +183,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .composer .who { flex: 1; min-width: 0; font-size: 12px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer .who.ok { color: var(--ok); }
 .composer .who.bad { color: var(--bad); }
-.composer .mentions { position: absolute; left: 8px; bottom: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; min-width: 180px; background: var(--raise); border: 1px solid var(--line-strong); border-radius: 6px; font: 12px/1.4 var(--mono); z-index: 2; }
+.composer .mentions { position: fixed; margin: 0; padding: 4px; list-style: none; min-width: 180px; background: var(--raise); border: 1px solid var(--line-strong); border-radius: 6px; font: 12px/1.4 var(--mono); z-index: 2; }
 .composer .mentions li { padding: 4px 8px; border-radius: 4px; cursor: pointer; }
 .composer .mentions li[aria-selected="true"] { background: var(--hover); color: var(--fg); }
 .composer button.send { width: 28px; padding: 0; justify-content: center; border-radius: 7px; }
@@ -701,6 +701,9 @@ function showMentions(form) {
   mentions.items = typed ? view.sessions.filter((s) => s.startsWith(typed[1])) : [];
   mentions.at = Math.min(mentions.at, Math.max(mentions.items.length - 1, 0));
   list.hidden = !mentions.items.length;
+  // Fixed, just above the composer: .dock scrolls, so anything absolute that sticks out of it is clipped.
+  const box = form.getBoundingClientRect();
+  Object.assign(list.style, { left: `${box.left + 8}px`, bottom: `${innerHeight - box.top + 4}px` });
   list.innerHTML = mentions.items.map((s, i) => `<li role="option" data-label="${esc(s)}" aria-selected="${i === mentions.at}">@${esc(s)}</li>`).join("");
 }
 
@@ -851,7 +854,7 @@ async function steer(form) {
   const who = form.querySelector(".who");
   const text = form.elements.message.value;
   const at = text.match(/(?:^|\s)@([^\s@]+)/);
-  const message = at ? `${text.slice(0, at.index)} ${text.slice(at.index + at[0].length)}`.trim() : text;
+  const message = at ? (text.slice(0, at.index) + text.slice(at.index + at[0].length)).trim() : text;
   const res = await send(`/api/runs/${encodeURIComponent(view.slug)}/steer`, { message, to: at ? at[1] : "all" });
   who.className = `who ${res.ok ? "ok" : "bad"}`;
   who.textContent = res.ok ? "Sent. Later agents of this phase see it too." : res.error;

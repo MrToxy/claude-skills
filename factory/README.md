@@ -109,7 +109,7 @@ Everything the run knows is in `<worktree>/.factory/` (git-ignored): the artifac
 
 Decisions (`questions.jsonl`) are the plan's, shared by its phases: `<repo>/.factory/plans/<name>-<hash>/`, also
 git-ignored and never committed; `run.json` `store` points at it. A phase sees every earlier phase's, merged or
-not. The next run deletes a plan's store once its plan file is gone. A prompt run keeps its own in `.factory/`.
+not. Nothing deletes a plan's store yet (TODO.md). A prompt run keeps its own in `.factory/`.
 
 ## Recovery
 

@@ -51,7 +51,6 @@ export const RUNS = join(process.env.FACTORY_HOME ?? join(homedir(), ".factory")
 export const UI_PORT = Number(process.env.FACTORY_UI_PORT ?? 4477);
 
 export function createRun(options: RunOptions): Run {
-  sweepPlans({ repo: options.repo });
   const run = openDir({ ...options, store: planStore(options) });
   mkdirSync(dirname(RUNS), { recursive: true });
   appendFileSync(RUNS, `${JSON.stringify({ worktree: options.worktree, startedAt: new Date().toISOString() })}\n`);
@@ -64,7 +63,8 @@ export function openRun({ worktree }: { worktree: string }): Run {
 }
 
 // The decisions every phase of a plan file shares: <repo>/.factory/plans/<name>-<hash of its path>/, never
-// committed. A prompt has no plan, so its decisions stay in the run's .factory/.
+// committed. A prompt has no plan, so its decisions stay in the run's .factory/. plan.json keeps the plan's path,
+// which the hash can't give back. TODO: cleanup (TODO.md).
 function planStore({ repo, input, worktree }: RunOptions): string {
   if (!existsSync(input)) return join(worktree, ".factory");
   const path = realpathSync(input);
@@ -72,16 +72,6 @@ function planStore({ repo, input, worktree }: RunOptions): string {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plan.json"), `${JSON.stringify({ path })}\n`);
   return dir;
-}
-
-// A plan store whose plan file is gone goes with it: the plan's decisions last as long as the plan does.
-function sweepPlans({ repo }: { repo: string }): void {
-  const plans = join(repo, ".factory", "plans");
-  if (!existsSync(plans)) return;
-  for (const name of readdirSync(plans)) {
-    const meta = join(plans, name, "plan.json");
-    if (existsSync(meta) && !existsSync((JSON.parse(readFileSync(meta, "utf8")) as { path: string }).path)) rmSync(join(plans, name), { recursive: true, force: true });
-  }
 }
 
 function openDir(options: RunOptions): Run {
