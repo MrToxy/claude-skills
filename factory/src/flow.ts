@@ -14,7 +14,7 @@ import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound } from "./review.ts";
 import { commitAll, git, head } from "./shell.ts";
-import { answer, decisionsText, readPhase, stage, type Checked, type Run } from "./state.ts";
+import { answer, readDecisions, readPhase, stage, type Checked, type Run } from "./state.ts";
 
 // The factory's flow: one phase of a plan, from a fresh worktree to a PR. Each call below is one stage.
 // A stage leaves an artifact, .factory/<stage>[-<round>].json (shapes in artifacts.ts); the lines after
@@ -99,14 +99,14 @@ function conventions({ run, agents }: Ctx): Promise<Conventions> {
   });
 }
 
-// Answers what the code answers, asks me the rest. → preflight.json, entries in decisions.md
+// Answers what the code answers, asks me the rest. → preflight.json, entries in the decisions store
 function preparePhase({ run, agents }: Ctx): Promise<{ answered: number; asked: number }> {
   return stage({
     run, name: "preflight", schema: Preflight,
     fn: () => preflight({ run, phase: readPhase(run), agents }),
     checks: ({ answered, asked }) => {
-      const logged = (decisionsText(run).match(/^## /gm) ?? []).length;
-      return [{ check: "every question in decisions.md", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` }];
+      const logged = readDecisions(run).filter((d) => d.phase === run.slug).length;
+      return [{ check: "every question recorded", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` }];
     },
   });
 }

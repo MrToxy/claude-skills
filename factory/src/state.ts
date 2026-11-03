@@ -1,6 +1,7 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -12,7 +13,7 @@ import { head } from "./shell.ts";
 export type Phase = { title: string; goal: string; acceptance: string[]; context: string };
 export type Question = { question: string; checked: string[]; default: string; blocking: boolean };
 // One settled choice. Questions and answers (preflight, ask, approvals) and the choices agents record with `decide`
-// share .factory/questions.jsonl, each with an id (d1, d2, …). `supersedes` retires an earlier one.
+// share questions.jsonl in the run's store, each with an id (p<phase>.d<n>). `supersedes` retires an earlier one.
 export type Decision = Question & {
   answer: string;
   by: "agent" | "me" | "auto" | "implement" | "fix" | "tiebreak";
@@ -21,7 +22,8 @@ export type Decision = Question & {
   files?: string[];
   supersedes?: string;
 };
-export type Recorded = Decision & { id: string; supersededBy?: string };
+// `phase`: the slug of the run that recorded it; entries from before plan stores have none.
+export type Recorded = Decision & { id: string; phase?: string; supersededBy?: string };
 // A finding fix left alone because applying it would undo a recorded decision; tiebreak settles which stands.
 export type Conflict = { finding: number; decision: string; why: string };
 
@@ -37,18 +39,20 @@ export type RunOptions = {
   noPr: boolean;
   yes: boolean;
   agent: string[];
+  // Where questions.jsonl lives; absent in run.json from before plan stores, which kept it in .factory/.
+  store?: string;
 };
 
 // Everything one run knows about itself, persisted under <worktree>/.factory/.
-export type Run = RunOptions & { dir: string; replan: { found: string; why: string } | null };
+export type Run = RunOptions & { dir: string; store: string; replan: { found: string; why: string } | null };
 
 // Every run on this machine, one line each, so the page can list them all.
 export const RUNS = join(process.env.FACTORY_HOME ?? join(homedir(), ".factory"), "runs.jsonl");
 export const UI_PORT = Number(process.env.FACTORY_UI_PORT ?? 4477);
 
 export function createRun(options: RunOptions): Run {
-  const run = openDir(options);
-  writeFileSync(join(run.dir, "decisions.md"), "# Decisions\n\nEvery question, answer and assumption made while building this phase.\n");
+  sweepPlans({ repo: options.repo });
+  const run = openDir({ ...options, store: planStore(options) });
   mkdirSync(dirname(RUNS), { recursive: true });
   appendFileSync(RUNS, `${JSON.stringify({ worktree: options.worktree, startedAt: new Date().toISOString() })}\n`);
   return run;
@@ -59,12 +63,33 @@ export function openRun({ worktree }: { worktree: string }): Run {
   return openDir(JSON.parse(readFileSync(join(worktree, ".factory", "run.json"), "utf8")) as RunOptions);
 }
 
+// The decisions every phase of a plan file shares: <repo>/.factory/plans/<name>-<hash of its path>/, never
+// committed. A prompt has no plan, so its decisions stay in the run's .factory/.
+function planStore({ repo, input, worktree }: RunOptions): string {
+  if (!existsSync(input)) return join(worktree, ".factory");
+  const path = realpathSync(input);
+  const dir = join(repo, ".factory", "plans", `${basename(path, extname(path))}-${createHash("sha256").update(path).digest("hex").slice(0, 8)}`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "plan.json"), `${JSON.stringify({ path })}\n`);
+  return dir;
+}
+
+// A plan store whose plan file is gone goes with it: the plan's decisions last as long as the plan does.
+function sweepPlans({ repo }: { repo: string }): void {
+  const plans = join(repo, ".factory", "plans");
+  if (!existsSync(plans)) return;
+  for (const name of readdirSync(plans)) {
+    const meta = join(plans, name, "plan.json");
+    if (existsSync(meta) && !existsSync((JSON.parse(readFileSync(meta, "utf8")) as { path: string }).path)) rmSync(join(plans, name), { recursive: true, force: true });
+  }
+}
+
 function openDir(options: RunOptions): Run {
   const dir = join(options.worktree, ".factory");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "run.json"), `${JSON.stringify({ ...options, pid: process.pid }, null, 2)}\n`);
   attach(join(dir, "events.jsonl"));
-  return { ...options, dir, replan: null };
+  return { ...options, dir, store: options.store ?? dir, replan: null };
 }
 
 export function writeJson({ run, name, value }: { run: Run; name: string; value: unknown }): void {
@@ -76,8 +101,28 @@ export function readPhase(run: Run): Phase {
   return JSON.parse(readFileSync(join(run.dir, "phase.json"), "utf8")) as Phase;
 }
 
-export function decisionsText(run: Run): string {
-  return readFileSync(join(run.dir, "decisions.md"), "utf8");
+// The plan's decisions, then this run's steer messages, as markdown. Prompts get the active ones, the page every
+// one, the PR body only this run's.
+export function decisionsText({ run, which = "active" }: { run: Pick<Run, "dir" | "store" | "slug">; which?: "active" | "all" | "mine" }): string {
+  const keep = { active: (d: Recorded) => !d.supersededBy, all: () => true, mine: (d: Recorded) => (d.phase ?? run.slug) === run.slug }[which];
+  const steers = join(run.dir, "steer.md");
+  return [...readDecisions(run).filter(keep).map((d) => entryText({ d, slug: run.slug })), ...(existsSync(steers) ? [readFileSync(steers, "utf8").trim()] : [])].join("\n\n");
+}
+
+function entryText({ d, slug }: { d: Recorded; slug: string }): string {
+  return [
+    `## ${d.id} · ${d.question}`,
+    `- answer: ${d.answer}`,
+    `- by: ${d.by}${d.blocking ? " (blocking)" : ""}`,
+    ...(d.phase && d.phase !== slug ? [`- from phase: ${d.phase}`] : []),
+    ...(d.why ? [`- why: ${d.why}`] : []),
+    ...(d.ruled_out ? [`- ruled out: ${d.ruled_out}`] : []),
+    ...(d.files?.length ? [`- files: ${d.files.join(", ")}`] : []),
+    ...(d.supersedes ? [`- supersedes: ${d.supersedes}`] : []),
+    ...(d.supersededBy ? [`- superseded by: ${d.supersededBy}`] : []),
+    ...(d.checked.length ? [`- checked: ${d.checked.join("; ")}`] : []),
+    `- proposed default: ${d.default}`,
+  ].join("\n");
 }
 
 // One check a stage's output must pass, with what it saw: a green check says what it verified.
@@ -147,34 +192,22 @@ export async function answer({ run, question }: { run: Run; question: Question }
   return decision;
 }
 
+// Ids are p<k>.d<n>: k is the run's place among the plan's phases by first entry, n its own count. Phases of
+// one plan may run at once; each numbers only its own entries, so their ids never collide.
 export function record({ run, decision }: { run: Run; decision: Decision }): string {
-  const id = `d${readDecisions(run).length + 1}`;
-  const store = join(run.dir, "questions.jsonl");
-  const log = join(run.dir, "decisions.md");
-  appendFileSync(store, `${JSON.stringify({ id, ...decision })}\n`);
-  appendFileSync(
-    log,
-    [
-      `\n## ${id} · ${decision.question}`,
-      `- answer: ${decision.answer}`,
-      `- by: ${decision.by}${decision.blocking ? " (blocking)" : ""}`,
-      ...(decision.why ? [`- why: ${decision.why}`] : []),
-      ...(decision.ruled_out ? [`- ruled out: ${decision.ruled_out}`] : []),
-      ...(decision.files?.length ? [`- files: ${decision.files.join(", ")}`] : []),
-      ...(decision.supersedes ? [`- supersedes: ${decision.supersedes}`] : []),
-      ...(decision.checked.length ? [`- checked: ${decision.checked.join("; ")}`] : []),
-      `- proposed default: ${decision.default}`,
-      "",
-    ].join("\n"),
-  );
+  const all = readDecisions(run);
+  const phases = [...new Set(all.flatMap((d) => (d.phase ? [d.phase] : [])))];
+  const k = (phases.includes(run.slug) ? phases.indexOf(run.slug) : phases.length) + 1;
+  const id = `p${k}.d${all.filter((d) => d.phase === run.slug).length + 1}`;
+  const store = join(run.store, "questions.jsonl");
+  appendFileSync(store, `${JSON.stringify({ id, phase: run.slug, ...decision })}\n`);
   owned({ file: store });
-  owned({ file: log });
   return id;
 }
 
 // Every decision in order, each with its id and, once retired, the id that retired it.
-export function readDecisions(run: Run): Recorded[] {
-  const all = readJsonl<Decision & { id?: string }>({ file: join(run.dir, "questions.jsonl") }).map((d, i): Recorded => ({ ...d, id: d.id ?? `d${i + 1}` }));
+export function readDecisions(run: Pick<Run, "store">): Recorded[] {
+  const all = readJsonl<Decision & { id?: string; phase?: string }>({ file: join(run.store, "questions.jsonl") }).map((d, i): Recorded => ({ ...d, id: d.id ?? `d${i + 1}` }));
   for (const d of all) {
     const retired = d.supersedes && all.find((old) => old.id === d.supersedes);
     if (retired) retired.supersededBy = d.id;
@@ -225,8 +258,9 @@ async function ask({ run, pending, text, question }: { run: Run; pending: Record
   return reply;
 }
 
-// Messages the page sends the agents, .factory/steer/<id>.json. Each also goes into decisions.md, so later
-// agents and a resumed run know it; a blockquote, so the preflight check's count of "## " stays questions only.
+// Messages the page sends the agents, .factory/steer/<id>.json. Each one delivered or queued also goes into
+// steer.md, which decisionsText appends, so later agents of this phase and a resumed run know it. Later phases do
+// not: an agent that wants one kept records it with `decide`.
 export function watchSteering(run: Run): void {
   const dir = join(run.dir, "steer");
   setInterval(() => {
@@ -235,9 +269,12 @@ export function watchSteering(run: Run): void {
       const { message, to } = JSON.parse(readFileSync(join(dir, f), "utf8")) as { message: string; to: string };
       rmSync(join(dir, f));
       const got = steer({ message, to });
-      appendFileSync(join(run.dir, "decisions.md"), `\n> **Steer from me** (to ${to}): ${message.replace(/\n/g, "\n> ")}\n`);
-      owned({ file: join(run.dir, "decisions.md") });
-      line(`✉ from the page → ${got.join(", ") || "queued for the next agent"}: ${message}`);
+      const lost = !got.length && to !== "all";
+      if (!lost) {
+        appendFileSync(join(run.dir, "steer.md"), `\n> **Steer from me** (to ${to}): ${message.replace(/\n/g, "\n> ")}\n`);
+        owned({ file: join(run.dir, "steer.md") });
+      }
+      line(`✉ from the page → ${got.join(", ") || (lost ? `${to} ended, not delivered` : "queued for the next agent")}: ${message}`);
       event({ type: "steer", message, to, delivered: got });
     }
   }, 1000).unref();
@@ -251,8 +288,8 @@ const questionShape = {
 };
 export const questionSchema = z.object(questionShape);
 
-// The tools agents get to settle things. implement: ask, propose_acceptance, replan, decide. fix: decide, decisions,
-// decisions_all, and conflict when it is given somewhere to put them.
+// The tools agents get to settle things. implement: ask, propose_acceptance, replan, decide, decisions,
+// decisions_all. fix: decide, decisions, decisions_all, and conflict when it is given somewhere to put them.
 export function runTools({ run, by, conflicts }: { run: Run; by: "implement" | "fix"; conflicts?: Conflict[] }) {
   const ask = tool(
     "ask",
@@ -308,7 +345,7 @@ export function runTools({ run, by, conflicts }: { run: Run; by: "implement" | "
     { files: z.array(z.string()).optional(), query: z.string().optional().describe("Words to look for in the question, answer and why") },
     async ({ files, query }) => text(JSON.stringify(relevant({ run, files, query }), null, 2)),
   );
-  const decisionsAll = tool("decisions_all", "Every decision of this run, superseded ones included.", {}, async () => text(JSON.stringify(readDecisions(run), null, 2)));
+  const decisionsAll = tool("decisions_all", "Every decision of this plan, superseded ones included.", {}, async () => text(JSON.stringify(readDecisions(run), null, 2)));
   const conflict = tool(
     "conflict",
     "A finding you did not apply because doing so would undo a recorded decision. Skip the finding; tiebreak settles which stands.",
@@ -318,7 +355,7 @@ export function runTools({ run, by, conflicts }: { run: Run; by: "implement" | "
       return text("Recorded. Skip this finding and go on with the rest.");
     },
   );
-  const tools = by === "implement" ? [ask, proposeAcceptance, replan, decide] : [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])];
+  const tools = by === "implement" ? [ask, proposeAcceptance, replan, decide, decisions, decisionsAll] : [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])];
   return { factory: createSdkMcpServer({ name: "factory", version: "1.0.0", tools }) };
 }
 

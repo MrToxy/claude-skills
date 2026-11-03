@@ -155,15 +155,15 @@ async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: un
   return { text, data, sessionId };
 }
 
-// Messages from the page, for the live Claude sessions by label. One sent while none is live waits in
-// `queued` for the next Claude agent that starts. Codex runs one prompt, so it never gets one.
+// Messages from the page, for the live Claude sessions by label. One sent to "all" while none is live waits in
+// `queued` for the next Claude agent that starts; one for a session that has ended reaches no one. Codex runs one prompt, so it never gets one.
 const live = new Map<string, (message: string) => void>();
 const queued: string[] = [];
 
-// Hands a message to the live session it names ("all" = every one); none live → queued. Returns who got it.
+// Hands a message to the live session it names ("all" = every one, queued when none is). Returns who got it.
 export function steer({ message, to }: { message: string; to: string }): string[] {
   const targets = to === "all" ? [...live.keys()] : live.has(to) ? [to] : [];
-  if (!targets.length) queued.push(message);
+  if (!targets.length && to === "all") queued.push(message);
   for (const label of targets) live.get(label)?.(message);
   return targets;
 }

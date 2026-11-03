@@ -175,7 +175,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #pending { display: grid; gap: 10px; }
 #pending:empty { display: none; }
 
-.composer { border: 1px solid var(--line-strong); background: var(--raise); border-radius: 8px; transition: border-color 150ms; }
+.composer { position: relative; border: 1px solid var(--line-strong); background: var(--raise); border-radius: 8px; transition: border-color 150ms; }
 .composer:focus-within { border-color: var(--accent); }
 .composer textarea { border: 0; background: transparent; resize: none; min-height: 0; padding: 10px 12px 4px; display: block; }
 .composer textarea:focus { border: 0; }
@@ -183,7 +183,9 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .composer .who { flex: 1; min-width: 0; font-size: 12px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer .who.ok { color: var(--ok); }
 .composer .who.bad { color: var(--bad); }
-.composer select { height: 26px; font-size: 12px; background: var(--bg); }
+.composer .mentions { position: absolute; left: 8px; bottom: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; min-width: 180px; background: var(--raise); border: 1px solid var(--line-strong); border-radius: 6px; font: 12px/1.4 var(--mono); z-index: 2; }
+.composer .mentions li { padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.composer .mentions li[aria-selected="true"] { background: var(--hover); color: var(--fg); }
 .composer button.send { width: 28px; padding: 0; justify-content: center; border-radius: 7px; }
 .ended { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); }
 .ended .what { flex: 1; min-width: 0; display: grid; gap: 1px; }
@@ -333,7 +335,7 @@ const POLL_MS = 2000;
 let roster = { stages: [], agents: {}, runs: [], launches: [] };
 let startedPid = null; // a run started from here: opened once its run.json shows up
 const opened = new Set(); // <details> keys kept open across re-renders
-const view = { slug: "", pendingIds: null, ledgerKey: "", tab: stored("tab") || "stages" };
+const view = { slug: "", pendingIds: null, ledgerKey: "", tab: stored("tab") || "stages", sessions: [] };
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const icon = (name, cls = "") => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -533,10 +535,10 @@ function buildRun(d) {
           <div class="dock">
             <div id="pending"></div>
             <form class="composer" id="steer" hidden>
-              <textarea name="message" rows="2" required placeholder="Steer the agents, e.g. don't touch the migrations; use the existing retry helper" aria-label="Message to the agents"></textarea>
+              <ul class="mentions" role="listbox" aria-label="Live agents" hidden></ul>
+              <textarea name="message" rows="2" required placeholder="Steer the agents, e.g. @implement don't touch the migrations" aria-label="Message to the agents"></textarea>
               <div class="bar">
                 <span class="who"></span>
-                <select name="to" aria-label="Send to"></select>
                 <button class="primary send" aria-label="Send" title="Send (⌘↵)">${icon("send")}</button>
               </div>
             </form>
@@ -551,6 +553,7 @@ function buildRun(d) {
         <div class="panel-body" id="panel-body"></div>
       </aside>
     </div>`;
+  mentionPicker(main.querySelector("#steer"));
   const ledger = main.querySelector("#ledger");
   // The dock above the composer grows (a question arrives, the font loads) and shrinks the ledger; stay pinned.
   let pinned = true;
@@ -658,21 +661,55 @@ function renderComposer(d, st) {
   </div>`;
 }
 
-// Who a message reaches now. The picker shows only with more than one live agent and keeps its choice while that one is live.
+// Who a message reaches now: every live agent, or the one an @ names.
 function live(form, sessions) {
+  view.sessions = sessions;
   const who = form.querySelector(".who");
   if (!who.classList.contains("ok") && !who.classList.contains("bad")) {
     who.textContent = sessions.length === 1 ? `To ${sessions[0]}, read after its current tool calls`
-      : sessions.length ? "Read after their current tool calls" : "No agent live; the next one gets it";
+      : sessions.length ? "To every live agent; @ picks one" : "No agent live; the next one gets it";
   }
-  const to = form.elements.to;
-  const options = ["all", ...sessions];
-  if ([...to.options].map((o) => o.value).join() !== options.join()) {
-    const chosen = to.value;
-    to.innerHTML = options.map((o) => `<option value="${esc(o)}">${o === "all" ? "All live agents" : esc(o)}</option>`).join("");
-    to.value = options.includes(chosen) ? chosen : "all";
-  }
-  to.hidden = sessions.length < 2;
+  if (!form.querySelector(".mentions").hidden) showMentions(form);
+}
+
+// The @ picker: typing @ lists the agents live now; ↑↓ move, Enter or Tab takes one, Esc closes.
+const mentions = { items: [], at: 0 };
+
+function mentionPicker(form) {
+  const text = form.elements.message;
+  const list = form.querySelector(".mentions");
+  text.addEventListener("input", () => { mentions.at = 0; showMentions(form); });
+  text.addEventListener("blur", () => { list.hidden = true; });
+  text.addEventListener("keydown", (e) => {
+    const n = mentions.items.length;
+    if (list.hidden || !n) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); mentions.at = (mentions.at + (e.key === "ArrowDown" ? 1 : -1) + n) % n; showMentions(form); }
+    else if ((e.key === "Enter" && !e.metaKey && !e.ctrlKey) || e.key === "Tab") { e.preventDefault(); pickMention(form, mentions.items[mentions.at]); }
+    else if (e.key === "Escape") { e.stopPropagation(); list.hidden = true; }
+  });
+  list.addEventListener("mousedown", (e) => {
+    const item = e.target.closest("li");
+    if (item) { e.preventDefault(); pickMention(form, item.dataset.label); }
+  });
+}
+
+// The @word ending at the caret, matched against the live agents.
+function showMentions(form) {
+  const text = form.elements.message;
+  const list = form.querySelector(".mentions");
+  const typed = text.value.slice(0, text.selectionStart).match(/(?:^|\s)@([^\s@]*)$/);
+  mentions.items = typed ? view.sessions.filter((s) => s.startsWith(typed[1])) : [];
+  mentions.at = Math.min(mentions.at, Math.max(mentions.items.length - 1, 0));
+  list.hidden = !mentions.items.length;
+  list.innerHTML = mentions.items.map((s, i) => `<li role="option" data-label="${esc(s)}" aria-selected="${i === mentions.at}">@${esc(s)}</li>`).join("");
+}
+
+function pickMention(form, label) {
+  const text = form.elements.message;
+  const before = text.value.slice(0, text.selectionStart).replace(/@[^\s@]*$/, `@${label} `);
+  text.value = before + text.value.slice(text.selectionStart);
+  text.selectionStart = text.selectionEnd = before.length;
+  showMentions(form);
 }
 
 function renderPanel(d, rows) {
@@ -704,7 +741,7 @@ function stagesTab(d, rows) {
   </div>`).join("");
 }
 
-// decisions.md: `## ` headings, paragraphs, and `> ` quotes (his steer messages).
+// The plan's decisions as `## ` headings and `- ` lines, then this run's steer messages as `> ` quotes.
 function decisionsTab(d) {
   const text = d.decisions.trim();
   if (!text) return `<p class="panel-empty">No decisions yet. Answers to questions and steer messages are kept here.</p>`;
@@ -809,11 +846,15 @@ async function start(form, button) {
   if (res.ok) { startedPid = res.pid; f.input.value = ""; tick(); }
 }
 
+// The first @label in the message is who gets it, and leaves the message; none → every live agent.
 async function steer(form) {
   const who = form.querySelector(".who");
-  const res = await send(`/api/runs/${encodeURIComponent(view.slug)}/steer`, { message: form.elements.message.value, to: form.elements.to.value });
+  const text = form.elements.message.value;
+  const at = text.match(/(?:^|\s)@([^\s@]+)/);
+  const message = at ? `${text.slice(0, at.index)} ${text.slice(at.index + at[0].length)}`.trim() : text;
+  const res = await send(`/api/runs/${encodeURIComponent(view.slug)}/steer`, { message, to: at ? at[1] : "all" });
   who.className = `who ${res.ok ? "ok" : "bad"}`;
-  who.textContent = res.ok ? "Sent. Also kept in decisions." : res.error;
+  who.textContent = res.ok ? "Sent. Later agents of this phase see it too." : res.error;
   if (res.ok) form.elements.message.value = "";
   setTimeout(() => { who.className = "who"; tick(); }, 2500);
 }

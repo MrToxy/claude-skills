@@ -68,8 +68,8 @@ writing anything.
    - `<worktree>/.factory/result.json` — outcome (`pr` | `no-pr` | `replan` | `failed`),
      PR url, risk, demo command, reason. The path is on the last line: `FACTORY_RESULT <path>`.
    - `log.jsonl` — stages, durations, which failed; each stage's artifact is `<stage>[-N].json`.
-   - `decisions.md` — every question asked and who answered; list the `by: auto` ones,
-     those are João's to confirm.
+   - `questions.jsonl` in the `store` dir from `run.json` — every question asked and who answered,
+     the whole plan's; this run's have `phase` = its slug. List its `by: auto` ones, those are João's to confirm.
    - `replan.md` when the outcome is `replan`; `plan-update.md` when a plan update was proposed
      and not applied.
 

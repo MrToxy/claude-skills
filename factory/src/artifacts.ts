@@ -25,7 +25,7 @@ export const Conventions = z.object({
 });
 export type Conventions = z.infer<typeof Conventions>;
 
-// preflight.json: how many open questions the sources answered and how many went to me (decisions.md has them).
+// preflight.json: how many open questions the sources answered and how many went to me (the decisions store has them).
 export const Preflight = z.object({ answered: z.number(), asked: z.number() });
 
 // implement.json: the phase's first commit, or the reason it no longer holds.

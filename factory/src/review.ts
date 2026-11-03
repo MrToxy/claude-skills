@@ -41,7 +41,7 @@ async function review({ run, agents, spec, diff }: { run: Run; agents: Agents; s
     label: `review:${spec.model}`,
     cwd: run.worktree,
     schema: z.object({ findings: z.array(finding) }),
-    vars: { phase: phaseText(readPhase(run)), decisions: decisionsText(run), diff },
+    vars: { phase: phaseText(readPhase(run)), decisions: decisionsText({ run }), diff },
   });
   return data.findings.map((f) => ({ ...f, by: [spec.model] }));
 }
@@ -84,7 +84,7 @@ async function crossCheck({ run, agents, findings, diff }: { run: Run; agents: A
         cwd: run.worktree,
         schema: verdicts,
         vars: {
-          decisions: decisionsText(run),
+          decisions: decisionsText({ run }),
           findings: theirs.map((f, i) => `[${i}] ${f.file}:${f.line} (${f.severity}) ${f.issue_identity}: ${f.rationale}`).join("\n"),
           diff,
         },
@@ -113,7 +113,7 @@ async function tiebreak({ run, agents, findings, diff, label = "tiebreak" }: { r
     cwd: run.worktree,
     schema: verdicts,
     vars: {
-      decisions: decisionsText(run),
+      decisions: decisionsText({ run }),
       findings: findings.map((f, i) => `[${i}] ${f.file}:${f.line} (${f.severity}) ${f.issue_identity}\n  raised by ${f.by.join("+")}: ${f.rationale}\n  rejected by ${f.rejected}`).join("\n"),
       diff,
     },
@@ -186,7 +186,7 @@ async function verify({ run, agents, start }: { run: Run; agents: Agents; start:
     label: "verify",
     cwd: run.worktree,
     schema: verification,
-    vars: { start, phase: phaseText(readPhase(run)), decisions: decisionsText(run) },
+    vars: { start, phase: phaseText(readPhase(run)), decisions: decisionsText({ run }) },
   });
   return data.criteria.filter((c) => !c.met).map((c) => ({ criterion: c.criterion, evidence: c.evidence }));
 }

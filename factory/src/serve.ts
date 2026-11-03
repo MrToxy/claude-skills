@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadAgents } from "./agents.ts";
 import { STAGES } from "./flow.ts";
-import { readJsonl, RUNS, UI_PORT, type RunOptions } from "./state.ts";
+import { decisionsText, readJsonl, RUNS, UI_PORT, type RunOptions } from "./state.ts";
 
 // The progress page for every run on this machine. Reads what runs leave in <worktree>/.factory/; writes
 // only files a run picks up (an answer, a steer message), and starts runs: new ones and resumed ones.
@@ -34,7 +34,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   send({ res, status: 404, body: { error: "not found" } });
 }
 
-type Known = RunOptions & { dir: string; pid?: number };
+type Known = RunOptions & { dir: string; store: string; pid?: number };
 
 // Every registered run whose worktree still exists, newest first.
 function runs(): Known[] {
@@ -42,7 +42,10 @@ function runs(): Known[] {
   return worktrees
     .map((worktree) => join(worktree, ".factory"))
     .filter((dir) => existsSync(join(dir, "run.json")))
-    .map((dir) => ({ ...(readJson(join(dir, "run.json")) as RunOptions & { pid?: number }), dir }));
+    .map((dir) => {
+      const options = readJson(join(dir, "run.json")) as RunOptions & { pid?: number };
+      return { ...options, dir, store: options.store ?? dir };
+    });
 }
 
 function summary(run: Known) {
@@ -67,7 +70,6 @@ function detail(run: Known) {
   const artifacts = Object.fromEntries(
     readdirSync(run.dir).filter((f) => f.endsWith(".json")).map((f) => [f, readJson(join(run.dir, f))]),
   );
-  const decisions = join(run.dir, "decisions.md");
   return {
     ...summary(run),
     run,
@@ -75,7 +77,7 @@ function detail(run: Known) {
     events: events(run),
     sessions: alive(run) ? liveSessions(run) : [],
     artifacts,
-    decisions: existsSync(decisions) ? readFileSync(decisions, "utf8") : "",
+    decisions: decisionsText({ run, which: "all" }),
     pending: pending(run),
   };
 }
@@ -144,11 +146,15 @@ function starting() {
   return launches.map((l) => ({ ...l, alive: alive(l), tail: alive(l) ? "" : readFileSync(l.log, "utf8").split("\n").slice(-15).join("\n") }));
 }
 
-// A message for the run's live Claude sessions; the run picks it up from .factory/steer/.
+// A message for the run's live Claude sessions; the run picks it up from .factory/steer/. One for a session that
+// has ended is refused: its stage is done and the flow has used its output.
 function steer({ run, body }: { run: Known; body: unknown }) {
   if (!alive(run)) return { ok: false, error: "run is not going" };
   const { message, to } = body as { message?: unknown; to?: unknown };
   if (typeof message !== "string" || !message.trim()) return { ok: false, error: "empty message" };
+  const sessions = liveSessions(run);
+  if (typeof to === "string" && to && to !== "all" && !sessions.includes(to))
+    return { ok: false, error: `${to} ended; ${sessions.length ? `running now: ${sessions.map((s) => `@${s}`).join(", ")}` : "no agent running"}` };
   const file = join(run.dir, "steer", `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.json`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(`${file}.tmp`, JSON.stringify({ message: message.trim(), to: typeof to === "string" && to ? to : "all" }));

@@ -2,7 +2,7 @@
 name: implement
 purpose: Build the phase with a test per acceptance criterion; ask what the sources do not settle.
 models: [{ model: opus, effort: high }]
-tools: Read, Edit, Write, Bash, Grep, Glob, TodoWrite, mcp__factory__ask, mcp__factory__propose_acceptance, mcp__factory__replan, mcp__factory__decide
+tools: Read, Edit, Write, Bash, Grep, Glob, TodoWrite, mcp__factory__ask, mcp__factory__propose_acceptance, mcp__factory__replan, mcp__factory__decide, mcp__factory__decisions, mcp__factory__decisions_all
 ---
 Implement this phase in this repository.
 

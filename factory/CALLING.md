@@ -107,7 +107,7 @@ Report from files, never from terminal scroll. The last stdout line is
 | File | Look at |
 |---|---|
 | `result.json` | `outcome` (`pr` \| `no-pr` \| `replan` \| `failed`), `prUrl`, `risk`, `demo.command`, `reason`, `gates.baselineRed` |
-| `decisions.md` | every question + who answered; the `by: auto` ones are yours to confirm |
+| `questions.jsonl` in `run.json` `store` | the plan's questions + who answered; this run's have `phase` = its slug; the `by: auto` ones are yours to confirm |
 | `log.jsonl` | one line per stage run: `stage`, `ms`, `ok`, `round` |
 | `<stage>[-N].json` | each stage's artifact; schema in `src/artifacts.ts` |
 | `review-N.json` | findings fixed per round; `unmet` acceptance criteria |

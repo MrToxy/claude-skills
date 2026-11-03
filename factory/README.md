@@ -63,8 +63,10 @@ artifacts, the ledger, decisions and agents. A run starts it when it is not up (
 - **New run**: same as `just phase` (repo, plan or prompt, phase, base, agent overrides, no PR). It shows under
   Starting while the phase is extracted, then opens; a start that dies first shows its log
   (`~/.factory/launches/<id>.log`). With no terminal, its questions wait on the page.
-- **Steer**: a message for the Claude agents working now (or one picked from them), read once their running
-  tool calls finish; with none live (or the picked one ended), the next Claude agent gets it. Each one is also kept in `decisions.md`.
+- **Steer**: a message for the Claude agents working now, or the one an `@` in it names (the picker lists only
+  live ones), read once their running tool calls finish. To all with none live → the next Claude agent gets it;
+  to an `@` agent that has ended → refused. Each one is kept in the run's `steer.md`, which later agents of the
+  phase read; later phases don't, unless an agent records it with `decide`.
   Codex agents take one prompt and never get one.
 - Answer open questions; resume a stopped run.
 
@@ -87,7 +89,7 @@ worktree <repo>.worktrees/<slug>, branch factory/<slug>
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
 conventions       conventions.json         rules frozen in .factory/conventions/ with base's violations; rebuilt when inputs changed (SETUP.md § 2)
-preflight         preflight.json           every answered + asked question is in decisions.md
+preflight         preflight.json           every answered + asked question is recorded; sees earlier phases' decisions
 implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
 gates.implement   gates.implement.json     format?, typecheck, lint (+ the factory's rules), build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
 simplify          simplify.json            no test file deleted
@@ -102,8 +104,12 @@ plan-update       plan-update.json         proposed edits to later phases; appli
 ```
 
 Everything the run knows is in `<worktree>/.factory/` (git-ignored): the artifacts above, `result.json`,
-`log.jsonl` (stage durations), `events.jsonl` (what the progress page and resume read), `decisions.md`,
-`questions.jsonl`, `phase.json`, `run.json`, `replan.md`, `plan-update.md`.
+`log.jsonl` (stage durations), `events.jsonl` (what the progress page and resume read), `steer.md`,
+`phase.json`, `run.json`, `replan.md`, `plan-update.md`.
+
+Decisions (`questions.jsonl`) are the plan's, shared by its phases: `<repo>/.factory/plans/<name>-<hash>/`, also
+git-ignored and never committed; `run.json` `store` points at it. A phase sees every earlier phase's, merged or
+not. The next run deletes a plan's store once its plan file is gone. A prompt run keeps its own in `.factory/`.
 
 ## Recovery
 
@@ -123,7 +129,7 @@ Not handled yet:
   implement ends and the machine dies before the commit; the reset drops its edits. Fix: save each agent's
   output (`.factory/agents/<label>.json`) when its session ends and return it on the rerun.
 - Questions and approvals are asked again when their stage reruns, and preflight duplicates its entries in
-  `decisions.md`. Fix: `ask()` returns the answer `questions.jsonl` already holds for the same question.
+  `questions.jsonl`. Fix: `ask()` returns the answer `questions.jsonl` already holds for the same question.
 - Codex agents restart instead of resuming: `codex exec resume <id>` exists, not wired.
 - Nothing resumes by itself after a reboot, and the progress page is down until `just ui` or the next run.
 
@@ -172,7 +178,7 @@ Built autonomously; each is João's to confirm or reverse.
 - **Missing recipes**: drafted by an agent; approved → committed to the repo justfile; not approved / `--yes` → used from `.factory/justfile` for this run only.
 - **Drafted acceptance criteria** are a blocking question. Enter accepts them, or type your own separated by `|`.
 - **Triage**: two reviewers within 5 lines with the same identity (or the same line) count as agreed → fix. Single-reviewer findings, nits included, go to the other model to confirm, on LOW risk too, where only one model reviews. One it rejects (or no other model could check) goes to `tiebreak`; dropped only when tiebreak rejects it too. Conventions findings and unmet criteria go straight to fix.
-- **Decisions**: `decide` records a choice the code won't explain (question, answer, why, ruled out, files, supersedes), id `d<n>`, in `questions.jsonl` and `decisions.md`. Fix calls `decisions` (the finding's files, else words) before changing code; a finding that would undo one → `conflict`, skipped. Against one of mine → dropped. Against an agent's → `tiebreak`: upheld supersedes it (by tiebreak) and a second fix applies it; rejected → dropped. Agents can't supersede mine.
+- **Decisions**: `decide` records a choice the code won't explain (question, answer, why, ruled out, files, supersedes), id `p<phase>.d<n>`, in the plan's `questions.jsonl`. Prompts get the active ones, rendered; implement and fix also search them (`decisions`, `decisions_all`). Fix calls `decisions` (the finding's files, else words) before changing code; a finding that would undo one → `conflict`, skipped. Against one of mine → dropped. Against an agent's → `tiebreak`: upheld supersedes it (by tiebreak) and a second fix applies it; rejected → dropped. Agents can't supersede mine.
 - **`.factory/` is read-only to agents**: a `PreToolUse` hook denies Write/Edit there (except `demo/`) on every Claude call; after every call, Claude or Codex, any file there the script didn't write fails the run.
 - **Verifier on every round**: full phase diff, latest `phase.json`. Its verdicts become fix items or the "not met" block on the PR. They never pass or fail the run.
 - **Round cap reached** → PR opens as draft with the leftovers listed on top.

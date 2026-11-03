@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
-import { answer, questionSchema, record, type Phase, type Run } from "./state.ts";
+import { answer, decisionsText, questionSchema, record, type Phase, type Run } from "./state.ts";
 
 const extraction = z.object({
   status: z.enum(["found", "not_found", "ambiguous"]),
@@ -42,7 +42,7 @@ export async function preflight({ run, phase, agents }: { run: Run; phase: Phase
     label: "preflight",
     cwd: run.worktree,
     schema: preflightResult,
-    vars: { phase: phaseText(phase) },
+    vars: { phase: phaseText(phase), decisions: decisionsText({ run }) },
   });
   for (const item of data.answered)
     record({ run, decision: { question: item.question, checked: [item.source], default: item.answer, blocking: false, answer: item.answer, by: "agent" } });

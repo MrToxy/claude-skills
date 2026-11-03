@@ -14,7 +14,7 @@ export async function implementPhase({ run, agents, commands }: { run: Run; agen
     mcpServers: runTools({ run, by: "implement" }),
     vars: {
       phase: phaseText(readPhase(run)),
-      decisions: decisionsText(run),
+      decisions: decisionsText({ run }),
       conventions: semanticRules({ cwd: run.worktree }),
       gates: commands.required.map((g) => `\`just --justfile '${commands.justfile}' --working-directory . ${g}\``).join(", "),
     },

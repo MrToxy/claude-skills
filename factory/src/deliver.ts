@@ -59,10 +59,10 @@ export async function openPr({ run, agents, base, branch, classification, review
     role: agents.pr,
     label: "pr",
     cwd: run.worktree,
-    vars: { url },
+    vars: { url, decisions: decisionsText({ run, which: "mine" }) },
   });
   const body = gh({ args: ["pr", "view", url, "--json", "body", "-q", ".body"], cwd: run.worktree });
-  writeFileSync(placeholder, `${attention({ classification, review, demo })}\n${body}\n\n<details><summary>Decisions log</summary>\n\n${decisionsText(run)}\n</details>\n`);
+  writeFileSync(placeholder, `${attention({ classification, review, demo })}\n${body}\n\n<details><summary>Decisions log</summary>\n\n${decisionsText({ run, which: "mine" })}\n</details>\n`);
   gh({ args: ["pr", "edit", url, "--body-file", placeholder], cwd: run.worktree });
   return url;
 }
@@ -98,7 +98,7 @@ export async function proposePlanUpdate({ run, agents, input }: { run: Run; agen
     label: "plan",
     cwd: run.worktree,
     schema: planUpdate,
-    vars: { phase: phaseText(readPhase(run)), decisions: decisionsText(run), path: input, plan: readFileSync(input, "utf8") },
+    vars: { phase: phaseText(readPhase(run)), decisions: decisionsText({ run }), path: input, plan: readFileSync(input, "utf8") },
   });
   if (!data.summary.length) return { summary: [], applied: false };
   writeFileSync(join(run.dir, "plan-update.md"), `# Proposed plan update\n\n${data.summary.map((s) => `- ${s}`).join("\n")}\n\n---\n\n${data.plan}`);

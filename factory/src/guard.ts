@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
 // .factory/ is the script's: the stage results a resumed run trusts, the decisions, the run's settings. Agents read
@@ -10,7 +10,8 @@ const DEMO = "demo/";
 // resume started from the page), page messages.
 const UNCHECKED = [DEMO, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/"];
 
-// Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run.
+// Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run, the run's own and any
+// other, such as the plan's decisions store in the main checkout.
 export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
   return {
     matcher: "Write|Edit|MultiEdit|NotebookEdit",
@@ -19,8 +20,10 @@ export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
         const { tool_input } = input as PreToolUseHookInput;
         const { file_path, notebook_path } = tool_input as { file_path?: string; notebook_path?: string };
         const path = file_path ?? notebook_path;
-        const inside = path === undefined ? null : runPath({ cwd, file: resolve(cwd, path) });
-        if (inside === null || inside.startsWith(DEMO)) return {};
+        if (path === undefined) return {};
+        const file = resolve(cwd, path);
+        const inside = runPath({ cwd, file });
+        if (inside === null ? !file.split(sep).includes(".factory") : inside.startsWith(DEMO)) return {};
         return {
           hookSpecificOutput: {
             hookEventName: "PreToolUse" as const,
@@ -33,7 +36,8 @@ export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
   };
 }
 
-// Every agent, Bash and Codex included: after the call, .factory/ must hold only what the script wrote.
+// Every agent, Bash and Codex included: after the call, .factory/ must hold only what the script wrote. The plan's
+// decisions store is left out: another phase's run may append to it at any time.
 // The script calls `owned` after each write it makes while an agent may be running.
 const written = new Map<string, string>();
 
