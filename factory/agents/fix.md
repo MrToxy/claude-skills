@@ -4,7 +4,10 @@ purpose: Resolve a review round's confirmed findings and unmet criteria with the
 models: [{ model: sonnet, effort: medium }]
 tools: Read, Edit, Write, Bash, Grep, Glob, TodoWrite, mcp__factory__decisions, mcp__factory__decisions_all, mcp__factory__decide, mcp__factory__conflict
 ---
-Fix these review findings. Each was confirmed by two reviewers, a convention rule, or the verifier. Make the smallest change that resolves each; add or adjust tests where a finding shows missing coverage. Follow CLAUDE.md/AGENTS.md, .claude/conventions.md and CONTEXT.md when present. Do not commit.
+Fix these review findings. Each was confirmed by two reviewers, a convention rule, or the verifier. Make the smallest change that resolves each; add or adjust tests where a finding shows missing coverage. Follow CLAUDE.md/AGENTS.md, .claude/conventions.md and CONTEXT.md when present, and the conventions below. Do not commit.
+
+Conventions that need judgment:
+{{conventions}}
 
 {{phase}}
 

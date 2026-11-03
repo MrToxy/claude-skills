@@ -4,6 +4,7 @@ import { z } from "zod";
 import { spawn, spawnSync } from "node:child_process";
 import { runAgent, type Agents } from "./agents.ts";
 import { CHECKS, type Check, type Commands } from "./artifacts.ts";
+import { newViolations, violationsText } from "./conventions.ts";
 import { commitAll, head, tail, type Run as RunResult } from "./shell.ts";
 import { busy, line } from "./ledger.ts";
 import { approve, record, type Run } from "./state.ts";
@@ -42,7 +43,7 @@ export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { ru
       cwd: run.worktree,
       resume: last?.check === red.check ? (last.sessionId ?? undefined) : undefined,
       vars: {
-        check: red.check,
+        failing: red.failing,
         format_hint: red.check === "format" ? "; run the repo's own formatter on the files the phase changed" : "",
         output: tail({ text: red.out, lines: 200 }),
       },
@@ -52,11 +53,19 @@ export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { ru
   }
 }
 
-async function firstRed({ run, gates }: { run: Run; gates: Commands }): Promise<{ check: Check; out: string } | null> {
-  for (const check of gates.required) {
-    const result = await just({ run, justfile: gates.justfile, recipe: check });
-    line(`  ${result.code === 0 ? "✓" : "✗"} just ${check}`);
-    if (result.code !== 0) return { check, out: result.out };
+// `lint` is the repo's recipe, then the factory's convention rules. These run even when the repo's lint was
+// red at base: only violations base did not have count.
+async function firstRed({ run, gates }: { run: Run; gates: Commands }): Promise<{ check: Check; failing: string; out: string } | null> {
+  for (const check of CHECKS) {
+    if (gates.required.includes(check)) {
+      const result = await just({ run, justfile: gates.justfile, recipe: check });
+      line(`  ${result.code === 0 ? "✓" : "✗"} just ${check}`);
+      if (result.code !== 0) return { check, failing: `\`just ${check}\``, out: result.out };
+    }
+    if (check !== "lint") continue;
+    const hits = newViolations({ cwd: run.worktree });
+    line(`  ${hits.length ? "✗" : "✓"} conventions lint${hits.length ? `: ${hits.length} new violation(s)` : ""}`);
+    if (hits.length) return { check, failing: "The repo's convention rules (the factory's ast-grep lint)", out: violationsText(hits) };
   }
   return null;
 }

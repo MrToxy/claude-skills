@@ -8,3 +8,4 @@ Review this change.
 Inputs:
 - repo: {{repo}}
 - base: {{base}}
+- avoidFile: {{avoidFile}}

@@ -5,6 +5,7 @@ import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
 import { finding, type Finding, type Review, type Unmet } from "./artifacts.ts";
+import { semanticRules } from "./conventions.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { git } from "./shell.ts";
@@ -151,7 +152,7 @@ async function checkConventions({ run, agents, start }: { run: Run; agents: Agen
     cwd: run.worktree,
     schema: conventionsReport,
     hooks: { PreToolUse: [{ matcher: "Bash", hooks: [bashGuard] }] },
-    vars: { repo: run.worktree, base: start },
+    vars: { repo: run.worktree, base: start, avoidFile: join(run.dir, "conventions", "semantic.md") },
   });
   writeConventionsCache(data);
   return data.findings.map((f) => ({
@@ -235,6 +236,6 @@ async function callFix({ run, agents, findings, unmet, conflicts }: { run: Run; 
     label: conflicts ? "fix" : "fix:upheld",
     cwd: run.worktree,
     mcpServers: runTools({ run, by: "fix", conflicts }),
-    vars: { phase: phaseText(readPhase(run)), findings: items.join("\n") },
+    vars: { phase: phaseText(readPhase(run)), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
   });
 }

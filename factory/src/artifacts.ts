@@ -14,6 +14,17 @@ export const Commands = z.object({
 });
 export type Commands = z.infer<typeof Commands>;
 
+// conventions.json: the rules this run enforces, frozen into .factory/conventions/ with base's own violations.
+export const Conventions = z.object({
+  home: z.string().describe("~/.factory/repos/<owner>/<repo>/conventions, where they were built"),
+  rules: z.number().describe("ast-grep rules: the edit hook and the lint gate"),
+  semantic: z.number().describe("rules in semantic.md: the prompts and the conventions reviewer"),
+  pending: z.array(z.string()).describe("inferred rules not approved yet, unused"),
+  dropped: z.array(z.string()).describe("proposed rules the code checks threw out, with why"),
+  baseline: z.number().describe("violations base already has; never reported"),
+});
+export type Conventions = z.infer<typeof Conventions>;
+
 // preflight.json: how many open questions the sources answered and how many went to me (decisions.md has them).
 export const Preflight = z.object({ answered: z.number(), asked: z.number() });
 

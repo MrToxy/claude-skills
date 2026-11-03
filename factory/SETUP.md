@@ -159,11 +159,35 @@ before it is reviewed against them. Sources, highest priority first:
    overrides them.
 
 What not to put there: anything a configured linter or formatter already enforces. The reviewer
-skips it, and the `lint` gate catches it anyway. A rule that can be a lint rule should be one:
-the `codify-conventions` skill turns the lint-able conventions (and repeated PR review comments)
-into linter rules and puts the rest in `.claude/conventions.md`. Conventions findings on the PR
-marked "lint-able" are the candidates. Its lint-on-edit hook does not run inside factory sessions
-(personal and project hooks are off); the `lint` gate catches the same errors after each agent.
+skips it, and the `lint` gate catches it anyway.
+
+### The factory's own rules
+
+The factory doesn't rely on the repo's linter knowing your conventions. Its `conventions` stage turns
+the sources above (all `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` and `.claude/conventions.md` at base,
+your global `~/.claude/CLAUDE.md`, and the patterns the reviewer inferred, from its cache in `.git`) into:
+
+- **ast-grep rules** (`lint`): the factory runs them, whatever linter the repo has. After every edit by a
+  Claude agent, a hook reports the new violations in that file next to the tool result. The `lint` gate runs
+  the repo's `just lint`, then these rules; they run even when the repo's lint was red at base.
+- **`semantic.md`**: what needs judgment. It goes into the implement and fix prompts and is the
+  conventions reviewer's avoid list.
+
+They live in `~/.factory/repos/<owner>/<repo>/conventions/` (`rules.json` holds every proposal and its
+status). An agent (`agents/conventions-build.md`) proposes; code keeps a rule only when:
+
+- its source is one of the inputs, cited `<path>:<line>`, or `inferred: <dir>`
+- its `valid` / `invalid` examples pass `ast-grep test`
+- at base it breaks at most 10% of the files in its scope. More, and either the rule is wrong or the code
+  doesn't follow it; a dropped rule from your own files is printed so you can tell which.
+
+Rules from your files apply at once. Inferred rules wait for your approval: one question lists them, enter
+approves all, or name the ids to reject (remembered; not proposed again). With `--yes` they stay unused.
+
+A run rebuilds when any input changed since the last build (hashes), then freezes the active rules into
+`.factory/conventions/` with a baseline of what base already breaks (rule + file + matched code, so line shifts
+don't count). Only violations missing from the baseline are reported. `just conventions` builds them by hand,
+`--force` rebuilds; run it from the repo before its first factory run to see what you get.
 
 ## 3. Risk rules: `.review-rules.yml`
 

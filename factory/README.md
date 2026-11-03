@@ -86,9 +86,10 @@ extract phase ── not found / ambiguous → exit, no worktree
 worktree <repo>.worktrees/<slug>, branch factory/<slug>
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
+conventions       conventions.json         rules frozen in .factory/conventions/ with base's violations; rebuilt when inputs changed (SETUP.md § 2)
 preflight         preflight.json           every answered + asked question is in decisions.md
 implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
-gates.implement   gates.implement.json     format?, typecheck, lint, build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
+gates.implement   gates.implement.json     format?, typecheck, lint (+ the factory's rules), build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
 simplify          simplify.json            no test file deleted
 gates.simplify    gates.simplify.json
 classify          classify.json            every flag is in the review map; globs + deps + config + size, then Claude and Codex (union)
@@ -132,6 +133,7 @@ Not handled yet:
   definition) and the prompt as its body, `{{var}}` filled by the stage. See [`agents/README.md`](agents/README.md).
 - `src/flow.ts` — the stages, in order; `src/artifacts.ts` — what each one leaves.
 - Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
+- `~/.factory/repos/<owner>/<repo>/conventions/` — the factory's convention rules for that repo (ast-grep + `semantic.md`); `just conventions [base] [--force]` from the repo builds them. See [`SETUP.md`](SETUP.md) § 2.
 - Target repo `.review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids.
 
 ## Evals

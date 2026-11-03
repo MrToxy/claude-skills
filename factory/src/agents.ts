@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { query, type McpSdkServerConfigWithInstance, type Options, type SDKUserMessage, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { lintHook } from "./conventions.ts";
 import { checkWrites, snapshot, writeGuard } from "./guard.ts";
 import { busy, event, line } from "./ledger.ts";
 
@@ -13,7 +14,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
 export type Stage =
   | "extract" | "preflight" | "bootstrap" | "implement" | "fix-gate" | "fix" | "simplify" | "classify"
-  | "review" | "confirm" | "tiebreak" | "conventions" | "verify" | "demo" | "pr" | "plan";
+  | "review" | "confirm" | "tiebreak" | "conventions" | "conventions-build" | "verify" | "demo" | "pr" | "plan";
 // One agent: agents/<name>.md, its frontmatter plus its body as the prompt.
 export type Role = {
   name: string;
@@ -46,7 +47,14 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
   const before = snapshot({ cwd: call.cwd });
   const result = isCodex(spec)
     ? await runCodex({ ...call, spec, prompt })
-    : await runClaude({ ...call, spec, prompt, hooks: { ...call.hooks, PreToolUse: [writeGuard({ cwd: call.cwd }), ...(call.hooks?.PreToolUse ?? [])] } });
+    : await runClaude({
+        ...call, spec, prompt,
+        hooks: {
+          ...call.hooks,
+          PreToolUse: [writeGuard({ cwd: call.cwd }), ...(call.hooks?.PreToolUse ?? [])],
+          PostToolUse: [lintHook({ cwd: call.cwd }), ...(call.hooks?.PostToolUse ?? [])],
+        },
+      });
   checkWrites({ cwd: call.cwd, before, label: call.label });
   if (!call.schema) return { ...result, data: undefined as T };
   // An agent definition can answer in prose around the JSON instead of through structured output.

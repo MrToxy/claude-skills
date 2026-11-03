@@ -42,6 +42,12 @@ wait terminal after="":
       sleep 3
     done
 
+# Builds (or with --force rebuilds) the factory's convention rules for the repo you run it from, from base.
+# Runs check this on their own; this is for a first look before the first run. Rules: ~/.factory/repos/<owner>/<repo>/conventions/.
+[no-cd]
+conventions base="main" *flags:
+    {{tsx}} {{justfile_directory()}}/src/conventions.ts . --base {{base}} {{flags}}
+
 eval case="":
     {{tsx}} evals/run.ts {{case}}
 

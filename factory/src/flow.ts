@@ -3,17 +3,18 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Agents, Stage } from "./agents.ts";
 import {
-  Change, Classification, Commands, Demo, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
+  Change, Classification, Commands, Conventions, Demo, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
   type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult,
 } from "./artifacts.ts";
 import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
+import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
 import { buildDemo, openPr, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound } from "./review.ts";
 import { commitAll, git, head } from "./shell.ts";
-import { decisionsText, readPhase, stage, type Checked, type Run } from "./state.ts";
+import { answer, decisionsText, readPhase, stage, type Checked, type Run } from "./state.ts";
 
 // The factory's flow: one phase of a plan, from a fresh worktree to a PR. Each call below is one stage.
 // A stage leaves an artifact, .factory/<stage>[-<round>].json (shapes in artifacts.ts); the lines after
@@ -27,6 +28,7 @@ export type Outcome = { outcome: "pr" | "no-pr" | "replan" | "failed"; prUrl?: s
 // it leaves; the progress page draws from this. review, fix and gates.fix repeat once per round.
 export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "commands", agents: ["bootstrap"], artifact: "commands.json" },
+  { stage: "conventions", agents: ["conventions-build"], artifact: "conventions.json" },
   { stage: "preflight", agents: ["preflight"], artifact: "preflight.json" },
   { stage: "implement", agents: ["implement"], artifact: "implement.json" },
   { stage: "gates.implement", agents: ["fix-gate"], artifact: "gates.implement.json" },
@@ -43,6 +45,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
 
 export async function buildPhase(c: Ctx): Promise<Outcome> {
   const commands = await determineProjectCommands(c);
+  await conventions(c);
   await preparePhase(c);
   const { start, replan } = await implement({ ...c, commands });
   if (replan) return stopForReplan({ run: c.run, replan });
@@ -71,6 +74,28 @@ function determineProjectCommands({ run, agents }: Ctx): Promise<ProjectCommands
       { check: "justfile exists", ok: existsSync(commands.justfile), note: commands.justfile },
       ...commands.required.map((recipe) => ({ check: `recipe ${recipe}`, ok: hasRecipe({ cwd: run.worktree, justfile: commands.justfile, recipe }), note: "just --show" })),
     ],
+  });
+}
+
+// The factory's own convention rules, rebuilt when their inputs changed, frozen for this run with a baseline of
+// what base already breaks. HEAD is still base here. → conventions.json, .factory/conventions/
+function conventions({ run, agents }: Ctx): Promise<Conventions> {
+  return stage({
+    run, name: "conventions", schema: Conventions,
+    fn: async () => {
+      const items = await buildConventions({
+        cwd: run.worktree, base: run.base, agents,
+        review: run.yes ? undefined : async (question) => (await answer({ run, question })).answer,
+      });
+      const frozen = freezeConventions({ cwd: run.worktree, items, dir: join(run.dir, "conventions") });
+      return {
+        home: conventionsHome({ cwd: run.worktree }),
+        ...frozen,
+        pending: items.filter((i) => i.status === "pending").map((i) => i.id),
+        dropped: items.filter((i) => i.status === "dropped").map((i) => `${i.id}: ${i.reason}`),
+      };
+    },
+    checks: () => [{ check: "rules frozen", ok: existsSync(join(run.dir, "conventions", "baseline.json")), note: join(run.dir, "conventions") }],
   });
 }
 

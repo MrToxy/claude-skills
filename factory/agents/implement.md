@@ -8,11 +8,14 @@ Implement this phase in this repository.
 
 {{phase}}
 
+Conventions that need judgment:
+{{conventions}}
+
 Decisions already made (follow them):
 {{decisions}}
 
 How to work:
-- Follow the repo's CLAUDE.md/AGENTS.md, .claude/conventions.md (avoid list) and CONTEXT.md (domain terms) when present, and the patterns of the code next to yours.
+- Follow the repo's CLAUDE.md/AGENTS.md, .claude/conventions.md (avoid list) and CONTEXT.md (domain terms) when present, the conventions below, and the patterns of the code next to yours. Lint conventions are checked after every edit; fix what the check reports.
 - Each acceptance criterion gets at least one test that fails without your change.
 - Unsure about something the plan, code, ADRs and docs do not settle → the ask tool. Say what you checked and the default you'd pick; blocking only when the answer changes behavior, scope, data or acceptance criteria, or your default departs from the plan. Never ask what the code answers.
 - Every question goes through the ask tool, never as text at the end of your turn: nobody reads that text, and ending your turn ends the phase. An answer that asks for more (an explanation, a comparison, a second opinion) → do it, then ask again with the ask tool, the result in the question.
