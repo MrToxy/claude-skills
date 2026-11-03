@@ -159,6 +159,9 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ledger .l.bad { color: var(--bad); }
 .ledger .l.good { color: var(--ok); }
 .ledger .l.faint, .ledger .tag { color: var(--fg-3); }
+.activity { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 20px; font: 12px var(--mono); color: var(--fg-3); }
+.activity:empty { display: none; }
+.activity svg { color: var(--accent); animation: spin 1s linear infinite; }
 .ledger-empty { font-family: var(--sans); font-size: 13px; color: var(--fg-3); padding-top: 24px; }
 .jump { position: absolute; left: 50%; transform: translateX(-50%); top: -40px; box-shadow: var(--overlay-shadow); border-radius: 999px; height: 26px; font-size: 12px; z-index: 2; }
 .dock-wrap { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 65%; }
@@ -520,6 +523,7 @@ function renderRun(d) {
   renderPending(d);
   renderComposer(d, st);
   renderLedger(d);
+  renderActivity(d, st);
   renderPanel(d, rows);
 }
 
@@ -533,6 +537,7 @@ function buildRun(d) {
     <div class="body">
       <section class="stream" aria-label="Agent output">
         <div class="ledger" id="ledger" tabindex="0" aria-live="off"></div>
+        <div class="activity" id="activity" role="status"></div>
         <div class="dock-wrap">
           <button class="jump" id="jump" hidden>${icon("down", "sm")}Latest</button>
           <div class="dock">
@@ -617,6 +622,18 @@ function renderLedger(d) {
     ? lines.map((l) => ledgerLine(l.text)).join("")
     : `<div class="ledger-empty">${d.alive ? "Waiting for the first agent…" : "This run wrote nothing."}</div>`;
   if (follow) el.scrollTop = el.scrollHeight;
+}
+
+// While the run works and waits on nobody: what is running and how long since its last line, so a long
+// step (a test suite, an agent thinking) never looks stuck.
+function renderActivity(d, st) {
+  const last = d.events.findLast((e) => e.type === "line");
+  const el = main.querySelector("#activity");
+  if (st !== "running" || !last) return void (el.innerHTML = "");
+  const text = last.text.trim();
+  const agent = text.match(/^\[([^\]]+)\]/)?.[1];
+  const what = text.startsWith("…") ? `running ${text.slice(1).trim()}` : agent ? `${agent} working` : (d.current?.stage ?? "working");
+  el.innerHTML = `${icon("spin", "sm")}<span>${esc(what)} · ${esc(secs(Date.now() - new Date(last.t)))}</span>`;
 }
 
 // ▶ stage start, ✓/✗ results, ✉ steer, ↷/↻ skipped or resumed; `[agent]` tags dimmed.
