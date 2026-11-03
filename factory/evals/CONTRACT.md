@@ -59,8 +59,8 @@ Files the factory writes in `<worktree>/.factory/`:
 | `<stage>[-<round>].json` | the stage's artifact, schema in `src/artifacts.ts`; present = the stage is done |
 | `events.jsonl` | `{ t, type, … }`: `line` (ledger text), `stage` (start with `head` / done / failed / skipped), `check`, `session`, `session-end` |
 | `classify.json` | `{ risk, flags: [{ rule, file, lines: [from, to], by }], disagreements, reviewMap }` |
-| `decisions.md` | every question, answer, and who answered |
-| `questions.jsonl` | every `ask`: `{ question, checked, default, blocking, answer, by }` |
+| `run.json` | how the run started; `store` = the plan's decision store, `<repo>/.factory/plans/<name>-<hash>/` |
+| `<store>/questions.jsonl` | every question and decision of the plan: `{ id, question, checked, default, blocking, answer, by }` |
 | `phase.json` | `{ goal, acceptance: string[], context }` |
 
 ## Classifier entry point (for diff-only evals)

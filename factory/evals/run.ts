@@ -71,7 +71,7 @@ const evalCase = ({ c, outDir }: { c: Case; outDir: string }): Score[] => {
     scoreLoop(readJsonl<LogLine>(join(state, "log.jsonl"))),
     { item: "demo", ok: Boolean(result.demo?.command), detail: result.demo?.command ?? "no demo command" },
     ...scoreAttention({ state, expected }),
-    scoreBlockingQuestion({ questions: readJsonl<Question>(join(state, "questions.jsonl")), expected }),
+    scoreBlockingQuestion({ questions: readJsonl<Question>(join(decisionStore(state), "questions.jsonl")), expected }),
   ];
 };
 
@@ -140,6 +140,10 @@ const scoreBlockingQuestion = ({ questions, expected }: { questions: Question[];
     detail: `${asked.length} asked, expected ${expected.blockingQuestion ? "≥1" : "none"}${asked[0] ? `: ${asked[0].question.slice(0, 80)}` : ""}`,
   };
 };
+
+// Questions live in the plan's store since decisions are shared across phases; run.json points at it.
+const decisionStore = (state: string): string =>
+  (JSON.parse(readFileSync(join(state, "run.json"), "utf8")) as { store?: string }).store ?? state;
 
 const readJsonl = <T>(path: string): T[] =>
   existsSync(path)
