@@ -50,6 +50,8 @@ const built = z.object({ conventions: z.array(candidate) });
 
 type Status = "active" | "pending" | "rejected" | "dropped";
 export type Item = Candidate & { hash: string; status: Status; reason?: string; hits?: number; inScope?: number };
+// <home>/rules.json: every proposal and its status, plus the input hashes. The run's frozen copy,
+// .factory/conventions/rules.json, holds only the active items (Item[]).
 type Store = { inputs: Record<string, string>; items: Item[] };
 export type Hit = { rule: string; file: string; line: number; text: string; message: string; note: string };
 

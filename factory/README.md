@@ -183,6 +183,11 @@ Built autonomously; each is João's to confirm or reverse.
 
 ## Not verified
 
+- Conventions layer (2026-11-03): `just conventions` built bisondesk's rules (6 lint, 20 semantic) and a fixture
+  checked freeze, baseline, new-violation scan and the edit hook's callback. Not yet run inside a phase: the
+  `conventions` stage, the gate going red on a rule, the hook in a live session, and approving inferred rules
+  (bisondesk's reviewer cache is empty, so none were proposed).
+
 - `pr` stage end to end (push, `gh pr create`, `/visual-pr` editing the body): no throwaway GitHub repo was created overnight. Everything up to and including the demo ran on a fixture repo.
 
 ## Eval results (2026-10-27, default `agents.yml`)

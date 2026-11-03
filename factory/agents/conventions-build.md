@@ -15,7 +15,7 @@ Patterns the conventions reviewer inferred from the code, per directory. Cite on
 Rules from the last build. Keep a rule whose source still says the same thing exactly as it was, same id. Never propose a rejected one again:
 {{previous}}
 
-One entry per code convention. Skip prose, tooling, process, git, commit, browser and documentation rules: only rules about the code itself.
+One entry per code convention. Skip prose, tooling, process, git, commit, browser and documentation rules: only rules about the code itself. A `global:` rule that a repo file contradicts: skip it, the repo wins.
 - kind `lint`: an ast-grep rule decides it from the code alone, with no judgment (banned calls or imports, `any`, export style, `type` vs `interface`, identifier casing, file-local shapes).
   - `yaml`: the rule body only, `rule:` plus optional `constraints:` / `utils:`. No id, language, message, severity or files.
   - `language`: `Tsx` for TypeScript and TSX (it parses both), else the ast-grep language name.
