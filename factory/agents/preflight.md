@@ -22,4 +22,4 @@ Decisions already made in this plan (what they settle is not an open question):
      - tests: the tests that will show it, by file and name (new or changed in this phase).
      - evidence: what proves it to a person once built. A screenshot or video when a person sees the result in a UI; test output or a log otherwise. Say what to capture and how.
    - done: what done means beyond the criteria (gates green, data migrated, docs updated...).
-5. propose_design returns approved, or what the operator wants changed: revise and propose again until approved. Then end your turn.
+5. propose_design returns approved, or what the operator wants changed: revise and propose again until approved. Then return answered.

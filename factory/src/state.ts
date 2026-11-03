@@ -336,7 +336,7 @@ export function runTools({ run, by, conflicts, preflight }: {
       record({ run, decision: { question: "Approve the design note?", checked: [], default: "approve", blocking: true, answer: reply || "approved", by: run.yes ? "auto" : "me" } });
       if (reply) return text(`Not approved. The operator says: ${reply}\nRevise the note and call propose_design again.`);
       if (preflight) preflight.design = design;
-      return text("Approved. End your turn.");
+      return text("Approved. Return answered and end your turn.");
     },
   );
   const proposeAcceptance = tool(
