@@ -48,8 +48,8 @@ wait terminal after="":
 conventions base="main" *flags:
     {{tsx}} {{justfile_directory()}}/src/conventions.ts . --base {{base}} {{flags}}
 
-eval case="":
-    {{tsx}} evals/run.ts {{case}}
+eval case="" *flags:
+    {{tsx}} evals/run.ts {{case}} {{flags}}
 
 # After `just eval <case>`: a judge compares the factory's diff with the shipped PR and checks its review findings.
 eval-compare case worktree:

@@ -1,5 +1,6 @@
 // The real eval: runs the factory on each case and scores one line per "done" item in PLAN.md.
-// Usage: tsx evals/run.ts [case]
+// Usage: tsx evals/run.ts [case] [--ask]
+// --ask: no --yes; blocking questions wait for you on the progress page (the run's stdin is not a terminal).
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Classification } from "../src/classify.ts";
@@ -33,6 +34,8 @@ type FactoryResult = { outcome: string; worktree: string; demo?: { command: stri
 type LogLine = { stage: string; ok: boolean; round?: number };
 type Question = { question: string; blocking: boolean };
 
+const ASK = process.argv.includes("--ask");
+
 const main = () => {
   if (!existsSync(FACTORY)) {
     console.error(`factory not found at ${FACTORY}; land src/factory.ts before running evals`);
@@ -41,7 +44,7 @@ const main = () => {
 
   const outDir = join(EVALS_DIR, "results", new Date().toISOString().replace(/[:.]/g, "-"));
   mkdirSync(outDir, { recursive: true });
-  const runs = loadCases(process.argv[2]).map((c) => {
+  const runs = loadCases(process.argv.slice(2).find((arg) => !arg.startsWith("--"))).map((c) => {
     const scores = evalCase({ c, outDir });
     writeFileSync(join(outDir, `${c.id}.json`), `${JSON.stringify({ case: c.id, scores }, null, 2)}\n`);
     return { c, scores };
@@ -89,7 +92,7 @@ const runFactory = ({ c, outDir }: { c: Case; outDir: string }): FactoryResult |
   // --no-pr already skips the push; a dead push URL makes it impossible for an eval to reach the real repo.
   git({ args: ["remote", "set-url", "--push", "origin", "no-push://evals"], cwd: dir });
   const log = join(outDir, `${c.id}-factory.log`);
-  const args = [join(c.dir, "input.md"), c.phase, "--base", base, "--repo", dir, "--yes", "--no-pr"];
+  const args = [join(c.dir, "input.md"), c.phase, "--base", base, "--repo", dir, ...(ASK ? [] : ["--yes"]), "--no-pr"];
   sh({ command: [TSX, FACTORY, ...args].map(shellArg).join(" "), cwd: FACTORY_DIR, log });
 
   const resultPath = readFileSync(log, "utf8").match(/^FACTORY_RESULT (.+)$/m)?.[1];
