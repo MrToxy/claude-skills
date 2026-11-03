@@ -181,8 +181,9 @@ status). An agent (`agents/conventions-build.md`) proposes; code keeps a rule on
 - at base it breaks at most 10% of the files in its scope. More, and either the rule is wrong or the code
   doesn't follow it; a dropped rule from your own files is printed so you can tell which.
 
-Rules from your files apply at once. Inferred rules wait for your approval: one question lists them, enter
-approves all, or name the ids to reject (remembered; not proposed again). With `--yes` they stay unused.
+Rules from your files apply at once. Inferred rules wait for your approval: one question lists them. Approve all,
+refuse all, name the ids to refuse (remembered; not proposed again), or type what to change: the rules are rebuilt
+with your note and you are asked again. With `--yes` they stay unused.
 
 A run rebuilds when any input changed since the last build (hashes), then freezes the active rules into
 `.factory/conventions/` with a baseline of what base already breaks (rule + file + matched code, so line shifts

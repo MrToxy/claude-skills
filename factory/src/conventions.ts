@@ -77,14 +77,25 @@ export async function buildConventions({ cwd, base, agents, force, review }: {
   const hashes = Object.fromEntries(Object.entries(inputs).map(([path, text]) => [path, sha(text)]));
   let store = readStore({ home });
   const stale = force || !store || JSON.stringify(store.inputs) !== JSON.stringify(hashes);
+  const rebuild = async (feedback?: string): Promise<Store> => {
+    const previous = store?.items ?? [];
+    return { inputs: hashes, items: validate({ cwd, inputs, previous, proposed: await propose({ cwd, agents, inputs, previous, feedback }) }) };
+  };
   if (stale) {
     line(`  [conventions] ${store ? "inputs changed" : "first build"}: ${home}`);
-    const proposed = await propose({ cwd, agents, inputs, previous: store?.items ?? [] });
-    store = { inputs: hashes, items: validate({ cwd, inputs, previous: store?.items ?? [], proposed }) };
+    store = await rebuild();
   }
-  const pending = store!.items.filter((i) => i.status === "pending");
-  if (pending.length && review) settle({ pending, reply: await review(approvalQuestion(pending)) });
-  if (stale || pending.length) writeStore({ home, store: store! });
+  let pending = store!.items.filter((i) => i.status === "pending");
+  const reviewed = pending.length > 0 && review !== undefined;
+  // What I want changed goes back to the agent; its new rules come back to me until I approve or refuse.
+  while (pending.length && review) {
+    const feedback = settle({ pending, reply: await review(approvalQuestion(pending)) });
+    if (!feedback) break;
+    line(`  [conventions] rebuilding: ${feedback}`);
+    store = await rebuild(feedback);
+    pending = store.items.filter((i) => i.status === "pending");
+  }
+  if (stale || reviewed) writeStore({ home, store: store! });
   report(store!.items);
   return store!.items;
 }
@@ -111,7 +122,9 @@ function readPatterns({ map }: { map: string }): unknown {
   }
 }
 
-async function propose({ cwd, agents, inputs, previous }: { cwd: string; agents: Agents; inputs: Record<string, string>; previous: Item[] }): Promise<Candidate[]> {
+async function propose({ cwd, agents, inputs, previous, feedback }: {
+  cwd: string; agents: Agents; inputs: Record<string, string>; previous: Item[]; feedback?: string;
+}): Promise<Candidate[]> {
   const { inferred, ...declared } = inputs;
   const numbered = Object.entries(declared).map(([path, text]) =>
     `<source path="${path}">\n${text.split("\n").map((l, i) => `${i + 1}: ${l}`).join("\n")}\n</source>`);
@@ -126,6 +139,7 @@ async function propose({ cwd, agents, inputs, previous }: { cwd: string; agents:
       previous: previous.length
         ? previous.map(({ id, kind, status, source, rule, reason }) => `- ${id} [${kind}, ${status}${reason ? `: ${reason}` : ""}] ${rule} (${source})`).join("\n")
         : "(first build)",
+      feedback: feedback ?? "(none)",
     },
   });
   return data.conventions;
@@ -213,17 +227,22 @@ function approvalQuestion(pending: Item[]): Question {
   const rows = pending.map((i) => `${i.id} · ${i.kind}${i.kind === "lint" ? ` · base ${i.hits}/${i.inScope} files` : ""}\n${i.rule}\n${i.source}`);
   return {
     question: `Approve ${pending.length} rule${pending.length > 1 ? "s" : ""} inferred from the code? Unused until approved.`,
-    body: `Enter approves all. Or list the ids to reject (comma-separated), or "none" to reject all.\n\n${rows.join("\n\n")}`,
+    body: rows.join("\n\n"),
     checked: ["conventions-reviewer's inferred patterns"],
     default: "approve all",
     blocking: true,
+    actions: { choices: [{ label: "Refuse all", value: "none" }, { label: "Approve all", value: "" }], steer: "Ids to refuse, or what to change" },
   };
 }
 
-function settle({ pending, reply }: { pending: Item[]; reply: string }): void {
+// Approves the pending rules, or refuses all or the listed ids and approves the rest. A reply that is anything
+// else settles nothing and comes back: it says what to change.
+function settle({ pending, reply }: { pending: Item[]; reply: string }): string {
   const answer = reply.trim().toLowerCase();
-  const rejected = answer === "none" ? new Set(pending.map((i) => i.id)) : new Set(answer === "approve all" || !answer ? [] : answer.split(/[,\s]+/));
-  for (const item of pending) item.status = rejected.has(item.id) ? "rejected" : "active";
+  const refused = !answer || answer === "approve all" ? [] : answer === "none" ? pending.map((i) => i.id) : answer.split(/[,\s]+/).filter(Boolean);
+  if (!refused.every((id) => pending.some((i) => i.id === id))) return reply.trim();
+  for (const item of pending) item.status = refused.includes(item.id) ? "rejected" : "active";
+  return "";
 }
 
 function report(items: Item[]): void {

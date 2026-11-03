@@ -644,8 +644,10 @@ function renderPending(d) {
           ${p.checked?.length ? `<div>Checked: ${esc(p.checked.join("; "))}</div>` : ""}
           <div>Default: <b>${esc(p.default)}</b></div>
         </div>
-        <textarea name="text" rows="2" placeholder="Leave empty to take the default" aria-label="Answer"></textarea>
-        <div class="buttons"><button class="primary" name="answer" value="text" title="Answer (⌘↵)">Answer</button></div>
+        ${p.actions ? `<textarea name="text" rows="2" required placeholder="${esc(p.actions.steer)}" aria-label="${esc(p.actions.steer)}"></textarea>
+        <div class="buttons"><button name="answer" value="text" title="Send (⌘↵)">Send</button>${p.actions.choices.map((c, i, all) => `<button ${i === all.length - 1 ? `class="primary"` : ""} name="answer" value="${esc(c.value)}" formnovalidate>${esc(c.label)}</button>`).join("")}</div>`
+        : `<textarea name="text" rows="2" placeholder="Leave empty to take the default" aria-label="Answer"></textarea>
+        <div class="buttons"><button class="primary" name="answer" value="text" title="Answer (⌘↵)">Answer</button></div>`}
       </form>`).join("");
 }
 
@@ -846,7 +848,8 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("submit", (e) => {
   e.preventDefault();
   const form = e.target;
-  const button = e.submitter ?? form.querySelector("button.primary");
+  // ⌘↵ has no submitter: it sends what was typed.
+  const button = e.submitter ?? form.querySelector(`button[value="text"]`) ?? form.querySelector("button.primary");
   if (form.id === "start") return start(form, button);
   if (form.id === "steer") return steer(form);
   if (form.classList.contains("question")) {

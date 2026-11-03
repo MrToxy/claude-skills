@@ -13,8 +13,12 @@ import { head } from "./shell.ts";
 
 // drafted: the plan had no criteria, so extract wrote them; preflight's design note may replace them.
 export type Phase = { title: string; goal: string; acceptance: string[]; context: string; drafted?: boolean };
-// `body`: what the question is about, when it needs more than a line.
-export type Question = { question: string; body?: string; checked: string[]; default: string; blocking: boolean };
+// `body`: what the question is about, when it needs more than a line. `actions`: replies offered as buttons, each
+// answering with its value ("" = the default), beside the text field, whose hint is `steer`.
+export type Question = {
+  question: string; body?: string; checked: string[]; default: string; blocking: boolean;
+  actions?: { choices: { label: string; value: string }[]; steer: string };
+};
 // One settled choice. Questions and answers (preflight, ask, approvals) and the choices agents record with `decide`
 // share questions.jsonl in the run's store, each with an id (p<phase>.d<n>). `supersedes` retires an earlier one.
 export type Decision = Question & {
@@ -182,11 +186,12 @@ function summarize(value: unknown): unknown {
 // Answers one question per the handoff's onAsk: non-blocking → the agent's default;
 // blocking → me at the terminal, or the default marked `auto` when nobody is there (--yes).
 export async function answer({ run, question }: { run: Run; question: Question }): Promise<Decision> {
+  const { actions: _actions, ...asked } = question;
   const decision: Decision = !question.blocking
-    ? { ...question, answer: question.default, by: "agent" }
+    ? { ...asked, answer: question.default, by: "agent" }
     : run.yes
-      ? { ...question, answer: question.default, by: "auto" }
-      : { ...question, answer: (await prompt({ run, question })) || question.default, by: "me" };
+      ? { ...asked, answer: question.default, by: "auto" }
+      : { ...asked, answer: (await prompt({ run, question })) || question.default, by: "me" };
   record({ run, decision });
   return decision;
 }
@@ -247,7 +252,9 @@ export function designText(design: Design): string {
 }
 
 async function prompt({ run, question }: { run: Run; question: Question }): Promise<string> {
-  const text = `\n❓ ${question.question}${question.body ? `\n${question.body.replace(/^/gm, "   ")}` : ""}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`;
+  const { actions } = question;
+  const options = actions ? `\n   ${[...actions.choices.map((c) => `${c.label}: ${c.value || "enter"}`), actions.steer].join(" · ")}` : "";
+  const text = `\n❓ ${question.question}${question.body ? `\n${question.body.replace(/^/gm, "   ")}` : ""}${options}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`;
   return (await ask({ run, pending: { kind: "question", ...question }, text, question: "   answer (enter = default): " })).trim();
 }
 
