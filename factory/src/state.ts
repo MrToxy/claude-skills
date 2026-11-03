@@ -229,7 +229,7 @@ export async function approve({ run, title, body }: { run: Run; title: string; b
 // A proposal I accept with enter or answer with what to change; "" = accepted. --yes accepts.
 async function propose({ run, title, body }: { run: Run; title: string; body: string }): Promise<string> {
   if (run.yes) return "";
-  const pending = { kind: "question", question: title, body, checked: [], default: "approve" };
+  const pending = { kind: "question", question: title, body, checked: [], default: "approve", actions: { choices: [{ label: "Approve", value: "" }], steer: "What to change" } };
   return (await ask({ run, pending, text: `\n── ${title} ──\n${body}\n`, question: "enter = approve, or what to change: " })).trim();
 }
 
