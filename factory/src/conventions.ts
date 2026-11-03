@@ -210,9 +210,10 @@ function writeConfig({ dir, items }: { dir: string; items: Item[] }): string {
 }
 
 function approvalQuestion(pending: Item[]): Question {
-  const rows = pending.map((i) => `${i.id} [${i.kind}] ${i.rule} — ${i.source}${i.kind === "lint" ? ` (base: ${i.hits}/${i.inScope} files)` : ""}`);
+  const rows = pending.map((i) => `${i.id} · ${i.kind}${i.kind === "lint" ? ` · base ${i.hits}/${i.inScope} files` : ""}\n${i.rule}\n${i.source}`);
   return {
-    question: `Rules inferred from the code, unused until approved:\n   ${rows.join("\n   ")}\n   Approve all (enter), or list the ids to reject (comma-separated), or "none" to reject all`,
+    question: `Approve ${pending.length} rule${pending.length > 1 ? "s" : ""} inferred from the code? Unused until approved.`,
+    body: `Enter approves all. Or list the ids to reject (comma-separated), or "none" to reject all.\n\n${rows.join("\n\n")}`,
     checked: ["conventions-reviewer's inferred patterns"],
     default: "approve all",
     blocking: true,

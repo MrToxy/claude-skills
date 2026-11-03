@@ -13,7 +13,8 @@ import { head } from "./shell.ts";
 
 // drafted: the plan had no criteria, so extract wrote them; preflight's design note may replace them.
 export type Phase = { title: string; goal: string; acceptance: string[]; context: string; drafted?: boolean };
-export type Question = { question: string; checked: string[]; default: string; blocking: boolean };
+// `body`: what the question is about, when it needs more than a line.
+export type Question = { question: string; body?: string; checked: string[]; default: string; blocking: boolean };
 // One settled choice. Questions and answers (preflight, ask, approvals) and the choices agents record with `decide`
 // share questions.jsonl in the run's store, each with an id (p<phase>.d<n>). `supersedes` retires an earlier one.
 export type Decision = Question & {
@@ -112,6 +113,7 @@ function entryText({ d, slug }: { d: Recorded; slug: string }): string {
     `- answer: ${d.answer}`,
     `- by: ${d.by}${d.blocking ? " (blocking)" : ""}`,
     ...(d.phase && d.phase !== slug ? [`- from phase: ${d.phase}`] : []),
+    ...(d.body ? [`- about:\n${d.body}`] : []),
     ...(d.why ? [`- why: ${d.why}`] : []),
     ...(d.ruled_out ? [`- ruled out: ${d.ruled_out}`] : []),
     ...(d.files?.length ? [`- files: ${d.files.join(", ")}`] : []),
@@ -245,7 +247,7 @@ export function designText(design: Design): string {
 }
 
 async function prompt({ run, question }: { run: Run; question: Question }): Promise<string> {
-  const text = `\n❓ ${question.question}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`;
+  const text = `\n❓ ${question.question}${question.body ? `\n${question.body.replace(/^/gm, "   ")}` : ""}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`;
   return (await ask({ run, pending: { kind: "question", ...question }, text, question: "   answer (enter = default): " })).trim();
 }
 
