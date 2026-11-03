@@ -24,7 +24,7 @@ const FACTORY = join(FACTORY_DIR, "src", "factory.ts");
 const TSX = join(FACTORY_DIR, "node_modules", ".bin", "tsx");
 
 // Stages log.jsonl must show for the loop to count as run (fix and pr are conditional).
-const REQUIRED_STAGES = ["commands", "preflight", "implement", "gates.implement", "simplify", "gates.simplify", "classify", "review", "demo", "plan-update"];
+const REQUIRED_STAGES = ["commands", "conventions", "preflight", "implement", "gates.implement", "simplify", "gates.simplify", "classify", "review", "demo", "plan-update"];
 
 // Approvals the factory itself asks under --yes; they are not questions about the phase.
 const FACTORY_PROMPTS = [/^Add gate recipes/, /^Apply plan update/, /has no acceptance criteria for this phase/];

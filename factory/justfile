@@ -51,6 +51,10 @@ conventions base="main" *flags:
 eval case="":
     {{tsx}} evals/run.ts {{case}}
 
+# After `just eval <case>`: a judge compares the factory's diff with the shipped PR and checks its review findings.
+eval-compare case worktree:
+    {{tsx}} evals/compare.ts {{case}} {{worktree}}
+
 eval-classify case="":
     {{tsx}} evals/classify.ts {{case}}
 
