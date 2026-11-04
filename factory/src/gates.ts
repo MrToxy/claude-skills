@@ -5,9 +5,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { runAgent, type Agents } from "./agents.ts";
 import { CHECKS, type Check, type Commands } from "./artifacts.ts";
 import { newViolations, violationsText } from "./conventions.ts";
-import { commitAll, head, tail, type Run as RunResult } from "./shell.ts";
+import { commitAll, git, head, isProof, tail, type Run as RunResult } from "./shell.ts";
 import { busy, line } from "./ledger.ts";
-import { owned } from "./guard.ts";
+import { limitWrites, owned } from "./guard.ts";
 import { answer, approve, record, type Run } from "./state.ts";
 
 // The gate contract: the script only ever calls these recipes, and only their exit codes count.
@@ -71,6 +71,7 @@ export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { ru
       label: `fix:${red.check}`,
       cwd: run.worktree,
       resume: last?.check === red.check ? (last.sessionId ?? undefined) : undefined,
+      hooks: { PreToolUse: [limitWrites({ cwd: run.worktree, allow: ({ path }) => !isProof(path), why: "A prove test is a review finding's spec: fix the code, not the test." })] },
       vars: {
         failing: red.failing,
         format_hint: red.check === "format" ? "; run the repo's own formatter on the files the phase changed" : "",
@@ -78,6 +79,8 @@ export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { ru
       },
     });
     last = { check: red.check, sessionId };
+    const proofs = git({ args: ["diff", "--name-only"], cwd: run.worktree }).split("\n").filter(isProof);
+    if (proofs.length) git({ args: ["checkout", "--", ...proofs], cwd: run.worktree }); // Bash edits the hook can't see
     commitAll({ cwd: run.worktree, message: `fix: make ${red.check} pass` });
   }
 }
@@ -100,7 +103,7 @@ async function firstRed({ run, gates }: { run: Run; gates: Commands }): Promise<
 }
 
 // Async so the ledger's spinner keeps ticking through a long recipe; every chunk of output is a sign of life.
-function just({ run, justfile, recipe }: { run: Run; justfile: string; recipe: string }): Promise<RunResult> {
+export function just({ run, justfile, recipe }: { run: Run; justfile: string; recipe: string }): Promise<RunResult> {
   busy({ detail: `just ${recipe}` });
   return new Promise((resolve, reject) => {
     const child = spawn("just", ["--justfile", justfile, "--working-directory", ".", recipe], { cwd: run.worktree });

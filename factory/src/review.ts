@@ -5,19 +5,20 @@ import { basename, join, normalize } from "node:path";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
-import { finding, type Evidence, type Finding, type Review, type Unmet } from "./artifacts.ts";
+import { finding, type Commands, type Evidence, type Finding, type Review, type Unmet } from "./artifacts.ts";
 import { semanticRules } from "./conventions.ts";
+import { just } from "./gates.ts";
 import { limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
-import { clearScaffolding, git, isTest, sh, tail, untracked } from "./shell.ts";
+import { clearScaffolding, git, isProof, sh, tail, untracked } from "./shell.ts";
 import { decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
 // A reviewer told to find problems also finds ones that aren't there, and a second model shares that bias, so a
 // review finding is fixed only when a new test shows it failing. One no test can show goes on only as must-fix,
 // past a second model; below must-fix it is dropped, with why, in review-<n>.json. Convention findings cite a rule: fix.
-export async function reviewRound({ run, agents, risk, from, start }: { run: Run; agents: Agents; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
+export async function reviewRound({ run, agents, commands, risk, from, start }: { run: Run; agents: Agents; commands: Commands; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
   const reviewers = risk === "HIGH" ? agents.review.models : agents.review.models.slice(0, 1);
   const delta = git({ args: ["diff", from, "HEAD"], cwd: run.worktree });
   const [reviews, conventions, unmet] = await Promise.all([
@@ -27,7 +28,7 @@ export async function reviewRound({ run, agents, risk, from, start }: { run: Run
   ]);
   const { agreed, single } = group(reviews);
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
-  const { proven, untestable, unreproduced } = await prove({ run, agents, findings: [...agreed, ...single].filter(keep) });
+  const { proven, untestable, unreproduced } = await prove({ run, agents, commands, findings: [...agreed, ...single].filter(keep) });
   const serious = untestable.filter((f) => f.severity === "must-fix");
   // Confirmers are every review model, even on LOW risk where one reviewed. One no other model confirmed goes to
   // tiebreak; it is dropped only when tiebreak rejects it too.
@@ -56,11 +57,11 @@ const proofs = z.object({
 });
 
 const PROOF_TIMEOUT_MS = 5 * 60_000;
-const isProof = (path: string) => isTest(path) && /(^|[._-])prove([._-]|$)/.test(basename(path));
 
 // The prove agent writes a test per finding; the script runs each on the reviewed code and believes only the exit
-// code: red → proven, the test stays for the fix; green, or no usable test → dropped, the file deleted.
-async function prove({ run, agents, findings }: { run: Run; agents: Agents; findings: Finding[] }): Promise<{ proven: Finding[]; untestable: Finding[]; unreproduced: Finding[] }> {
+// code: red → proven, the test stays for the fix; green, or no usable test → dropped, the file deleted. Proofs must
+// pass typecheck and lint as they are: later agents can't edit them, so one that breaks a gate would stop the run.
+async function prove({ run, agents, commands, findings }: { run: Run; agents: Agents; commands: Commands; findings: Finding[] }): Promise<{ proven: Finding[]; untestable: Finding[]; unreproduced: Finding[] }> {
   if (!findings.length) return { proven: [], untestable: [], unreproduced: [] };
   const cwd = run.worktree;
   clearScaffolding({ cwd, is: isProof });
@@ -97,6 +98,19 @@ async function prove({ run, agents, findings }: { run: Run; agents: Agents; find
     out.proven.push({ ...f, proof: { file, command } });
   });
   for (const file of created) if (!keepFiles.has(file)) rmSync(join(cwd, file), { force: true });
+  for (const check of (["typecheck", "lint"] as const).filter((c) => commands.required.includes(c))) {
+    if (!out.proven.length) break;
+    const r = await just({ run, justfile: commands.justfile, recipe: check });
+    if (r.code === 0) continue;
+    // Base and the reviewed code were green, so the proofs broke it: the ones the output names, else all.
+    const named = out.proven.filter((f) => r.out.includes(basename(f.proof!.file)));
+    const broken = new Set((named.length ? named : out.proven).map(key));
+    for (const f of out.proven.filter((f) => broken.has(key(f)))) {
+      rmSync(join(cwd, f.proof!.file), { force: true });
+      out.unreproduced.push({ ...f, proof: undefined, dropped: `not reproduced: its test breaks \`just ${check}\`` });
+    }
+    out.proven = out.proven.filter((f) => !broken.has(key(f)));
+  }
   return out;
 }
 

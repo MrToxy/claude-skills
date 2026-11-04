@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 export type Run = { code: number; out: string; timedOut?: boolean };
 
@@ -39,6 +39,11 @@ export function commitAll({ cwd, message }: { cwd: string; message: string }): b
 
 export function tail({ text, lines }: { text: string; lines: number }): string {
   return text.split("\n").slice(-lines).join("\n");
+}
+
+// A test prove wrote for a review finding: the finding's spec, which no later agent may change.
+export function isProof(path: string): boolean {
+  return isTest(path) && /(^|[._-])prove([._-]|$)/.test(basename(path));
 }
 
 export function isTest(path: string): boolean {

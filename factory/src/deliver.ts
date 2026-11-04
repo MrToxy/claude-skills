@@ -96,6 +96,9 @@ function attention({ classification, review, demo, evidence }: { classification:
     parts.push(`> [!CAUTION]\n> **Acceptance criteria not met**\n${review.unmet.map((u) => `> - ${u.criterion} — ${u.evidence}`).join("\n")}`);
   if (review.toFix.length)
     parts.push(`> [!CAUTION]\n> **Unresolved findings after the last round**\n${review.toFix.map((f) => `> - \`${f.file}:${f.line}\` ${f.issue_identity} (${f.by.join("+")})`).join("\n")}`);
+  const gaps = review.dropped.filter((f) => f.dropped?.startsWith("untestable"));
+  if (gaps.length)
+    parts.push(`**Known gaps**: review findings no test could show, not fixed\n${gaps.map((f) => `- \`${f.file}:${f.line}\` ${f.issue_identity} (${f.severity}, ${f.by.join("+")}): ${f.rationale.replaceAll("\n", " ").slice(0, 300)}`).join("\n")}`);
   // Images and video stay on the progress page: gh cannot upload them.
   parts.push(`**Evidence**\n${evidence.items.map((e) => `- ${e.criterion}\n  ${e.kind} \`${e.file}\`: ${e.excerpt.replaceAll("\n", " ").slice(0, 300)}`).join("\n")}`);
   parts.push(`**Try it:** \`${demo.command}\`${demo.starts ? "" : " ⚠️ did not start cleanly"}\n${demo.howToTest.map((s) => `- ${s}`).join("\n")}`);

@@ -176,16 +176,18 @@ function classifyRisk({ run, agents, start }: Ctx & { start: string }): Promise<
 }
 
 // Review → fix → gates until nothing is left or the round cap; what is left goes to the PR as unresolved, with
-// every proven finding whose proof a fix left red.
+// every proven finding whose proof a fix left red, and every round's drops (untestable ones: known gaps).
 async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<{ review: ReviewResult; round: number }> {
   let from = start;
   const open: ReviewResult["toFix"] = [];
+  const dropped: ReviewResult["dropped"] = [];
   for (let round = 1; ; round++) {
-    const found = await review({ run, agents, risk, from, start, round });
+    const found = await review({ run, agents, commands, risk, from, start, round });
+    dropped.push(...found.dropped);
     if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) {
       // Out of rounds: the last round's proofs never reach a fix, so they don't stay in the worktree.
       for (const f of found.toFix) if (f.proof) rmSync(join(run.worktree, f.proof.file), { force: true });
-      return { review: { ...found, toFix: [...found.toFix, ...open] }, round };
+      return { review: { ...found, toFix: [...found.toFix, ...open], dropped }, round };
     }
     const fixed = await fix({ run, agents, review: found, from, round });
     open.push(...fixed.unresolved);
@@ -195,10 +197,10 @@ async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { 
 }
 
 // Reviewers on the delta since `from`, conventions on the whole phase, verifier on the criteria. → review-<round>.json
-function review({ run, agents, risk, from, start, round }: Ctx & { risk: Risk["risk"]; from: string; start: string; round: number }): Promise<ReviewResult> {
+function review({ run, agents, commands, risk, from, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; from: string; start: string; round: number }): Promise<ReviewResult> {
   return stage({
     run, name: "review", round, schema: Review,
-    fn: () => reviewRound({ run, agents, risk, from, start }),
+    fn: () => reviewRound({ run, agents, commands, risk, from, start }),
     checks: ({ toFix }) => {
       const missing = toFix.filter((f) => !existsSync(join(run.worktree, f.file)));
       return [{ check: "findings point at real files", ok: missing.length === 0, note: missing.map((f) => f.file).join(", ") || `${toFix.length} finding(s)` }];
