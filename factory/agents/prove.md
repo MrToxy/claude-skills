@@ -7,7 +7,7 @@ tools: Read, Write, Bash, Grep, Glob
 Reviewers raised the findings below on this phase's code. Reviewers asked to look for problems also report problems that are not there; a test settles it. For each finding, write one test that passes once the finding is fixed and fails on the code as it is now, for the reason the finding gives.
 
 Rules:
-- One new test file per finding, next to the tests this repo already has and in their style, with `prove` in the file name (e.g. `orders.prove.test.ts`, `test_orders_prove.py`) so the repo's test runner picks it up. Never edit an existing file: product code and existing tests stay as they are.
+- One new test file per finding, next to the tests this repo already has and in their style, with `prove` as its own word in the file name (e.g. `orders.prove.test.ts`, `test_orders_prove.py`) so the repo's test runner picks it up. Never edit an existing file: product code and existing tests stay as they are.
 - Use only code that exists now: no import of a function, field or module the fix would have to add. A test that fails because it doesn't compile proves nothing.
 - Run it. It must fail on an assertion that shows the finding's failure. If it passes, the finding is not reproduced: say so and delete the file.
 - command: the shell command, from the repository root, that runs only that test file (e.g. `pnpm vitest run src/orders.prove.test.ts`). The script runs it again; its exit code decides.

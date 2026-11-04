@@ -6,7 +6,7 @@ import type { Commands, Implemented } from "./artifacts.ts";
 import { semanticRules } from "./conventions.ts";
 import { phaseText } from "./phase.ts";
 import { limitWrites } from "./guard.ts";
-import { commitAll, git, head, isTest, sh, untracked } from "./shell.ts";
+import { clearScaffolding, commitAll, git, head, isTest, sh, untracked } from "./shell.ts";
 import { decisionsText, designText, readDesign, readPhase, runTools, type Run } from "./state.ts";
 
 export async function implementPhase({ run, agents, commands }: { run: Run; agents: Agents; commands: Commands }): Promise<Implemented> {
@@ -40,7 +40,7 @@ const simplifyPlan = z.object({
 });
 
 const CHECK_TIMEOUT_MS = 10 * 60_000;
-const isPin = (path: string) => isTest(path) && basename(path).includes("pin");
+const isPin = (path: string) => isTest(path) && /(^|[._-])pin([._-]|$)/.test(basename(path));
 
 // Plan, pin, simplify. simplify-net plans the changes and names or writes (new `pin` files) the tests that pin what
 // each touches; they must pass on the code as it is. simplify applies only the plan, to only its files. The script
@@ -48,6 +48,7 @@ const isPin = (path: string) => isTest(path) && basename(path).includes("pin");
 // scaffolding: removed before the commit. Returns what was undone, and why.
 export async function simplifyChange({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<string[]> {
   const cwd = run.worktree;
+  clearScaffolding({ cwd, is: isPin });
   const before = new Set(untracked({ cwd }));
   const { data } = await runAgent({
     role: agents["simplify-net"],

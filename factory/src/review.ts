@@ -10,7 +10,7 @@ import { semanticRules } from "./conventions.ts";
 import { limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
-import { git, isTest, sh, tail, untracked } from "./shell.ts";
+import { clearScaffolding, git, isTest, sh, tail, untracked } from "./shell.ts";
 import { decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
@@ -56,13 +56,14 @@ const proofs = z.object({
 });
 
 const PROOF_TIMEOUT_MS = 5 * 60_000;
-const isProof = (path: string) => isTest(path) && basename(path).includes("prove");
+const isProof = (path: string) => isTest(path) && /(^|[._-])prove([._-]|$)/.test(basename(path));
 
 // The prove agent writes a test per finding; the script runs each on the reviewed code and believes only the exit
 // code: red → proven, the test stays for the fix; green, or no usable test → dropped, the file deleted.
 async function prove({ run, agents, findings }: { run: Run; agents: Agents; findings: Finding[] }): Promise<{ proven: Finding[]; untestable: Finding[]; unreproduced: Finding[] }> {
   if (!findings.length) return { proven: [], untestable: [], unreproduced: [] };
   const cwd = run.worktree;
+  clearScaffolding({ cwd, is: isProof });
   const before = new Set(untracked({ cwd }));
   const { data } = await runAgent({
     role: agents.prove,
@@ -89,8 +90,9 @@ async function prove({ run, agents, findings }: { run: Run; agents: Agents; find
     if (!file || !command || !created.has(file) || !isProof(file) || !command.includes(basename(file)))
       return out.unreproduced.push({ ...f, dropped: `not reproduced: no usable test (${file ?? "no file"}: a new prove test file that the command names)` });
     const r = sh({ cmd: command, cwd, timeoutMs: PROOF_TIMEOUT_MS });
-    line(`  ${r.code !== 0 ? "✓ red" : "✗ green"} prove ${f.issue_identity}: ${command}`);
+    line(`  ${r.timedOut ? "✗ hung" : r.code !== 0 ? "✓ red" : "✗ green"} prove ${f.issue_identity}: ${command}`);
     if (r.code === 0) return out.unreproduced.push({ ...f, dropped: `not reproduced: ${file} passes on the reviewed code` });
+    if (r.timedOut) return out.unreproduced.push({ ...f, dropped: `not reproduced: ${file} hung past ${PROOF_TIMEOUT_MS / 60_000} min` });
     keepFiles.add(file);
     out.proven.push({ ...f, proof: { file, command } });
   });

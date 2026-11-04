@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 
-export type Run = { code: number; out: string };
+export type Run = { code: number; out: string; timedOut?: boolean };
 
 // A shell command whose exit code is the verdict (gates, setup, demo checks).
 export function sh({ cmd, cwd, timeoutMs }: { cmd: string; cwd: string; timeoutMs?: number }): Run {
   const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs });
-  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`, timedOut: r.status === null && r.signal !== null };
 }
 
 // A program that must succeed; returns trimmed stdout, throws with stderr otherwise.
@@ -46,4 +48,10 @@ export function isTest(path: string): boolean {
 // Files no commit has and .gitignore doesn't hide: what an agent just created.
 export function untracked({ cwd }: { cwd: string }): string[] {
   return git({ args: ["ls-files", "--others", "--exclude-standard"], cwd }).split("\n").filter(Boolean);
+}
+
+// Untracked scaffolding a run cut short left behind (prove or pin tests): deleted before the stage starts again,
+// or a resumed stage would keep it as if a person wrote it and commit it.
+export function clearScaffolding({ cwd, is }: { cwd: string; is: (path: string) => boolean }): void {
+  for (const f of untracked({ cwd }).filter(is)) rmSync(join(cwd, f), { force: true });
 }
