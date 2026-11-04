@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 export type Run = { code: number; out: string };
 
 // A shell command whose exit code is the verdict (gates, setup, demo checks).
-export function sh({ cmd, cwd }: { cmd: string; cwd: string }): Run {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+export function sh({ cmd, cwd, timeoutMs }: { cmd: string; cwd: string; timeoutMs?: number }): Run {
+  const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs });
   return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 
@@ -37,4 +37,13 @@ export function commitAll({ cwd, message }: { cwd: string; message: string }): b
 
 export function tail({ text, lines }: { text: string; lines: number }): string {
   return text.split("\n").slice(-lines).join("\n");
+}
+
+export function isTest(path: string): boolean {
+  return /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[a-z]+$|_test\.go$/.test(path);
+}
+
+// Files no commit has and .gitignore doesn't hide: what an agent just created.
+export function untracked({ cwd }: { cwd: string }): string[] {
+  return git({ args: ["ls-files", "--others", "--exclude-standard"], cwd }).split("\n").filter(Boolean);
 }

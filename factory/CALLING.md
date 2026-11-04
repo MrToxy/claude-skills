@@ -46,7 +46,7 @@ just -f <factory>/justfile phase <input> [phase] [base] [flags…]
 | `--repo <path>` | target repo when not run from inside it | cwd | |
 
 Agents for `--agent` (one file each in `agents/`): `extract bootstrap preflight implement fix-gate fix
-simplify classify review confirm conventions verify demo pr plan`; `confirm` follows `review`'s models. Models: Claude aliases or ids (`opus`, `sonnet`, `haiku`,
+simplify-net simplify classify review prove confirm tiebreak conventions verify evidence demo pr plan`; `confirm` follows `review`'s models; prove, simplify-net, simplify and fix need a Claude model (they run write hooks). Models: Claude aliases or ids (`opus`, `sonnet`, `haiku`,
 `claude-opus-5-5`), `codex` (Codex's configured default), `codex:<model>`.
 
 GitHub account: push and PR use whatever `gh` is logged in as. For an org that needs another

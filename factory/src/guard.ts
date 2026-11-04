@@ -36,6 +36,25 @@ export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
   };
 }
 
+// A stage's own limit on top of writeGuard: Write, Edit and NotebookEdit only where `allow` says (the path relative to
+// cwd, and whether it exists yet). Bash can still write; the stage checks the result.
+export function limitWrites({ cwd, allow, why }: { cwd: string; allow: (p: { path: string; exists: boolean }) => boolean; why: string }): HookCallbackMatcher {
+  return {
+    matcher: "Write|Edit|MultiEdit|NotebookEdit",
+    hooks: [
+      async (input) => {
+        const { tool_input } = input as PreToolUseHookInput;
+        const { file_path, notebook_path } = tool_input as { file_path?: string; notebook_path?: string };
+        const target = file_path ?? notebook_path;
+        if (target === undefined) return {};
+        const file = resolve(cwd, target);
+        if (allow({ path: relative(cwd, file), exists: existsSync(file) })) return {};
+        return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } };
+      },
+    ],
+  };
+}
+
 // Every agent, Bash and Codex included: after the call, .factory/ must hold only what the script wrote. The plan's
 // decisions store is left out: another phase's run may append to it at any time.
 // The script calls `owned` after each write it makes while an agent may be running.

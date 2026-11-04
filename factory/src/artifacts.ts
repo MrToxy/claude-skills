@@ -61,9 +61,9 @@ export const GatesRun = z.object({ green: z.array(z.enum(CHECKS)), fixes: z.numb
 export const Change = z.object({ before: z.string(), after: z.string() });
 export type Change = z.infer<typeof Change>;
 
-// fix-<round>.json: also how many findings were dropped because they would undo a recorded decision.
-export const Fixed = Change.extend({ dropped: z.number().default(0) }); // default: fix-N.json from before decisions
-export type Fixed = z.infer<typeof Fixed>;
+// simplify.json: also what the code checks undid, and why (an unplanned file, lines added, a pin test gone red).
+export const Simplified = Change.extend({ undone: z.array(z.string()).default([]) });
+export type Simplified = z.infer<typeof Simplified>;
 
 // classify.json
 export const Classification = z.object({
@@ -84,8 +84,17 @@ export const finding = z.object({
   rationale: z.string(),
   fix: z.string().nullable(),
 });
-export const Finding = finding.extend({ by: z.array(z.string()) });
+export const Finding = finding.extend({
+  by: z.array(z.string()),
+  proof: z.object({ file: z.string(), command: z.string() }).optional().describe("A new test red on the reviewed code; the fix must turn it green"),
+  dropped: z.string().optional().describe("Why it was not fixed: not reproduced, untestable below must-fix, or rejected"),
+});
 export type Finding = z.infer<typeof Finding>;
+
+// fix-<round>.json: also how many findings were dropped because they would undo a recorded decision, and the
+// proven findings whose test is still red after the fix (the test is removed; the finding goes to the PR).
+export const Fixed = Change.extend({ dropped: z.number().default(0), unresolved: z.array(Finding).default([]) }); // defaults: older fix-N.json
+export type Fixed = z.infer<typeof Fixed>;
 
 // review-<round>.json: what goes to fix, what a second model rejected, which criteria are unmet.
 export const Review = z.object({

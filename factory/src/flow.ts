@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Agents, Stage } from "./agents.ts";
 import {
-  Change, Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review,
+  Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review, Simplified,
   type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult,
 } from "./artifacts.ts";
 import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
@@ -13,7 +13,7 @@ import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound, verifyDone } from "./review.ts";
-import { commitAll, git, head } from "./shell.ts";
+import { commitAll, git, head, isTest } from "./shell.ts";
 import { answer, readDecisions, readDesign, stage, type Checked, type Run } from "./state.ts";
 
 // The factory's flow: one phase of a plan, from a fresh worktree to a PR. Each call below is one stage.
@@ -32,10 +32,10 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "preflight", agents: ["preflight"], artifact: "preflight.json" },
   { stage: "implement", agents: ["implement"], artifact: "implement.json" },
   { stage: "gates.implement", agents: ["fix-gate"], artifact: "gates.implement.json" },
-  { stage: "simplify", agents: ["simplify"], artifact: "simplify.json" },
+  { stage: "simplify", agents: ["simplify-net", "simplify"], artifact: "simplify.json" },
   { stage: "gates.simplify", agents: ["fix-gate"], artifact: "gates.simplify.json" },
   { stage: "classify", agents: ["classify"], artifact: "classify.json" },
-  { stage: "review", agents: ["review", "confirm", "tiebreak", "conventions", "verify"], artifact: "review-<round>.json" },
+  { stage: "review", agents: ["review", "prove", "confirm", "tiebreak", "conventions", "verify"], artifact: "review-<round>.json" },
   { stage: "fix", agents: ["fix", "tiebreak"], artifact: "fix-<round>.json" },
   { stage: "gates.fix", agents: ["fix-gate"], artifact: "gates.fix-<round>.json" },
   { stage: "evidence", agents: ["evidence"], artifact: "evidence-<round>.json" },
@@ -145,15 +145,15 @@ function gates({ run, agents, commands, after, round }: Ctx & { commands: Projec
   });
 }
 
-// /simplify on the phase's diff. → simplify.json
-function simplify({ run, agents, start }: Ctx & { start: string }): Promise<Change> {
+// Planned simplifications, each pinned by a test first; anything the checks undo is listed. → simplify.json
+function simplify({ run, agents, start }: Ctx & { start: string }): Promise<Simplified> {
   return stage({
-    run, name: "simplify", schema: Change,
+    run, name: "simplify", schema: Simplified,
     fn: async () => {
       const before = head({ cwd: run.worktree });
-      await simplifyChange({ run, agents, start });
+      const undone = await simplifyChange({ run, agents, start });
       commitAll({ cwd: run.worktree, message: "refactor: simplify" });
-      return { before, after: head({ cwd: run.worktree }) };
+      return { before, after: head({ cwd: run.worktree }), undone };
     },
     checks: ({ before, after }) => {
       const deleted = git({ args: ["diff", "--name-only", "--diff-filter=D", before, after], cwd: run.worktree }).split("\n").filter(isTest);
@@ -175,13 +175,21 @@ function classifyRisk({ run, agents, start }: Ctx & { start: string }): Promise<
   });
 }
 
-// Review → fix → gates until nothing is left or the round cap; what is left goes to the PR as unresolved.
+// Review → fix → gates until nothing is left or the round cap; what is left goes to the PR as unresolved, with
+// every proven finding whose proof a fix left red.
 async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<{ review: ReviewResult; round: number }> {
   let from = start;
+  const open: ReviewResult["toFix"] = [];
   for (let round = 1; ; round++) {
     const found = await review({ run, agents, risk, from, start, round });
-    if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) return { review: found, round };
-    from = (await fix({ run, agents, review: found, from, round })).before;
+    if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) {
+      // Out of rounds: the last round's proofs never reach a fix, so they don't stay in the worktree.
+      for (const f of found.toFix) if (f.proof) rmSync(join(run.worktree, f.proof.file), { force: true });
+      return { review: { ...found, toFix: [...found.toFix, ...open] }, round };
+    }
+    const fixed = await fix({ run, agents, review: found, from, round });
+    open.push(...fixed.unresolved);
+    from = fixed.before;
     await gates({ run, agents, commands, after: "fix", round });
   }
 }
@@ -204,11 +212,13 @@ function fix({ run, agents, review: found, from, round }: Ctx & { review: Review
     run, name: "fix", round, schema: Fixed,
     fn: async () => {
       const before = head({ cwd: run.worktree });
-      const { dropped } = await fixFindings({ run, agents, review: found, from });
+      const { dropped, unresolved } = await fixFindings({ run, agents, review: found, from });
       commitAll({ cwd: run.worktree, message: `fix: review round ${round}` });
-      return { before, after: head({ cwd: run.worktree }), dropped };
+      return { before, after: head({ cwd: run.worktree }), dropped, unresolved };
     },
-    checks: ({ before, after, dropped }) => [{ check: "fix changed code", ok: before !== after || dropped > 0, note: `${before.slice(0, 7)}..${after.slice(0, 7)}${dropped ? `, ${dropped} dropped for a recorded decision` : ""}` }],
+    checks: ({ before, after, dropped, unresolved }) => [
+      { check: "fix changed code", ok: before !== after || dropped > 0 || unresolved.length > 0, note: `${before.slice(0, 7)}..${after.slice(0, 7)}${dropped ? `, ${dropped} dropped for a recorded decision` : ""}${unresolved.length ? `, proof still red: ${unresolved.map((f) => f.issue_identity).join(", ")}` : ""}` },
+    ],
   });
 }
 
@@ -282,10 +292,6 @@ function cleanWorktree(run: Run): Checked {
 
 function changed({ run, from, to }: { run: Run; from: string; to: string }): string[] {
   return git({ args: ["diff", "--name-only", from, to], cwd: run.worktree }).split("\n").filter(Boolean);
-}
-
-function isTest(path: string): boolean {
-  return /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[a-z]+$|_test\.go$/.test(path);
 }
 
 function loadRules({ run, rev }: { run: Run; rev: string }): Rule[] {

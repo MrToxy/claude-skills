@@ -1,18 +1,22 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join, normalize } from "node:path";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
 import { finding, type Evidence, type Finding, type Review, type Unmet } from "./artifacts.ts";
 import { semanticRules } from "./conventions.ts";
+import { limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
-import { git } from "./shell.ts";
+import { git, isTest, sh, tail, untracked } from "./shell.ts";
 import { decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
+// A reviewer told to find problems also finds ones that aren't there, and a second model shares that bias, so a
+// review finding is fixed only when a new test shows it failing. One no test can show goes on only as must-fix,
+// past a second model; below must-fix it is dropped, with why, in review-<n>.json. Convention findings cite a rule: fix.
 export async function reviewRound({ run, agents, risk, from, start }: { run: Run; agents: Agents; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
   const reviewers = risk === "HIGH" ? agents.review.models : agents.review.models.slice(0, 1);
   const delta = git({ args: ["diff", from, "HEAD"], cwd: run.worktree });
@@ -22,14 +26,76 @@ export async function reviewRound({ run, agents, risk, from, start }: { run: Run
     verify({ run, agents, start }),
   ]);
   const { agreed, single } = group(reviews);
-  // Confirmers are every review model, even on LOW risk where one reviewed: no single model's finding reaches fix unchecked.
-  // One no other model confirmed goes to tiebreak; it is dropped only when tiebreak rejects it too.
-  const { confirmed, rejected } = await crossCheck({ run, agents, findings: single, diff: delta });
-  const upheld = await tiebreak({ run, agents, findings: rejected, diff: delta });
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
-  const toFix = [...agreed, ...confirmed, ...upheld, ...conventions].filter(keep);
-  const kept = new Set([...confirmed, ...upheld].map(key));
-  return { toFix, dropped: single.filter((f) => !kept.has(key(f))), unmet };
+  const { proven, untestable, unreproduced } = await prove({ run, agents, findings: [...agreed, ...single].filter(keep) });
+  const serious = untestable.filter((f) => f.severity === "must-fix");
+  // Confirmers are every review model, even on LOW risk where one reviewed. One no other model confirmed goes to
+  // tiebreak; it is dropped only when tiebreak rejects it too.
+  const { confirmed, rejected } = await crossCheck({ run, agents, findings: serious.filter((f) => f.by.length === 1), diff: delta });
+  const upheld = await tiebreak({ run, agents, findings: rejected, diff: delta });
+  const kept = new Set(upheld.map(key));
+  return {
+    toFix: [...proven, ...serious.filter((f) => f.by.length > 1), ...confirmed, ...upheld, ...conventions].map(({ dropped: _, ...f }) => f),
+    dropped: [
+      ...unreproduced,
+      ...untestable.filter((f) => f.severity !== "must-fix").map((f) => ({ ...f, dropped: `untestable, ${f.severity}: ${f.dropped}` })),
+      ...rejected.filter((f) => !kept.has(key(f))).map(({ rejected: why, ...f }) => ({ ...f, dropped: `untestable, rejected: ${why}` })),
+    ],
+    unmet,
+  };
+}
+
+const proofs = z.object({
+  proofs: z.array(z.object({
+    index: z.number(),
+    outcome: z.enum(["proof", "untestable", "not-reproduced"]),
+    file: z.string().nullable().describe("proof: the new test file, from the repository root"),
+    command: z.string().nullable().describe("proof: runs only that file, from the repository root"),
+    why: z.string().describe("untestable or not-reproduced: why; proof: what the failure shows"),
+  })),
+});
+
+const PROOF_TIMEOUT_MS = 5 * 60_000;
+const isProof = (path: string) => isTest(path) && basename(path).includes("prove");
+
+// The prove agent writes a test per finding; the script runs each on the reviewed code and believes only the exit
+// code: red → proven, the test stays for the fix; green, or no usable test → dropped, the file deleted.
+async function prove({ run, agents, findings }: { run: Run; agents: Agents; findings: Finding[] }): Promise<{ proven: Finding[]; untestable: Finding[]; unreproduced: Finding[] }> {
+  if (!findings.length) return { proven: [], untestable: [], unreproduced: [] };
+  const cwd = run.worktree;
+  const before = new Set(untracked({ cwd }));
+  const { data } = await runAgent({
+    role: agents.prove,
+    label: "prove",
+    cwd,
+    schema: proofs,
+    hooks: { PreToolUse: [limitWrites({ cwd, allow: ({ path, exists }) => !exists && isProof(path), why: "prove only creates new test files with `prove` in the name" })] },
+    vars: {
+      decisions: decisionsText({ run }),
+      findings: findings.map((f, i) => `[${i}] ${f.file}:${f.line} (${f.severity}) ${f.issue_identity}: ${f.rationale}`).join("\n"),
+    },
+  });
+  git({ args: ["checkout", "--", "."], cwd }); // Bash can edit what the hook can't see: product code and existing tests stay as reviewed
+  const created = new Set(untracked({ cwd }).filter((f) => !before.has(f)));
+  const out = { proven: [] as Finding[], untestable: [] as Finding[], unreproduced: [] as Finding[] };
+  const keepFiles = new Set<string>();
+  findings.forEach((f, i) => {
+    const p = data.proofs.find((x) => x.index === i);
+    if (!p) return out.untestable.push({ ...f, dropped: "prove returned nothing for it" });
+    if (p.outcome === "untestable") return out.untestable.push({ ...f, dropped: p.why });
+    if (p.outcome === "not-reproduced") return out.unreproduced.push({ ...f, dropped: `not reproduced: ${p.why}` });
+    const file = p.file && normalize(p.file);
+    const { command } = p;
+    if (!file || !command || !created.has(file) || !isProof(file) || !command.includes(basename(file)))
+      return out.unreproduced.push({ ...f, dropped: `not reproduced: no usable test (${file ?? "no file"}: a new prove test file that the command names)` });
+    const r = sh({ cmd: command, cwd, timeoutMs: PROOF_TIMEOUT_MS });
+    line(`  ${r.code !== 0 ? "✓ red" : "✗ green"} prove ${f.issue_identity}: ${command}`);
+    if (r.code === 0) return out.unreproduced.push({ ...f, dropped: `not reproduced: ${file} passes on the reviewed code` });
+    keepFiles.add(file);
+    out.proven.push({ ...f, proof: { file, command } });
+  });
+  for (const file of created) if (!keepFiles.has(file)) rmSync(join(cwd, file), { force: true });
+  return out;
 }
 
 const key = (f: Finding) => `${f.file}|${f.line}|${f.issue_identity}`;
@@ -214,25 +280,28 @@ async function verify({ run, agents, start, evidence = "Not captured yet: judge 
 
 // One fix agent for everything this round surfaced. A finding that would undo a recorded decision is skipped and
 // reported: against one of mine it is dropped; against an agent's, tiebreak settles it, and an upheld finding
-// supersedes the decision and goes to a second fix call. Returns how many findings were dropped that way.
-export async function fixFindings({ run, agents, review: r, from }: { run: Run; agents: Agents; review: Review; from: string }): Promise<{ dropped: number }> {
+// supersedes the decision and goes to a second fix call. Then every proof must pass: one still red is removed and its
+// finding returned as unresolved. Returns how many findings were dropped for a decision, and the unresolved.
+export async function fixFindings({ run, agents, review: r, from }: { run: Run; agents: Agents; review: Review; from: string }): Promise<{ dropped: number; unresolved: Finding[] }> {
+  const proofs = new Map(r.toFix.flatMap((f) => (f.proof ? [[f.proof.file, readFileSync(join(run.worktree, f.proof.file), "utf8")] as const] : [])));
   const conflicts: Conflict[] = [];
-  await callFix({ run, agents, findings: r.toFix, unmet: r.unmet, conflicts });
+  await callFix({ run, agents, findings: r.toFix, unmet: r.unmet, conflicts, proofs: new Set(proofs.keys()) });
   const all = readDecisions(run);
   const disputed: (Disputed & { decision: Recorded; why: string })[] = [];
   const unrecorded: Finding[] = [];
-  let dropped = 0;
+  const skipped = new Set<string>();
   for (const c of conflicts) {
     const f = r.toFix[c.finding];
     const decision = all.find((d) => d.id === c.decision);
     if (!f) continue;
     if (!decision) unrecorded.push(f);
-    else if (decision.by === "me") dropped++;
+    else if (decision.by === "me") skipped.add(key(f));
     else disputed.push({ ...f, decision, why: c.why, rejected: `recorded decision ${decision.id} (by ${decision.by}): ${decision.question} → ${decision.answer}${decision.why ? ` — ${decision.why}` : ""}; fix: ${c.why}` });
   }
   const diff = git({ args: ["diff", from], cwd: run.worktree });
   const upheld = await tiebreak({ run, agents, findings: disputed, diff, label: "tiebreak:decisions" });
-  dropped += disputed.length - upheld.length;
+  const held = new Set(upheld.map(key));
+  for (const d of disputed) if (!held.has(key(d))) skipped.add(key(d));
   for (const f of upheld) {
     const d = disputed.find((x) => key(x) === key(f));
     if (!d) continue;
@@ -242,14 +311,36 @@ export async function fixFindings({ run, agents, review: r, from }: { run: Run; 
     });
   }
   const again = [...upheld, ...unrecorded];
-  if (again.length) await callFix({ run, agents, findings: again, unmet: [] });
-  return { dropped };
+  if (again.length) await callFix({ run, agents, findings: again, unmet: [], proofs: new Set(proofs.keys()) });
+  return { dropped: skipped.size, unresolved: settleProofs({ run, findings: r.toFix, proofs, skipped }) };
 }
 
-// conflicts given: fix may report findings it skipped; without, it applies every one.
-async function callFix({ run, agents, findings, unmet, conflicts }: { run: Run; agents: Agents; findings: Finding[]; unmet: Unmet[]; conflicts?: Conflict[] }): Promise<void> {
+// The fix may not loosen a proof, so each is put back as prove wrote it, then run. A finding skipped for a decision
+// keeps nothing; a proof still red is removed and its finding returned.
+function settleProofs({ run, findings, proofs, skipped }: { run: Run; findings: Finding[]; proofs: Map<string, string>; skipped: Set<string> }): Finding[] {
+  const unresolved: Finding[] = [];
+  for (const f of findings) {
+    if (!f.proof) continue;
+    const file = join(run.worktree, f.proof.file);
+    if (skipped.has(key(f))) {
+      rmSync(file, { force: true });
+      continue;
+    }
+    writeFileSync(file, proofs.get(f.proof.file) ?? "");
+    const r = sh({ cmd: f.proof.command, cwd: run.worktree, timeoutMs: PROOF_TIMEOUT_MS });
+    line(`  ${r.code === 0 ? "✓ green" : "✗ still red"} proof ${f.issue_identity}`);
+    if (r.code === 0) continue;
+    rmSync(file, { force: true });
+    unresolved.push({ ...f, dropped: `proof still red after the fix:\n${tail({ text: r.out, lines: 10 })}` });
+  }
+  return unresolved;
+}
+
+// conflicts given: fix may report findings it skipped; without, it applies every one. A proof is the finding's spec:
+// fix can't write to it.
+async function callFix({ run, agents, findings, unmet, conflicts, proofs }: { run: Run; agents: Agents; findings: Finding[]; unmet: Unmet[]; conflicts?: Conflict[]; proofs: Set<string> }): Promise<void> {
   const items = [
-    ...findings.map((f, i) => `- [${i}] ${f.file}:${f.line} [${f.severity}, ${f.by.join("+")}] ${f.issue_identity}: ${f.rationale}${f.fix ? `\n  fix: ${f.fix}` : ""}`),
+    ...findings.map((f, i) => `- [${i}] ${f.file}:${f.line} [${f.severity}, ${f.by.join("+")}] ${f.issue_identity}: ${f.rationale}${f.fix ? `\n  fix: ${f.fix}` : ""}${f.proof ? `\n  proof (red now, must pass after your fix; don't change it): \`${f.proof.command}\`` : ""}`),
     ...unmet.map((u) => `- acceptance criterion not met: ${u.criterion}\n  verifier: ${u.evidence}`),
   ];
   await runAgent({
@@ -257,6 +348,7 @@ async function callFix({ run, agents, findings, unmet, conflicts }: { run: Run; 
     label: conflicts ? "fix" : "fix:upheld",
     cwd: run.worktree,
     mcpServers: runTools({ run, by: "fix", conflicts }),
+    hooks: { PreToolUse: [limitWrites({ cwd: run.worktree, allow: ({ path }) => !proofs.has(path), why: "A proof test is the finding's spec: make it pass by fixing the code." })] },
     vars: { phase: phaseText(readPhase(run)), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
   });
 }
