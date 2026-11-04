@@ -7,28 +7,55 @@ import { CHECKS, type Check, type Commands } from "./artifacts.ts";
 import { newViolations, violationsText } from "./conventions.ts";
 import { commitAll, head, tail, type Run as RunResult } from "./shell.ts";
 import { busy, line } from "./ledger.ts";
-import { approve, record, type Run } from "./state.ts";
+import { owned } from "./guard.ts";
+import { answer, approve, record, type Run } from "./state.ts";
 
 // The gate contract: the script only ever calls these recipes, and only their exit codes count.
 // REQUIRED must exist (drafted when missing); format and build run only when the repo defines them.
 const REQUIRED = ["setup", "typecheck", "lint", "test"] as const;
 
 // Finds or drafts the recipes, runs setup, and records which checks were green before any change.
-// A check already red at the base is reported, not required: the phase can't be blamed for it.
+// A drafted recipe red on untouched code is presumed wrong: the bootstrap agent gets its output and fixes it, twice
+// at most. typecheck, lint or test still red at the base goes to me: run without it, or stop. Other checks red at
+// the base are reported, not required: the phase can't be blamed for them.
 export async function prepareGates({ run, agents }: { run: Run; agents: Agents }): Promise<Commands> {
-  const justfile = await resolveJustfile({ run, agents });
+  const existing = ["justfile", "Justfile", ".justfile"].map((f) => join(run.worktree, f)).find((f) => existsSync(f));
+  const missing = existing ? REQUIRED.filter((recipe) => !hasRecipe({ cwd: run.worktree, justfile: existing, recipe })) : [...REQUIRED];
+  const draft = missing.length ? await draftRecipes({ run, agents, existing, missing }) : null;
+  const justfile = draft ? join(run.dir, "justfile") : existing!;
   line("  … just setup");
   const setup = await just({ run, justfile, recipe: "setup" });
   if (setup.code !== 0) throw new Error(`just setup failed (exit ${setup.code}):\n${tail({ text: setup.out, lines: 40 })}`);
-  const present = CHECKS.filter((check) => hasRecipe({ cwd: run.worktree, justfile, recipe: check }));
-  const baselineRed: Check[] = [];
-  for (const check of present) {
-    line(`  … just ${check} (baseline)`);
-    const { code } = await just({ run, justfile, recipe: check });
-    line(`  ${code === 0 ? "✓" : "✗"} just ${check} (baseline)`);
-    if (code !== 0) baselineRed.push(check);
+  let red = await baseline({ run, justfile, checks: CHECKS.filter((check) => hasRecipe({ cwd: run.worktree, justfile, recipe: check })) });
+  for (let attempt = 1; draft && red.length && attempt <= 2; attempt++) {
+    await draftRecipes({ run, agents, existing, missing, red });
+    red = await baseline({ run, justfile, checks: red.map((r) => r.check).filter((check) => hasRecipe({ cwd: run.worktree, justfile, recipe: check })) });
   }
-  return { justfile, required: present.filter((c) => !baselineRed.includes(c)), baselineRed };
+  for (const r of red.filter((r) => (REQUIRED as readonly string[]).includes(r.check))) await allowRed({ run, ...r });
+  const used = draft ? await adopt({ run, existing, notes: draft.notes }) : justfile;
+  const present = CHECKS.filter((check) => hasRecipe({ cwd: run.worktree, justfile: used, recipe: check }));
+  const baselineRed = red.map((r) => r.check);
+  return { justfile: used, required: present.filter((c) => !baselineRed.includes(c)), baselineRed };
+}
+
+async function baseline({ run, justfile, checks }: { run: Run; justfile: string; checks: Check[] }): Promise<{ check: Check; out: string }[]> {
+  const red: { check: Check; out: string }[] = [];
+  for (const check of checks) {
+    line(`  … just ${check} (baseline)`);
+    const { code, out } = await just({ run, justfile, recipe: check });
+    line(`  ${code === 0 ? "✓" : "✗"} just ${check} (baseline)`);
+    if (code !== 0) red.push({ check, out });
+  }
+  return red;
+}
+
+// A required check red before any change: I decide whether the phase runs without it. --yes stops.
+async function allowRed({ run, check, out }: { run: Run; check: Check; out: string }): Promise<void> {
+  const { answer: reply } = await answer({
+    run,
+    question: { question: `\`just ${check}\` is red on the base, before any change. Run this phase without it? (yes, or enter to stop)`, checked: [tail({ text: out, lines: 15 })], default: "stop the run", blocking: true },
+  });
+  if (!/^y(es)?\b/i.test(reply.trim())) throw new Error(`just ${check} is red on the base; stopped:\n${tail({ text: out, lines: 40 })}`);
 }
 
 // Runs the required checks; on the first red one a fix agent gets the output tail. Exit code decides.
@@ -95,13 +122,12 @@ export function hasRecipe({ cwd, justfile, recipe }: { cwd: string; justfile: st
 
 const drafted = z.object({ justfile: z.string().describe("A complete justfile: setup, typecheck, lint, test, plus format and build when the repo has them"), notes: z.string() });
 
-// The repo's justfile when it has the required recipes. Otherwise an agent drafts them from the repo's own
-// tools; approved → committed to the repo, not approved (or --yes) → used for this run from .factory/.
-async function resolveJustfile({ run, agents }: { run: Run; agents: Agents }): Promise<string> {
-  const existing = ["justfile", "Justfile", ".justfile"].map((f) => join(run.worktree, f)).find((f) => existsSync(f));
-  const missing = existing ? REQUIRED.filter((recipe) => !hasRecipe({ cwd: run.worktree, justfile: existing, recipe })) : [...REQUIRED];
-  if (existing && missing.length === 0) return existing;
-
+// An agent drafts the missing recipes from the repo's own tools into .factory/justfile. `red`: the recipes of its
+// last draft that failed on the untouched base, with their output, to fix.
+async function draftRecipes({ run, agents, existing, missing, red = [] }: {
+  run: Run; agents: Agents; existing?: string; missing: string[]; red?: { check: Check; out: string }[];
+}): Promise<{ notes: string }> {
+  const proposal = join(run.dir, "justfile");
   const { data } = await runAgent({
     role: agents.bootstrap,
     label: "bootstrap",
@@ -110,18 +136,29 @@ async function resolveJustfile({ run, agents }: { run: Run; agents: Agents }): P
     vars: {
       missing: missing.join(", "),
       existing: existing ? `Keep the existing recipes verbatim:\n\`\`\`\n${readFileSync(existing, "utf8")}\n\`\`\`` : "",
+      red: red.length
+        ? `Your last draft:\n\`\`\`\n${readFileSync(proposal, "utf8")}\n\`\`\`\nThese recipes failed on the untouched base, so the recipe is wrong, not the code. Fix them (check each command's flags against the tool):\n${red.map((r) => `just ${r.check}:\n${tail({ text: r.out, lines: 30 })}`).join("\n\n")}`
+        : "",
     },
   });
-  const proposal = join(run.dir, "justfile");
   writeFileSync(proposal, data.justfile);
+  owned({ file: proposal });
+  return { notes: data.notes };
+}
+
+// Drafted recipes, checked on the base: approved → committed to the repo, not approved (or --yes) → used for
+// this run from .factory/.
+async function adopt({ run, existing, notes }: { run: Run; existing?: string; notes: string }): Promise<string> {
+  const proposal = join(run.dir, "justfile");
   const target = existing ?? join(run.worktree, "justfile");
-  const ok = await approve({ run, title: `Gate recipes for ${target}`, body: `${data.justfile}\n${data.notes}` });
+  const text = readFileSync(proposal, "utf8");
+  const ok = await approve({ run, title: `Gate recipes for ${target}`, body: `${text}\n${notes}` });
   record({
     run,
     decision: { question: "Add gate recipes to the repo justfile?", checked: ["lockfile", "Makefile", "justfile", "package.json"], default: "use them for this run only", blocking: true, answer: ok ? "approved, committed" : "not applied; used from .factory/justfile", by: run.yes ? "auto" : "me" },
   });
   if (!ok) return proposal;
-  writeFileSync(target, data.justfile);
+  writeFileSync(target, text);
   commitAll({ cwd: run.worktree, message: "chore: add factory gate recipes" });
   return target;
 }

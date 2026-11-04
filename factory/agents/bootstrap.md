@@ -9,3 +9,4 @@ Also add format (check only, never writes: e.g. `prettier --check .`, `biome for
 Read the lockfile, package.json scripts, Makefile, existing justfile, CI config and CLAUDE.md/AGENTS.md. Each recipe wraps the repo's own command (e.g. `make test`, `pnpm lint`); never invent tooling.
 {{existing}}
 test = the fast unit suite a developer runs before pushing; no deploys, no external services unless the repo's own test command starts them.
+{{red}}
