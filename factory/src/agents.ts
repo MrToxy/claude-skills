@@ -43,8 +43,22 @@ export type AgentResult<T> = { text: string; data: T; sessionId: string | null }
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null; tools: number };
 type Ran = { text: string; data: unknown; sessionId: string | null; usage: Usage };
 
+// The run's token budget (every token an agent call processed, cache reads included), checked by the script before
+// each agent call: once spent reaches the limit, `raise` returns a higher one or throws to stop the run.
+type Budget = { limit: number; spent: number; raise: (b: { limit: number; spent: number }) => Promise<number> };
+let budget: Budget = { limit: Infinity, spent: 0, raise: async ({ limit }) => limit };
+
+export function setBudget(b: Budget): void {
+  budget = b;
+}
+
+export function tokens(u: Usage): number {
+  return u.input + u.output + u.cacheRead + u.cacheWrite;
+}
+
 // Runs one stage agent on Claude (Agent SDK) or Codex (`codex exec`), chosen by the spec's model.
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
+  while (budget.spent >= budget.limit) budget.limit = await budget.raise(budget);
   const spec = call.spec ?? call.role.models[0];
   const prompt = render({ role: call.role, vars: call.vars ?? {} });
   const before = snapshot({ cwd: call.cwd });
@@ -69,6 +83,7 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
     event({ ...summary, status: "failed", ms: Date.now() - t0, error: String(error).slice(0, 500) });
     throw error;
   }
+  budget.spent += tokens(result.usage);
   event({ ...summary, status: "done", ms: Date.now() - t0, usage: result.usage });
   trace(id, { type: "end", text: result.text, usage: result.usage });
   checkWrites({ cwd: call.cwd, before, label: call.label });

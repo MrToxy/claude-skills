@@ -42,6 +42,7 @@ just -f <factory>/justfile phase <input> [phase] [base] [flags…]
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied | off | |
 | `--no-pr` | everything except push + PR | off | |
 | `--agent <agent>=model:effort` | per-run model override, repeatable; comma list for multi-model agents | `agents/*.md` | `--agent implement=opus:max --agent review=opus:high,codex:high` |
+| `--budget <tokens>` | run token budget (cache reads included), checked before each agent call; reached → asks for more, `--yes` stops the run; `just resume <worktree> --budget <higher>` continues | none | `60M`, `500k` |
 | `--max-rounds N` | cap on review/fix rounds, ≥ 1; round 2+ only when the fix strayed outside the findings' files | `3` | |
 | `--repo <path>` | target repo when not run from inside it | cwd | |
 

@@ -37,6 +37,7 @@ risk rules): [`SETUP.md`](SETUP.md).
 | `--agent <agent>=model:effort` | per-run model override of `agents/<agent>.md`, repeatable; arrays: `review=opus:high,codex:high` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied |
 | `--no-pr` | everything except push + PR |
+| `--budget 60M` | token budget for the run (all agent calls, cache reads included), checked before each call; reached → asks how many more, `--yes` stops. Resume with a higher one: `just resume <worktree> --budget 80M`. Default: none |
 | `--max-rounds N` | cap on review/fix rounds (default 3); a round after the first runs only when the fix strayed outside the findings' files |
 
 A run prints each stage (`▶ implement`, `✓ just test`, tool calls, Claude session ids) and

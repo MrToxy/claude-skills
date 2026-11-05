@@ -43,6 +43,7 @@ export type RunOptions = {
   branch: string;
   base: string;
   maxRounds: number;
+  budget?: number; // tokens across every agent call; none = no limit
   noPr: boolean;
   yes: boolean;
   agent: string[];
@@ -65,8 +66,9 @@ export function createRun(options: RunOptions): Run {
 }
 
 // A run already on disk, picked up again by `resume`.
-export function openRun({ worktree }: { worktree: string }): Run {
-  return openDir(JSON.parse(readFileSync(join(worktree, ".factory", "run.json"), "utf8")) as RunOptions);
+// `change` is what the resume command line sets anew (a raised budget).
+export function openRun({ worktree, change = {} }: { worktree: string; change?: Partial<RunOptions> }): Run {
+  return openDir({ ...(JSON.parse(readFileSync(join(worktree, ".factory", "run.json"), "utf8")) as RunOptions), ...change });
 }
 
 // The decisions every phase of a plan file shares: <repo>/.factory/plans/<name>-<hash of its path>/, never
