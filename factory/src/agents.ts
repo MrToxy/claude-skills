@@ -128,7 +128,14 @@ type Resolved<T> = AgentCall<T> & { spec: AgentSpec; prompt: string; traceId: st
 async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
   // Every turn resends the whole context, so a session that grows to the model's window (about 1M) pays for it on each
   // call; compacting at CONTEXT_WINDOW caps that. 100k is the floor Claude Code accepts.
-  const env: Record<string, string | undefined> = { ...process.env, MCP_TOOL_TIMEOUT: "86400000", CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(CONTEXT_WINDOW) };
+  // No MCP server but the factory's own: the operator's (plugins, claude.ai connectors) put ~65k tokens of tool
+  // definitions into every turn of every agent, and none of them needs one.
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    MCP_TOOL_TIMEOUT: "86400000",
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(CONTEXT_WINDOW),
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+  };
   delete env.ANTHROPIC_API_KEY;
   const { skills, definition, tools } = call.role;
   const builtIn = tools?.filter((t) => !t.startsWith("mcp__"));
@@ -157,7 +164,8 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
         skills,
         ...(definition ? agentSession(definition) : { settingSources: ["user", "project"] as SettingSource[] }),
         hooks: call.hooks,
-        mcpServers: call.mcpServers,
+        mcpServers: call.mcpServers ?? {},
+        strictMcpConfig: true,
         // `tools` limits the built-ins only; an MCP tool is reachable when allowed. Skills need the Skill tool.
         allowedTools: tools?.filter((t) => t.startsWith("mcp__")),
         ...(builtIn && !definition ? { tools: skills ? [...builtIn, "Skill"] : builtIn } : {}),
