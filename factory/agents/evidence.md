@@ -11,7 +11,10 @@ Capture the evidence this phase's design note asks for: one item per acceptance 
 
 - test: run the named tests with the repo's test runner; save the output to .factory/evidence/<n>-test.txt.
 - log: run what the note says; save the log to .factory/evidence/<n>-log.txt.
-- screenshot / video: start the app the way the repo's README or justfile does, bring the page to the state the note names, and capture it with the agent-browser CLI (`screenshot <file>`, or `record start <file>` then `record stop`) as .factory/evidence/<n>-screenshot.png or <n>-video.webm. Stop every server and browser you started.
+- screenshot / video: use the running app (local harness below), else start it the way the repo's README or justfile does; bring the page to the state the note names, and capture it with the agent-browser CLI (`screenshot <file>`, or `record start <file>` then `record stop`) as .factory/evidence/<n>-screenshot.png or <n>-video.webm. Stop every server and browser you started.
+
+Local harness:
+{{harness}}
 
 Write files only under .factory/evidence/. Do not change product code, tests or config.
 Evidence that shows a criterion failing is still evidence: save it and say so in the excerpt.

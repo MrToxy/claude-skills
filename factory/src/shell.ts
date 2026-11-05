@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { basename, join } from "node:path";
+import { busy } from "./ledger.ts";
 
 export type Run = { code: number; out: string; timedOut?: boolean };
 
@@ -8,6 +9,32 @@ export type Run = { code: number; out: string; timedOut?: boolean };
 export function sh({ cmd, cwd, timeoutMs }: { cmd: string; cwd: string; timeoutMs?: number }): Run {
   const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs });
   return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`, timedOut: r.status === null && r.signal !== null };
+}
+
+// Async so the ledger's spinner keeps ticking through a long command; every chunk of output is a sign of life.
+// Done when the process exits: a server it left in the background may hold its output open forever, so that gets
+// DRAIN_MS to flush, then is let go.
+const DRAIN_MS = 2000;
+export function live({ file, args, cwd, detail }: { file: string; args: string[]; cwd: string; detail: string }): Promise<Run> {
+  busy({ detail });
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const take = (chunk: Buffer) => {
+      out += chunk.toString();
+      busy({ detail });
+    };
+    child.stdout.on("data", take);
+    child.stderr.on("data", take);
+    child.on("error", reject);
+    const done = (status: number | null) => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      resolve({ code: status ?? 1, out });
+    };
+    child.on("close", done);
+    child.on("exit", (status) => setTimeout(() => done(status), DRAIN_MS).unref());
+  });
 }
 
 // A program that must succeed; returns trimmed stdout, throws with stderr otherwise.

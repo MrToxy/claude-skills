@@ -1,12 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { runAgent, type Agents } from "./agents.ts";
 import { CHECKS, type Check, type Commands } from "./artifacts.ts";
 import { newViolations, violationsText } from "./conventions.ts";
-import { commitAll, git, head, isProof, tail, type Run as RunResult } from "./shell.ts";
-import { busy, line } from "./ledger.ts";
+import { commitAll, git, head, isProof, live, tail, type Run as RunResult } from "./shell.ts";
+import { line } from "./ledger.ts";
 import { limitWrites, owned } from "./guard.ts";
 import { answer, approve, record, type Run } from "./state.ts";
 
@@ -102,21 +102,8 @@ async function firstRed({ run, gates }: { run: Run; gates: Commands }): Promise<
   return null;
 }
 
-// Async so the ledger's spinner keeps ticking through a long recipe; every chunk of output is a sign of life.
 export function just({ run, justfile, recipe }: { run: Run; justfile: string; recipe: string }): Promise<RunResult> {
-  busy({ detail: `just ${recipe}` });
-  return new Promise((resolve, reject) => {
-    const child = spawn("just", ["--justfile", justfile, "--working-directory", ".", recipe], { cwd: run.worktree });
-    let out = "";
-    const take = (chunk: Buffer) => {
-      out += chunk.toString();
-      busy({ detail: `just ${recipe}` });
-    };
-    child.stdout.on("data", take);
-    child.stderr.on("data", take);
-    child.on("error", reject);
-    child.on("close", (status) => resolve({ code: status ?? 1, out }));
-  });
+  return live({ file: "just", args: ["--justfile", justfile, "--working-directory", ".", recipe], cwd: run.worktree, detail: `just ${recipe}` });
 }
 
 export function hasRecipe({ cwd, justfile, recipe }: { cwd: string; justfile: string; recipe: string }): boolean {

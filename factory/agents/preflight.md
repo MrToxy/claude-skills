@@ -20,6 +20,9 @@ Decisions already made in this plan (what they settle is not an open question):
    - nonGoals: what this phase deliberately leaves out, so nobody builds it.
    - acceptance: the phase's criteria verbatim; criteria drafted by the factory may be rewritten. Add what the answers made a criterion, marked "(added)". Each one observable and testable, with:
      - tests: the tests that will show it, by file and name (new or changed in this phase).
-     - evidence: what proves it to a person once built. A screenshot or video when a person sees the result in a UI; test output or a log otherwise. Say what to capture and how.
+     - evidence: what proves it to a person once built. A screenshot or video when a person sees the result in a UI; test output or a log otherwise. Say what to capture and how; the local harness below is what evidence runs against.
    - done: what done means beyond the criteria (gates green, data migrated, docs updated...).
 5. propose_design returns approved, or what the operator wants changed: revise and propose again until approved. Then return answered.
+
+Local harness (the evidence stage runs with it up):
+{{harness}}

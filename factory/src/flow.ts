@@ -10,6 +10,7 @@ import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
 import { buildDemo, captureEvidence, openPr, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
+import { withHarness } from "./harness.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound, verifyDone } from "./review.ts";
@@ -247,7 +248,7 @@ async function finalCheck({ run, agents, commands, start, round }: Ctx & { comma
 async function check({ run, agents, start, round }: Ctx & { start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence }> {
   const evidence = await stage({
     run, name: "evidence", round, schema: Evidence,
-    fn: () => captureEvidence({ run, agents, start }),
+    fn: () => withHarness({ run, fn: (up) => captureEvidence({ run, agents, start, up }) }),
     checks: ({ items }) => {
       const missing = items.filter((e) => !e.file.startsWith(".factory/evidence/") || !existsSync(join(run.worktree, e.file)) || !statSync(join(run.worktree, e.file)).size);
       const expected = readDesign(run).acceptance.length;

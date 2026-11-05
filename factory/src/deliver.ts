@@ -5,17 +5,18 @@ import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
 import { Evidence, type Classification, type Demo, type Review } from "./artifacts.ts";
 import { phaseText } from "./phase.ts";
-import { gh, git } from "./shell.ts";
+import { harnessText } from "./harness.ts";
+import { gh, git, type Run as Ran } from "./shell.ts";
 import { approve, decisionsText, designText, readDesign, readPhase, record, type Run } from "./state.ts";
 
 // The proof the design note asks for, one file per criterion under .factory/evidence/, from the final code.
-export async function captureEvidence({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Evidence> {
+export async function captureEvidence({ run, agents, start, up }: { run: Run; agents: Agents; start: string; up?: Ran }): Promise<Evidence> {
   const { data } = await runAgent({
     role: agents.evidence,
     label: "evidence",
     cwd: run.worktree,
     schema: Evidence,
-    vars: { start, design: designText(readDesign(run)) },
+    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, up }) },
   });
   return data;
 }
@@ -29,7 +30,7 @@ export async function buildDemo({ run, agents, start }: { run: Run; agents: Agen
     label: "demo",
     cwd: run.worktree,
     schema: demoPlan,
-    vars: { start, phase: phaseText(readPhase(run)) },
+    vars: { start, phase: phaseText(readPhase(run)), harness: harnessText({ run }) },
   });
   const check = await startsCleanly({ cwd: run.worktree, command: data.command });
   return { ...data, ...check };

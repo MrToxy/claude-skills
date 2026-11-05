@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
 import type { Design } from "./artifacts.ts";
+import { harnessText } from "./harness.ts";
 import { decisionsText, readPhase, record, runTools, writeJson, type Phase, type Run } from "./state.ts";
 
 const extraction = z.object({
@@ -46,7 +47,7 @@ export async function preflight({ run, agents }: { run: Run; agents: Agents }): 
     cwd: run.worktree,
     schema: preflightResult,
     mcpServers: runTools({ run, by: "preflight", preflight: out }),
-    vars: { phase: phaseText(phase), decisions: decisionsText({ run }) },
+    vars: { phase: phaseText(phase), decisions: decisionsText({ run }), harness: harnessText({ run }) },
   });
   if (!out.design) throw new Error(`preflight ended without an approved design note. Its last words:\n${text.slice(-1500)}`);
   for (const item of data.answered)

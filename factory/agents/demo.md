@@ -8,3 +8,6 @@ Put every file you create under .factory/demo/. Do not change product code, test
 The command must start without errors from the worktree root (a server may keep running). Return it and the steps to test the flow with it.
 
 {{phase}}
+
+Local harness (when there is one, the demo command builds on it, e.g. its `up` then the steps):
+{{harness}}
