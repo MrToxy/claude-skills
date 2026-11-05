@@ -40,7 +40,8 @@ export type AgentCall<T> = {
 };
 export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
 // Tokens across every model the call used; cost is the SDK's API-price estimate, null for Codex (no price reported).
-export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null; tools: number };
+// unsandboxed: Bash calls the agent ran with the sandbox turned off (dangerouslyDisableSandbox).
+export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null; tools: number; unsandboxed: number };
 type Ran = { text: string; data: unknown; sessionId: string | null; usage: Usage };
 
 // Agent calls running now, each with the function that stops it. stopAgents stops them all and fails every later
@@ -142,7 +143,7 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
   let text = "";
   let data: unknown;
   let sessionId: string | null = null;
-  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, tools: 0 };
+  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, tools: 0, unsandboxed: 0 };
   const resume = interrupted.get(call.label);
   interrupted.delete(call.label);
   const abort = new AbortController();
@@ -186,9 +187,11 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
       if (m.type === "assistant")
         for (const block of m.message.content) {
           if (block.type !== "tool_use") continue;
-          line(`  [${call.label}] ${block.name}`);
+          const unsandboxed = block.name === "Bash" && (block.input as { dangerouslyDisableSandbox?: boolean }).dangerouslyDisableSandbox === true;
+          line(`  [${call.label}] ${block.name}${unsandboxed ? " ⚠ sandbox off" : ""}`);
           usage.tools++;
-          trace(call.traceId, { type: "tool", id: block.id, name: block.name, input: block.input });
+          if (unsandboxed) usage.unsandboxed++;
+          trace(call.traceId, { type: "tool", id: block.id, name: block.name, input: block.input, unsandboxed });
         }
       if (m.type === "user" && Array.isArray(m.message.content))
         for (const block of m.message.content)
@@ -307,7 +310,7 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
     args.push("--output-schema", schemaFile);
   }
   let sessionId: string | null = null;
-  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null, tools: 0 };
+  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null, tools: 0, unsandboxed: 0 };
   const code = await new Promise<number>((resolve, reject) => {
     const child = spawn("codex", [...args, "-"], { cwd: call.cwd, stdio: ["pipe", "pipe", "inherit"], detached: true });
     child.stdin.end(call.prompt);

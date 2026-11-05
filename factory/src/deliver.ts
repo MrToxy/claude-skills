@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
 import { Evidence, type Classification, type Demo, type Review } from "./artifacts.ts";
 import { phaseText } from "./phase.ts";
-import { harnessText } from "./harness.ts";
+import { browserSession, harnessText } from "./harness.ts";
 import { gh, git, type Run as Ran } from "./shell.ts";
 import { approve, decisionsText, designText, readDesign, readPhase, record, type Run } from "./state.ts";
 
@@ -16,7 +16,7 @@ export async function captureEvidence({ run, agents, start, up }: { run: Run; ag
     label: "evidence",
     cwd: run.worktree,
     schema: Evidence,
-    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, up }) },
+    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, up }), browser: browserSession(run) },
   });
   return data;
 }

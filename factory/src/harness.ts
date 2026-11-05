@@ -11,6 +11,12 @@ function harnessDir(run: Run): string {
   return join(run.repo, ".factory", "harness");
 }
 
+// The browser session evidence uses: opened here, outside any sandbox, because Chrome can't start inside the agents'
+// Bash sandbox; an agent can only drive a session that is already running.
+export function browserSession(run: Run): string {
+  return `factory-${run.slug.slice(-14)}`;
+}
+
 // For a prompt: harness.md, and, while it is up, what `up` printed.
 export function harnessText({ run, up }: { run: Run; up?: Ran }): string {
   const md = join(harnessDir(run), "harness.md");
@@ -23,17 +29,25 @@ export function harnessText({ run, up }: { run: Run; up?: Ran }): string {
   return `A local harness for this repo, outside git, at ${harnessDir(run)}; scripts run from the worktree root:\n\n${readFileSync(md, "utf8").trim()}${state}`;
 }
 
-// Runs fn with the harness up for this worktree, then takes it down; without a harness, just fn.
+// Runs fn with what evidence needs: the browser session open, and the harness up when there is one; then closes
+// both. The browser opens even without a harness: a screenshot of a page the agent serves itself needs it too.
 export async function withHarness<T>({ run, fn }: { run: Run; fn: (up?: Ran) => Promise<T> }): Promise<T> {
+  const session = browserSession(run);
+  const opened = await live({ file: "agent-browser", args: ["--session", session, "open", "about:blank"], cwd: run.worktree, detail: "browser" }).catch((e: Error) => ({ code: 1, out: e.message }));
+  line(`  ${opened.code === 0 ? "✓" : "✗"} browser session ${session}${opened.code === 0 ? "" : `: ${tail({ text: opened.out, lines: 3 })}`}`);
   const script = join(harnessDir(run), "harness.sh");
-  if (!existsSync(script)) return fn();
-  line("  … harness up");
-  const up = await live({ file: "bash", args: [script, "up"], cwd: run.worktree, detail: "harness up" });
-  line(`  ${up.code === 0 ? "✓" : "✗"} harness up${up.code === 0 ? "" : ` (exit ${up.code})`}`);
   try {
-    return await fn(up);
+    if (!existsSync(script)) return await fn();
+    line("  … harness up");
+    const up = await live({ file: "bash", args: [script, "up"], cwd: run.worktree, detail: "harness up" });
+    line(`  ${up.code === 0 ? "✓" : "✗"} harness up${up.code === 0 ? "" : ` (exit ${up.code})`}`);
+    try {
+      return await fn(up);
+    } finally {
+      const down = await live({ file: "bash", args: [script, "down"], cwd: run.worktree, detail: "harness down" });
+      line(`  ${down.code === 0 ? "✓" : "✗"} harness down${down.code === 0 ? "" : `: ${tail({ text: down.out, lines: 5 })}`}`);
+    }
   } finally {
-    const down = await live({ file: "bash", args: [script, "down"], cwd: run.worktree, detail: "harness down" });
-    line(`  ${down.code === 0 ? "✓" : "✗"} harness down${down.code === 0 ? "" : `: ${tail({ text: down.out, lines: 5 })}`}`);
+    if (opened.code === 0) await live({ file: "agent-browser", args: ["--session", session, "close"], cwd: run.worktree, detail: "browser" });
   }
 }

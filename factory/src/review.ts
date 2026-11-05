@@ -19,7 +19,8 @@ import { decisionsText, designText, readDecisions, readDesign, readPhase, record
 // review finding is fixed only when a new test shows it failing. One no test can show goes on only as must-fix,
 // past a second model; below must-fix it is dropped, with why, in review-<n>.json. Convention findings cite a rule: fix.
 export async function reviewRound({ run, agents, commands, risk, from, start }: { run: Run; agents: Agents; commands: Commands; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
-  const reviewers = risk === "HIGH" ? agents.review.models : agents.review.models.slice(0, 1);
+  // Every review model on every change: independent reviewers, and prove filters what one of them imagines.
+  const reviewers = agents.review.models;
   const delta = git({ args: ["diff", from, "HEAD"], cwd: run.worktree });
   // Later rounds review only the fix; the criteria are judged again by verify-done at the end.
   const [reviews, conventions, unmet] = await Promise.all([

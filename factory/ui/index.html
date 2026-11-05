@@ -373,10 +373,10 @@ function agentCalls(d) {
   return [...calls.values()];
 }
 function sumUsage(calls) {
-  const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, unpriced: 0, tools: 0 };
+  const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, unpriced: 0, tools: 0, unsandboxed: 0 };
   for (const c of calls) {
     if (!c.usage) continue;
-    for (const k of ["input", "output", "cacheRead", "cacheWrite", "tools"]) t[k] += c.usage[k] ?? 0;
+    for (const k of ["input", "output", "cacheRead", "cacheWrite", "tools", "unsandboxed"]) t[k] += c.usage[k] ?? 0;
     if (c.usage.costUsd == null) t.unpriced++;
     else t.costUsd += c.usage.costUsd;
   }
@@ -823,7 +823,7 @@ function stagesTab(d, rows) {
 // One agent call: label, model, time, tokens, cost; opened, its prompt and every tool call with input and output.
 function callRow(c) {
   const ms = c.ms ?? (c.status === "start" ? Date.now() - new Date(c.startedAt) : undefined);
-  const u = c.usage ? `${usageText({ ...c.usage, costUsd: c.usage.costUsd ?? 0 })} · ${c.usage.tools} tools` : c.status === "start" ? "running" : "";
+  const u = c.usage ? `${usageText({ ...c.usage, costUsd: c.usage.costUsd ?? 0 })} · ${c.usage.tools} tools${c.usage.unsandboxed ? ` · ⚠ ${c.usage.unsandboxed} sandbox off` : ""}` : c.status === "start" ? "running" : "";
   return `<details data-key="trace:${esc(c.id)}" class="${c.status === "failed" ? "failed" : ""}">
     <summary>${icon("chevron", "sm")}<strong>${esc(c.label)}</strong><span class="faint">${esc(c.model)} ${esc(c.effort)}</span><span class="usage">${esc(secs(ms))}${u ? ` · ${esc(u)}` : ""}</span></summary>
     ${traceView(c)}
@@ -842,7 +842,7 @@ function traceView(c) {
     ${records.filter((r) => r.type === "tool").map((t) => {
       const r = results.get(t.id);
       const took = r ? secs(new Date(r.t) - new Date(t.t)) : "running";
-      return `<div class="tool ${r?.error ? "error" : ""}"><div class="head"><strong>${esc(t.name)}</strong><span class="usage">${esc(took)}</span></div>
+      return `<div class="tool ${r?.error ? "error" : ""}"><div class="head"><strong>${esc(t.name)}</strong>${t.unsandboxed ? `<span class="usage">⚠ sandbox off</span>` : ""}<span class="usage">${esc(took)}</span></div>
         <pre>${esc(pretty(t.input))}</pre>${r?.output ? `<details data-key="out:${esc(c.id + t.id)}"><summary>${icon("chevron", "sm")}Output</summary><pre>${esc(r.output)}</pre></details>` : ""}</div>`;
     }).join("")}
     ${end?.text ? `<details data-key="end:${esc(c.id)}"><summary>${icon("chevron", "sm")}Final answer</summary><pre>${esc(end.text)}</pre></details>` : ""}
@@ -887,7 +887,7 @@ function runTab(d) {
   const stages = d.events.filter((e) => e.type === "stage");
   const wall = stages.length ? (d.alive ? Date.now() : new Date(stages.at(-1).t)) - new Date(stages[0].t) : undefined;
   const facts = [["Repo", d.repo, true], ["Branch", d.branch], ["Worktree", d.run.worktree, true], ["Started", d.startedAt && new Date(d.startedAt).toLocaleString()], ["Process", d.alive ? `pid ${d.pid}` : "not running"],
-    ["Wall time", secs(wall)], ["Agent calls", `${calls.length} · ${u.tools} tool calls`],
+    ["Wall time", secs(wall)], ["Agent calls", `${calls.length} · ${u.tools} tool calls${u.unsandboxed ? ` · ⚠ ${u.unsandboxed} with the sandbox off` : ""}`],
     ["Tokens", `${num(u.input)} in · ${num(u.cacheRead)} cache read · ${num(u.cacheWrite)} cache write · ${num(u.output)} out`],
     ["Cost", `${usd(u.costUsd)} API-price estimate${u.unpriced ? ` · ${u.unpriced} Codex call${u.unpriced > 1 ? "s" : ""} not priced` : ""}`]];
   return `<dl class="facts-list">${facts.map(([k, v, code]) => `<dt>${k}</dt><dd>${code ? `<code>${esc(v)}</code>` : esc(v)}</dd>`).join("")}</dl>`;
