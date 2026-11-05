@@ -8,7 +8,7 @@ import { z } from "zod";
 import { steer } from "./agents.ts";
 import { Design } from "./artifacts.ts";
 import { owned } from "./guard.ts";
-import { attach, busy, event, idle, line, scope } from "./ledger.ts";
+import { attach, busy, event, idle, line, scope, waiting } from "./ledger.ts";
 import { head } from "./shell.ts";
 
 // drafted: the plan had no criteria, so extract wrote them; preflight's design note may replace them.
@@ -43,7 +43,7 @@ export type RunOptions = {
   branch: string;
   base: string;
   maxRounds: number;
-  budget?: number; // tokens across every agent call; none = no limit
+  budget?: number; // ms of work (wall clock minus waits on my answers) before the run stops; none = no limit
   noPr: boolean;
   yes: boolean;
   agent: string[];
@@ -270,6 +270,7 @@ async function ask({ run, pending, text, question }: { run: Run; pending: Record
   const answerFile = join(run.dir, "answers", `${id}.json`);
   mkdirSync(dirname(pendingFile), { recursive: true });
   writeFileSync(pendingFile, JSON.stringify({ id, ...pending }));
+  waiting(true);
   const resume = idle();
   console.log(text);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -288,6 +289,7 @@ async function ask({ run, pending, text, question }: { run: Run; pending: Record
   terminal.abort();
   rl.close();
   rmSync(pendingFile, { force: true });
+  waiting(false);
   resume();
   return reply;
 }

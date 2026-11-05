@@ -1,14 +1,14 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { loadAgents, resumeSessions, setBudget, tokens, type Usage } from "./agents.ts";
+import { loadAgents, resumeSessions, stopAgents } from "./agents.ts";
 import { buildPhase, progress, type Outcome } from "./flow.ts";
-import { idle, line } from "./ledger.ts";
+import { idle, line, waited } from "./ledger.ts";
 import { extractPhase } from "./phase.ts";
 import { git, head } from "./shell.ts";
-import { answer, createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
+import { createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -26,9 +26,9 @@ async function main(): Promise<void> {
       resume: { type: "string" },
     },
   });
-  const budget = values.budget === undefined ? undefined : parseTokens(values.budget);
+  const budget = values.budget === undefined ? undefined : parseDuration(values.budget);
   const run = values.resume ? resumeRun({ worktree: resolve(values.resume), budget }) : await startRun({ values, positionals, budget });
-  setBudget({ limit: run.budget ?? Infinity, spent: spentSoFar(run), raise: (b) => raiseBudget({ run, ...b }) });
+  watchClock(run);
   await ensureUi(run);
   watchSteering(run);
 
@@ -57,7 +57,7 @@ async function startRun({ values, positionals, budget }: {
   const [input, phaseArg = ""] = positionals;
   const maxRounds = Number(values["max-rounds"]);
   if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`--max-rounds must be a whole number ≥ 1, got ${values["max-rounds"]}`);
-  if (!input) throw new Error("usage: factory <plan-file | prompt> [phase] [--base main] [--repo .] [--agent agent=model:effort] [--budget 60M] [--yes] [--no-pr] | --resume <worktree> [--budget 80M]");
+  if (!input) throw new Error("usage: factory <plan-file | prompt> [phase] [--base main] [--repo .] [--agent agent=model:effort] [--budget 3h] [--yes] [--no-pr] | --resume <worktree> [--budget 4h]");
   const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: resolve(values.repo) });
   const inputPath = existsSync(input) ? resolve(input) : input;
   const agents = loadAgents({ overrides: values.agent });
@@ -91,34 +91,30 @@ function resumeRun({ worktree, budget }: { worktree: string; budget?: number }):
   return run;
 }
 
-// "60M", "500k" or a plain count.
-function parseTokens(text: string): number {
-  const m = /^(\d+(?:\.\d+)?)\s*([kKmM]?)$/.exec(text.trim());
-  if (!m) throw new Error(`--budget must be a token count such as 60M or 500k, got ${text}`);
-  return Math.round(Number(m[1]) * { "": 1, k: 1e3, m: 1e6 }[m[2].toLowerCase() as "" | "k" | "m"]);
+// "3h", "90m", "2h30m".
+function parseDuration(text: string): number {
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?$/.exec(text.trim());
+  if (!m || (!m[1] && !m[2])) throw new Error(`--budget must be a duration such as 3h, 90m or 2h30m, got ${text}`);
+  return (Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60_000;
 }
 
-// Tokens every finished agent call of this run used, from events.jsonl, so a resumed run keeps its count.
-function spentSoFar(run: Run): number {
-  return readJsonl<{ type?: string; status?: string; usage?: Usage }>({ file: join(run.dir, "events.jsonl") })
-    .reduce((sum, e) => sum + (e.type === "agent" && e.status === "done" && e.usage ? tokens(e.usage) : 0), 0);
+// The run's working time: wall clock minus waits on my answers, carried across resumes in .factory/clock.json.
+// Past the budget, the running agents are stopped mid-call and the run stops; resume with a higher --budget.
+function watchClock(run: Run): void {
+  const file = join(run.dir, "clock.json");
+  const before = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { workedMs: number }).workedMs : 0;
+  const started = Date.now();
+  setInterval(() => {
+    const workedMs = before + Date.now() - started - waited();
+    writeFileSync(file, `${JSON.stringify({ workedMs })}\n`);
+    if (run.budget && workedMs >= run.budget)
+      stopAgents(`time budget reached: ${minutes(workedMs)} of work, budget ${minutes(run.budget)}. Resume with: just resume ${run.worktree} --budget <higher>`);
+  }, 10_000).unref();
 }
 
-// Budget reached, before the next agent call: I raise it or the run stops (resumable with a higher --budget). --yes stops.
-async function raiseBudget({ run, limit, spent }: { run: Run; limit: number; spent: number }): Promise<number> {
-  const { answer: reply } = await answer({
-    run,
-    question: { question: `Token budget reached: ${millions(spent)} used of ${millions(limit)}. Allow how many more? (e.g. 20M, or enter to stop)`, checked: [], default: "stop the run", blocking: true },
-  });
-  const more = /^\d/.test(reply.trim()) ? parseTokens(reply) : 0;
-  if (!more) throw new Error(`token budget reached: ${millions(spent)} used of ${millions(limit)}. Resume with --resume ${run.worktree} --budget <higher>`);
-  const raised = spent + more;
-  writeJson({ run, name: "run.json", value: { ...JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")), budget: raised } });
-  return raised;
-}
-
-function millions(n: number): string {
-  return `${(n / 1e6).toFixed(1)}M`;
+function minutes(ms: number): string {
+  const m = Math.round(ms / 60_000);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 }
 
 // From events.jsonl: the last stage that started without finishing, and its Claude sessions that never ended.

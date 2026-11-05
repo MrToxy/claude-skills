@@ -43,22 +43,19 @@ export type AgentResult<T> = { text: string; data: T; sessionId: string | null }
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null; tools: number };
 type Ran = { text: string; data: unknown; sessionId: string | null; usage: Usage };
 
-// The run's token budget (every token an agent call processed, cache reads included), checked by the script before
-// each agent call: once spent reaches the limit, `raise` returns a higher one or throws to stop the run.
-type Budget = { limit: number; spent: number; raise: (b: { limit: number; spent: number }) => Promise<number> };
-let budget: Budget = { limit: Infinity, spent: 0, raise: async ({ limit }) => limit };
+// Agent calls running now, each with the function that stops it. stopAgents stops them all and fails every later
+// call with the reason (the time budget): the run stops, resumable.
+const running = new Set<() => void>();
+let stopped: string | null = null;
 
-export function setBudget(b: Budget): void {
-  budget = b;
-}
-
-export function tokens(u: Usage): number {
-  return u.input + u.output + u.cacheRead + u.cacheWrite;
+export function stopAgents(reason: string): void {
+  stopped = reason;
+  for (const stop of running) stop();
 }
 
 // Runs one stage agent on Claude (Agent SDK) or Codex (`codex exec`), chosen by the spec's model.
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
-  while (budget.spent >= budget.limit) budget.limit = await budget.raise(budget);
+  if (stopped) throw new Error(stopped);
   const spec = call.spec ?? call.role.models[0];
   const prompt = render({ role: call.role, vars: call.vars ?? {} });
   const before = snapshot({ cwd: call.cwd });
@@ -80,10 +77,9 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
           },
         });
   } catch (error) {
-    event({ ...summary, status: "failed", ms: Date.now() - t0, error: String(error).slice(0, 500) });
-    throw error;
+    event({ ...summary, status: "failed", ms: Date.now() - t0, error: (stopped ?? String(error)).slice(0, 500) });
+    throw stopped ? new Error(stopped) : error;
   }
-  budget.spent += tokens(result.usage);
   event({ ...summary, status: "done", ms: Date.now() - t0, usage: result.usage });
   trace(id, { type: "end", text: result.text, usage: result.usage });
   checkWrites({ cwd: call.cwd, before, label: call.label });
@@ -142,12 +138,16 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, tools: 0 };
   const resume = interrupted.get(call.label);
   interrupted.delete(call.label);
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  running.add(stop);
   const input = inbox({ label: call.label, prompt: resume ? `You were interrupted mid-task; your work so far is still in the worktree. Continue where you left off. The task:\n\n${call.prompt}` : call.prompt });
   try {
     for await (const m of query({
       prompt: input.messages,
       options: {
         resume: resume ?? call.resume,
+        abortController: abort,
         model: call.spec.model,
         effort: call.spec.effort,
         cwd: call.cwd,
@@ -203,6 +203,7 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
       }
     }
   } finally {
+    running.delete(stop);
     input.close();
   }
   return { text, data, sessionId, usage };
@@ -308,6 +309,11 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
       process.kill(-child.pid!, "SIGKILL"); // the whole group: a stalled pnpm/tsc under Codex dies too
       reject(new CodexStalled(`codex exec stalled: no output for ${CODEX_IDLE_MS / 60_000} min`));
     }
+    const stop = () => {
+      process.kill(-child.pid!, "SIGKILL");
+      reject(new Error("stopped"));
+    };
+    running.add(stop);
     child.stdout.on("data", (chunk: Buffer) => {
       clearTimeout(idle);
       idle = setTimeout(stall, CODEX_IDLE_MS);
@@ -330,6 +336,7 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
     child.on("error", reject);
     child.on("close", (status) => {
       clearTimeout(idle);
+      running.delete(stop);
       resolve(status ?? 1);
     });
   });

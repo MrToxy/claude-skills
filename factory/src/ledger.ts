@@ -37,6 +37,20 @@ export function trace(id: string, value: Record<string, unknown>): void {
   appendFileSync(join(dir, `${id}.jsonl`), `${JSON.stringify({ t: new Date().toISOString(), ...record })}\n`);
 }
 
+// Time spent waiting on my answers, which the time budget doesn't count. Asks can overlap: it runs while any is open.
+let asking = 0;
+let askedAt = 0;
+let waitedMs = 0;
+
+export function waiting(on: boolean): void {
+  if (on && asking++ === 0) askedAt = Date.now();
+  if (!on && --asking === 0) waitedMs += Date.now() - askedAt;
+}
+
+export function waited(): number {
+  return waitedMs + (asking ? Date.now() - askedAt : 0);
+}
+
 // A structured row for the page (stage start/end, agent sessions); the terminal sees only line().
 export function event(value: Record<string, unknown>): void {
   if (eventsFile) appendFileSync(eventsFile, `${JSON.stringify({ t: new Date().toISOString(), ...value })}\n`);
