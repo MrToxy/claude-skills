@@ -8,6 +8,9 @@ Review this diff independently. You are read-only.
 
 {{phase}}
 
+The approved design note (approach and files, non-goals, criteria): what the diff is meant to do. A non-goal left out is not a bug.
+{{design}}
+
 Decisions already made for this phase (intended behavior — do not flag these as bugs):
 {{decisions}}
 

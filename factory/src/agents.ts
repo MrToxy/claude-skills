@@ -122,13 +122,17 @@ export function resumeSessions(sessions: Map<string, string>): void {
   for (const [label, id] of sessions) interrupted.set(label, id);
 }
 
+const CONTEXT_WINDOW = 150_000;
+
 // Subscription auth only: the API key is stripped and the session must report no key source.
 const SUBSCRIPTION_SOURCES = new Set(["none", "oauth", "/login managed key"]);
 
 type Resolved<T> = AgentCall<T> & { spec: AgentSpec; prompt: string; traceId: string };
 
 async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
-  const env: Record<string, string | undefined> = { ...process.env, MCP_TOOL_TIMEOUT: "86400000" };
+  // Every turn resends the whole context, so a session that grows to the model's window (about 1M) pays for it on each
+  // call; compacting at CONTEXT_WINDOW caps that. 100k is the floor Claude Code accepts.
+  const env: Record<string, string | undefined> = { ...process.env, MCP_TOOL_TIMEOUT: "86400000", CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(CONTEXT_WINDOW) };
   delete env.ANTHROPIC_API_KEY;
   const { skills, definition, tools } = call.role;
   const builtIn = tools?.filter((t) => !t.startsWith("mcp__"));

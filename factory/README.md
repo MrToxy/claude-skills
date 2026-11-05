@@ -188,6 +188,7 @@ Built autonomously; each is João's to confirm or reverse.
 - **Round cap reached** → PR opens as draft with the leftovers listed on top.
 - **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.
 - **PR body**: `/visual-pr` writes the description; the script prepends the attention block (HIGH review map, unmet criteria from verify-done, unresolved findings, evidence per criterion, demo command) and appends the decisions log.
+- **Context cap**: Claude agents compact at 150k tokens (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CONTEXT_WINDOW` in `src/agents.ts`) instead of near the model's 1M window; every turn resends the context, so a long session paid for its size on each call. review and fix get the design note (approach, files, non-goals) so they start from it instead of exploring.
 - **Commits** use `--no-verify`: gates run anyway, and repo hooks would reformat mid-run.
 - **Golden set**: 5 shipped PRs from the work repos, picked from 8 mined candidates. Risk labels are `inferred: true` until you confirm them. Cases hold private code and review comments, and this repo is public, so `evals/cases/` is gitignored. Case list and the eval worker's decisions: `evals/cases/README.md`. Move the folder to a private repo to keep it.
 

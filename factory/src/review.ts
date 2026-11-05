@@ -125,7 +125,7 @@ async function review({ run, agents, spec, diff }: { run: Run; agents: Agents; s
     label: `review:${spec.model}`,
     cwd: run.worktree,
     schema: z.object({ findings: z.array(finding) }),
-    vars: { phase: phaseText(readPhase(run)), decisions: decisionsText({ run }), diff },
+    vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), decisions: decisionsText({ run }), diff },
   });
   return data.findings.map((f) => ({ ...f, by: [spec.model] }));
 }
@@ -366,6 +366,6 @@ async function callFix({ run, agents, findings, unmet, conflicts, proofs }: { ru
     cwd: run.worktree,
     mcpServers: runTools({ run, by: "fix", conflicts }),
     hooks: { PreToolUse: [limitWrites({ cwd: run.worktree, allow: ({ path }) => !proofs.has(path), why: "A proof test is the finding's spec: make it pass by fixing the code." })] },
-    vars: { phase: phaseText(readPhase(run)), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
+    vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
   });
 }
