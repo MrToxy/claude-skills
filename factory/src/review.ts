@@ -21,10 +21,11 @@ import { decisionsText, designText, readDecisions, readDesign, readPhase, record
 export async function reviewRound({ run, agents, commands, risk, from, start }: { run: Run; agents: Agents; commands: Commands; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
   const reviewers = risk === "HIGH" ? agents.review.models : agents.review.models.slice(0, 1);
   const delta = git({ args: ["diff", from, "HEAD"], cwd: run.worktree });
+  // Later rounds review only the fix; the criteria are judged again by verify-done at the end.
   const [reviews, conventions, unmet] = await Promise.all([
     Promise.all(reviewers.map((spec) => review({ run, agents, spec, diff: delta }))),
-    checkConventions({ run, agents, start }),
-    verify({ run, agents, start }),
+    checkConventions({ run, agents, start: from }),
+    from === start ? verify({ run, agents, start }) : [],
   ]);
   const { agreed, single } = group(reviews);
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
@@ -227,7 +228,7 @@ const bashGuard: HookCallback = async (input) => {
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: r.stderr.trim() || `bash guard exit ${r.status}` } };
 };
 
-// The conventions-reviewer agent (~/.claude/agents) on the whole phase. Its findings cite a rule, so they go straight to fix.
+// The conventions-reviewer agent (~/.claude/agents) on the lines changed since `start`. Its findings cite a rule, so they go straight to fix.
 async function checkConventions({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Finding[]> {
   const { data } = await runAgent({
     role: agents.conventions,

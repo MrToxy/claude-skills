@@ -14,6 +14,7 @@ import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound, verifyDone } from "./review.ts";
 import { commitAll, git, head, isTest } from "./shell.ts";
+import { line } from "./ledger.ts";
 import { answer, readDecisions, readDesign, stage, type Checked, type Run } from "./state.ts";
 
 // The factory's flow: one phase of a plan, from a fresh worktree to a PR. Each call below is one stage.
@@ -61,7 +62,7 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   const review = { ...reviewed.review, unmet: done.unmet };
   const demoRun = await demo({ ...c, start });
   const pr = c.run.noPr ? null : await pullRequest({ ...c, classification, review, demo: demoRun, evidence });
-  const outcome: Outcome = { outcome: pr ? "pr" : "no-pr", prUrl: pr?.url, reason: leftover({ run: c.run, review }) };
+  const outcome: Outcome = { outcome: pr ? "pr" : "no-pr", prUrl: pr?.url, reason: leftover({ run: c.run, review, round: reviewed.round }) };
   try {
     await updatePlan(c);
   } catch (error) {
@@ -175,8 +176,10 @@ function classifyRisk({ run, agents, start }: Ctx & { start: string }): Promise<
   });
 }
 
-// Review → fix → gates until nothing is left or the round cap; what is left goes to the PR as unresolved, with
-// every proven finding whose proof a fix left red, and every round's drops (untestable ones: known gaps).
+// Review → fix → gates. Another round only when the fix (or its gate fixes) touched code outside the findings'
+// files: what the fix did to those files its proofs and the gates already checked, and verify-done reads the criteria
+// at the end. Up to the round cap; what is left goes to the PR as unresolved, with every proven finding whose proof a
+// fix left red, and every round's drops (untestable ones: known gaps).
 async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<{ review: ReviewResult; round: number }> {
   let from = start;
   const open: ReviewResult["toFix"] = [];
@@ -191,12 +194,19 @@ async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { 
     }
     const fixed = await fix({ run, agents, review: found, from, round });
     open.push(...fixed.unresolved);
-    from = fixed.before;
     await gates({ run, agents, commands, after: "fix", round });
+    const reviewed = new Set(found.toFix.flatMap((f) => [f.file, ...(f.proof ? [f.proof.file] : [])]));
+    const outside = changed({ run, from: fixed.before, to: head({ cwd: run.worktree }) }).filter((f) => !reviewed.has(f) && !isTest(f));
+    if (!outside.length) {
+      line(`  review: the fix stayed inside the findings' files; no round ${round + 1}`);
+      return { review: { ...found, toFix: open, dropped }, round };
+    }
+    line(`  review: the fix touched ${outside.length} other file(s) (${outside.slice(0, 3).join(", ")}); round ${round + 1} reviews the fix`);
+    from = fixed.before;
   }
 }
 
-// Reviewers on the delta since `from`, conventions on the whole phase, verifier on the criteria. → review-<round>.json
+// Reviewers and conventions on the delta since `from` (round 1: the whole phase), verifier on the criteria in round 1 only. → review-<round>.json
 function review({ run, agents, commands, risk, from, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; from: string; start: string; round: number }): Promise<ReviewResult> {
   return stage({
     run, name: "review", round, schema: Review,
@@ -281,9 +291,9 @@ function stopForReplan({ run, replan }: { run: Run; replan: { found: string; why
 }
 
 // Cap reached with work left: the PR lists it, but a --no-pr run would end looking clean.
-function leftover({ run, review: r }: { run: Run; review: ReviewResult }): string | undefined {
+function leftover({ run, review: r, round }: { run: Run; review: ReviewResult; round: number }): string | undefined {
   if (!r.toFix.length && !r.unmet.length) return undefined;
-  return `${r.toFix.length} finding(s) and ${r.unmet.length} unmet criteria left after ${run.maxRounds} review rounds: ${join(run.dir, `review-${run.maxRounds}.json`)}`;
+  return `${r.toFix.length} finding(s) and ${r.unmet.length} unmet criteria left after ${round} review round(s): ${join(run.dir, `review-${round}.json`)}`;
 }
 
 // A tracked file changed and not committed: an agent touched what it was told to leave alone.

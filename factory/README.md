@@ -37,7 +37,7 @@ risk rules): [`SETUP.md`](SETUP.md).
 | `--agent <agent>=model:effort` | per-run model override of `agents/<agent>.md`, repeatable; arrays: `review=opus:high,codex:high` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied |
 | `--no-pr` | everything except push + PR |
-| `--max-rounds N` | review/fix rounds (default 3) |
+| `--max-rounds N` | cap on review/fix rounds (default 3); a round after the first runs only when the fix strayed outside the findings' files |
 
 A run prints each stage (`▶ implement`, `✓ just test`, tool calls, Claude session ids) and
 ends with:
@@ -95,9 +95,9 @@ gates.implement   gates.implement.json     format?, typecheck, lint (+ the facto
 simplify          simplify.json            no test file deleted; simplify-net plans changes + names or writes (`pin` files) the tests pinning each, green on the code as is; simplify edits only planned files, never tests; edits outside the plan undone; net lines added or a pin red → all undone; pins removed
 gates.simplify    gates.simplify.json
 classify          classify.json            every flag is in the review map; globs + deps + config + size, then Claude and Codex (union)
-review × N        review-N.json            findings point at real files; reviewers on the delta, prove (a new `prove` test per finding, red on HEAD or dropped), confirm + tiebreak for untestable must-fix, conventions, verifier
+review × N        review-N.json            findings point at real files; reviewers + conventions on the delta (round 1: the whole phase), prove (a new `prove` test per finding, red on HEAD or dropped), confirm + tiebreak for untestable must-fix, verifier (round 1 only)
 fix × N           fix-N.json               HEAD moved or a finding dropped for a decision; decisions / decide / conflict tools; tiebreak on conflicts; proofs restored as written, must pass; still red → removed, finding to the PR
-gates.fix × N     gates.fix-N.json
+gates.fix × N     gates.fix-N.json         then another review round only when the fix or its gate fixes touched a non-test file outside the findings' files
 evidence × 1–2    evidence-N.json          one file per criterion in .factory/evidence/ (screenshot/video via agent-browser, or test output/log), worktree clean
 verify-done × 1–2 verify-done-N.json       verify agent with the evidence + design: unmet criteria, crossed non-goals, named tests missing from the diff; anything left → one fix + gates round, evidence + verify-done again, still unmet → draft PR
 demo              demo.json                a command, worktree clean; files in .factory/demo/
@@ -182,7 +182,8 @@ Built autonomously; each is João's to confirm or reverse.
 - **Triage**: two reviewers within 5 lines with the same identity (or the same line) are merged; a nit only one raised is dropped. Every other finding, agreed ones too, goes to `prove`: a new test file (`prove` in the name) that must fail on the reviewed code, run by the script. Red → fix, the test stays as its spec and must pass after the fix. Green, or no usable test → dropped, not reproduced. A proof that breaks `just typecheck` or `just lint` is dropped too: no later agent may edit it (fix and fix-gate are denied, Bash edits reverted). Untestable (race, load, security needing an attacker): must-fix goes to the other model to confirm, then `tiebreak` (agreed ones go straight to fix); below must-fix, or rejected → dropped, and listed in the PR body under **Known gaps**. Every drop has its why in `review-N.json`. Conventions findings and unmet criteria go straight to fix.
 - **Decisions**: `decide` records a choice the code won't explain (question, answer, why, ruled out, files, supersedes), id `p<phase>.d<n>`, in the plan's `questions.jsonl`. Prompts get the active ones, rendered; implement and fix also search them (`decisions`, `decisions_all`). Fix calls `decisions` (the finding's files, else words) before changing code; a finding that would undo one → `conflict`, skipped. Against one of mine → dropped. Against an agent's → `tiebreak`: upheld supersedes it (by tiebreak) and a second fix applies it; rejected → dropped. Agents can't supersede mine.
 - **`.factory/` is read-only to agents**: a `PreToolUse` hook denies Write/Edit there (except `demo/` and `evidence/`) on every Claude call; after every call, Claude or Codex, any file there the script didn't write fails the run.
-- **Verifier on every round**: full phase diff, latest `phase.json`. Its verdicts become fix items or the "not met" block on the PR. They never pass or fail the run.
+- **Verifier in round 1, then verify-done**: full phase diff, latest `phase.json`. Its verdicts become fix items or the "not met" block on the PR. They never pass or fail the run.
+- **Another review round** only when the fix strayed: a non-test file changed outside the findings' files (fix or its gate fixes). Inside them, the proofs and gates are the check. Round 2+ reviews only that delta.
 - **Round cap reached** → PR opens as draft with the leftovers listed on top.
 - **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.
 - **PR body**: `/visual-pr` writes the description; the script prepends the attention block (HIGH review map, unmet criteria from verify-done, unresolved findings, evidence per criterion, demo command) and appends the decisions log.
