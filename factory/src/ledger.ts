@@ -1,4 +1,5 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 // The run's terminal ledger: every event is a timestamped line. On a TTY a spinner line under them
 // names what is running and when it last showed a sign of life, so a quiet stage reads as busy, not stuck.
@@ -16,6 +17,24 @@ let eventsFile = "";
 
 export function attach(file: string): void {
   eventsFile = file;
+}
+
+// The stage running now, stamped on every agent event so the page can total each stage's agents.
+export const scope: { stage?: string; round?: number } = {};
+
+// One agent call's full record, .factory/trace/<id>.jsonl: its prompt, each tool call with input and output, its
+// usage. Read only by the page, on demand; events.jsonl gets the call's summary.
+const TRACE_LIMIT = 20_000;
+export function trace(id: string, value: Record<string, unknown>): void {
+  if (!eventsFile) return;
+  const dir = join(dirname(eventsFile), "trace");
+  mkdirSync(dir, { recursive: true });
+  const cut = (v: unknown) => {
+    const text = typeof v === "string" ? v : JSON.stringify(v ?? null);
+    return text.length > TRACE_LIMIT ? `${text.slice(0, TRACE_LIMIT)}… (${text.length - TRACE_LIMIT} more chars)` : text;
+  };
+  const record = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, ["text", "input", "output"].includes(k) ? cut(v) : v]));
+  appendFileSync(join(dir, `${id}.jsonl`), `${JSON.stringify({ t: new Date().toISOString(), ...record })}\n`);
 }
 
 // A structured row for the page (stage start/end, agent sessions); the terminal sees only line().

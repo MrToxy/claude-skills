@@ -8,7 +8,7 @@ import { z } from "zod";
 import { steer } from "./agents.ts";
 import { Design } from "./artifacts.ts";
 import { owned } from "./guard.ts";
-import { attach, busy, event, idle, line } from "./ledger.ts";
+import { attach, busy, event, idle, line, scope } from "./ledger.ts";
 import { head } from "./shell.ts";
 
 // drafted: the plan had no criteria, so extract wrote them; preflight's design note may replace them.
@@ -152,6 +152,7 @@ export async function stage<T>({ run, name, round, schema, fn, checks }: {
   line(`▶ ${label}`);
   event({ type: "stage", stage: name, round, artifact, status: "start", head: head({ cwd: run.worktree }) });
   busy({ stage: label });
+  Object.assign(scope, { stage: name, round });
   const done = (ok: boolean, detail?: unknown) => {
     appendFileSync(join(run.dir, "log.jsonl"), `${JSON.stringify({ stage: name, startedAt, ms: Date.now() - t0, ok, round, detail })}\n`);
     event({ type: "stage", stage: name, round, artifact, status: ok ? "done" : "failed", ms: Date.now() - t0, ...(ok ? {} : { error: String(detail) }) });

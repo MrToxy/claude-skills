@@ -8,7 +8,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { lintHook } from "./conventions.ts";
 import { checkWrites, snapshot, writeGuard } from "./guard.ts";
-import { busy, event, line } from "./ledger.ts";
+import { busy, event, line, scope, trace } from "./ledger.ts";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
@@ -39,22 +39,38 @@ export type AgentCall<T> = {
   resume?: string; // a Claude session to continue, e.g. the last attempt at the same red gate
 };
 export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
+// Tokens across every model the call used; cost is the SDK's API-price estimate, null for Codex (no price reported).
+export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null; tools: number };
+type Ran = { text: string; data: unknown; sessionId: string | null; usage: Usage };
 
 // Runs one stage agent on Claude (Agent SDK) or Codex (`codex exec`), chosen by the spec's model.
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
   const spec = call.spec ?? call.role.models[0];
   const prompt = render({ role: call.role, vars: call.vars ?? {} });
   const before = snapshot({ cwd: call.cwd });
-  const result = isCodex(spec)
-    ? await runCodex({ ...call, spec, prompt })
-    : await runClaude({
-        ...call, spec, prompt,
-        hooks: {
-          ...call.hooks,
-          PreToolUse: [writeGuard({ cwd: call.cwd }), ...(call.hooks?.PreToolUse ?? [])],
-          PostToolUse: [lintHook({ cwd: call.cwd }), ...(call.hooks?.PostToolUse ?? [])],
-        },
-      });
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const t0 = Date.now();
+  const summary = { type: "agent", id, label: call.label, agent: call.role.name, model: spec.model, effort: spec.effort, ...scope };
+  event({ ...summary, status: "start" });
+  trace(id, { type: "prompt", text: prompt });
+  let result: Awaited<ReturnType<typeof runClaude>>;
+  try {
+    result = isCodex(spec)
+      ? await runCodex({ ...call, spec, prompt, traceId: id })
+      : await runClaude({
+          ...call, spec, prompt, traceId: id,
+          hooks: {
+            ...call.hooks,
+            PreToolUse: [writeGuard({ cwd: call.cwd }), ...(call.hooks?.PreToolUse ?? [])],
+            PostToolUse: [lintHook({ cwd: call.cwd }), ...(call.hooks?.PostToolUse ?? [])],
+          },
+        });
+  } catch (error) {
+    event({ ...summary, status: "failed", ms: Date.now() - t0, error: String(error).slice(0, 500) });
+    throw error;
+  }
+  event({ ...summary, status: "done", ms: Date.now() - t0, usage: result.usage });
+  trace(id, { type: "end", text: result.text, usage: result.usage });
   checkWrites({ cwd: call.cwd, before, label: call.label });
   if (!call.schema) return { ...result, data: undefined as T };
   // An agent definition can answer in prose around the JSON instead of through structured output.
@@ -94,9 +110,9 @@ export function resumeSessions(sessions: Map<string, string>): void {
 // Subscription auth only: the API key is stripped and the session must report no key source.
 const SUBSCRIPTION_SOURCES = new Set(["none", "oauth", "/login managed key"]);
 
-type Resolved<T> = AgentCall<T> & { spec: AgentSpec; prompt: string };
+type Resolved<T> = AgentCall<T> & { spec: AgentSpec; prompt: string; traceId: string };
 
-async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
   const env: Record<string, string | undefined> = { ...process.env, MCP_TOOL_TIMEOUT: "86400000" };
   delete env.ANTHROPIC_API_KEY;
   const { skills, definition, tools } = call.role;
@@ -104,6 +120,7 @@ async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: un
   let text = "";
   let data: unknown;
   let sessionId: string | null = null;
+  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, tools: 0 };
   const resume = interrupted.get(call.label);
   interrupted.delete(call.label);
   const input = inbox({ label: call.label, prompt: resume ? `You were interrupted mid-task; your work so far is still in the worktree. Continue where you left off. The task:\n\n${call.prompt}` : call.prompt });
@@ -140,8 +157,25 @@ async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: un
       }
       busy({ detail: call.label });
       if (m.type === "assistant")
-        for (const block of m.message.content) if (block.type === "tool_use") line(`  [${call.label}] ${block.name}`);
+        for (const block of m.message.content) {
+          if (block.type !== "tool_use") continue;
+          line(`  [${call.label}] ${block.name}`);
+          usage.tools++;
+          trace(call.traceId, { type: "tool", id: block.id, name: block.name, input: block.input });
+        }
+      if (m.type === "user" && Array.isArray(m.message.content))
+        for (const block of m.message.content)
+          if (block.type === "tool_result") trace(call.traceId, { type: "result", id: block.tool_use_id, error: Boolean(block.is_error), output: toolText(block.content) });
       if (m.type === "result") {
+        // Cumulative for the query, so the last result is the total; modelUsage includes subagents.
+        const models = Object.values(m.modelUsage ?? {});
+        Object.assign(usage, {
+          input: models.reduce((s, u) => s + u.inputTokens, 0),
+          output: models.reduce((s, u) => s + u.outputTokens, 0),
+          cacheRead: models.reduce((s, u) => s + u.cacheReadInputTokens, 0),
+          cacheWrite: models.reduce((s, u) => s + u.cacheCreationInputTokens, 0),
+          costUsd: m.total_cost_usd,
+        });
         if (m.subtype !== "success") throw new Error(`${call.label}: agent ended with ${m.subtype}`);
         text = m.result;
         data = m.structured_output;
@@ -152,7 +186,13 @@ async function runClaude<T>(call: Resolved<T>): Promise<{ text: string; data: un
   } finally {
     input.close();
   }
-  return { text, data, sessionId };
+  return { text, data, sessionId, usage };
+}
+
+function toolText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return JSON.stringify(content ?? "");
+  return content.map((c: { type?: string; text?: string }) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n");
 }
 
 // Messages from the page, for the live Claude sessions by label. One sent to "all" while none is live waits in
@@ -208,7 +248,7 @@ function user(text: string): SDKUserMessage {
 // codex exec has no stall watchdog (one hung 7 h in an eval): no event for this long → kill, retry once.
 const CODEX_IDLE_MS = 20 * 60_000;
 
-async function runCodex<T>(call: Resolved<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+async function runCodex<T>(call: Resolved<T>): Promise<Ran> {
   try {
     return await runCodexOnce(call);
   } catch (error) {
@@ -220,7 +260,7 @@ async function runCodex<T>(call: Resolved<T>): Promise<{ text: string; data: unk
 
 class CodexStalled extends Error {}
 
-async function runCodexOnce<T>(call: Resolved<T>): Promise<{ text: string; data: unknown; sessionId: string | null }> {
+async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
   if (call.mcpServers || call.role.skills || call.role.definition || call.role.tools?.some((t) => t.startsWith("mcp__")) || call.hooks)
     throw new Error(`${call.label}: Codex cannot run SDK tools, skills, agents or hooks; give this stage a Claude model.`);
   const dir = mkdtempSync(join(tmpdir(), "factory-codex-"));
@@ -239,6 +279,7 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<{ text: string; data:
     args.push("--output-schema", schemaFile);
   }
   let sessionId: string | null = null;
+  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null, tools: 0 };
   const code = await new Promise<number>((resolve, reject) => {
     const child = spawn("codex", [...args, "-"], { cwd: call.cwd, stdio: ["pipe", "pipe", "inherit"], detached: true });
     child.stdin.end(call.prompt);
@@ -256,9 +297,15 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<{ text: string; data:
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const raw of lines) {
-        const event = safeJson(raw) as { type?: string; thread_id?: string; item?: { type?: string } } | null;
+        const event = safeJson(raw) as CodexEvent | null;
         if (event?.type === "thread.started") sessionId = event.thread_id ?? null;
-        if (event?.type === "item.completed" && event.item?.type === "command_execution") line(`  [${call.label}] shell`);
+        if (event?.type === "item.completed" && event.item) codexItem({ call, item: event.item, usage });
+        if (event?.type === "turn.completed" && event.usage) {
+          // Codex counts cached tokens inside input_tokens.
+          usage.input += event.usage.input_tokens - (event.usage.cached_input_tokens ?? 0);
+          usage.cacheRead += event.usage.cached_input_tokens ?? 0;
+          usage.output += event.usage.output_tokens;
+        }
       }
     });
     child.on("error", reject);
@@ -269,7 +316,22 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<{ text: string; data:
   });
   if (code !== 0) throw new Error(`${call.label}: codex exec exited ${code}`);
   const text = readFileSync(last, "utf8");
-  return { text, data: call.schema ? JSON.parse(text) : undefined, sessionId };
+  return { text, data: call.schema ? JSON.parse(text) : undefined, sessionId, usage };
+}
+
+type CodexItem = { id?: string; type?: string; command?: string; aggregated_output?: string; exit_code?: number | null; changes?: unknown; query?: string; server?: string; tool?: string; arguments?: unknown; result?: unknown };
+type CodexEvent = { type?: string; thread_id?: string; item?: CodexItem; usage?: { input_tokens: number; cached_input_tokens?: number; output_tokens: number } };
+
+// A finished Codex item as a tool call in the trace: a shell command, a file edit, an MCP call, a web search.
+function codexItem({ call, item, usage }: { call: Resolved<unknown>; item: CodexItem; usage: Usage }): void {
+  const tool = ({ command_execution: "shell", file_change: "edit", mcp_tool_call: "mcp", web_search: "web_search" } as Record<string, string>)[item.type ?? ""];
+  if (!tool) return;
+  if (tool === "shell") line(`  [${call.label}] shell`);
+  usage.tools++;
+  const id = item.id ?? String(usage.tools);
+  const input = tool === "shell" ? item.command : tool === "edit" ? item.changes : tool === "mcp" ? { server: item.server, tool: item.tool, arguments: item.arguments } : item.query;
+  trace(call.traceId, { type: "tool", id, name: tool, input });
+  trace(call.traceId, { type: "result", id, error: item.exit_code != null && item.exit_code !== 0, output: tool === "shell" ? item.aggregated_output : tool === "mcp" ? item.result : "" });
 }
 
 function codexEffort(effort: Effort): string {

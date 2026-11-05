@@ -179,6 +179,18 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .evidence { list-style: none; padding: 0; display: grid; gap: 10px; margin: 8px 0; }
 .evidence img, .evidence video { max-width: 100%; border: 1px solid var(--line, #ddd); border-radius: 6px; margin-top: 4px; }
 .evidence pre { max-height: 160px; overflow: auto; }
+.usage { font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.calls { display: grid; gap: 2px; margin-top: 4px; }
+.calls details { margin: 0; }
+.calls summary { display: flex; width: 100%; gap: 8px; }
+.calls summary .usage { margin-left: auto; text-align: right; }
+.calls summary .faint, .calls summary strong { white-space: nowrap; }
+.calls .failed > summary { color: var(--bad); }
+.trace { display: grid; gap: 8px; margin: 6px 0 8px 16px; font-size: 12px; }
+.trace .tool .head { display: flex; gap: 8px; color: var(--fg-2); }
+.trace .tool .head .usage { margin-left: auto; }
+.trace .tool.error .head strong { color: var(--bad); }
+.totals { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 #pending:empty { display: none; }
 
 .composer { position: relative; border: 1px solid var(--line-strong); background: var(--raise); border-radius: 8px; transition: border-color 150ms; }
@@ -227,7 +239,7 @@ details { margin-top: 6px; }
 summary { cursor: pointer; font-size: 12px; color: var(--fg-2); list-style: none; display: inline-flex; align-items: center; gap: 4px; }
 summary::-webkit-details-marker { display: none; }
 summary .icon { transition: transform 150ms; }
-details[open] summary .icon { transform: rotate(90deg); }
+details[open] > summary .icon { transform: rotate(90deg); }
 summary:hover { color: var(--fg); }
 .panel pre { margin: 6px 0 0; padding: 10px; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; font: 11.5px/1.5 var(--mono); overflow: auto; max-height: 360px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .decisions { font-size: 13px; line-height: 1.6; padding: 6px; }
@@ -351,6 +363,26 @@ const ago = (iso) => {
   const s = Math.round((Date.now() - new Date(iso)) / 1000);
   return s < 60 ? "now" : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
 };
+const traces = new Map(); // agent call id → its trace, fetched when its row is opened
+const num = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n ?? 0));
+const usd = (n) => (n == null ? "" : `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`);
+// Every agent call, its latest event: start, then done (with usage) or failed.
+function agentCalls(d) {
+  const calls = new Map();
+  for (const e of d.events) if (e.type === "agent") calls.set(e.id, { ...calls.get(e.id), ...e, startedAt: calls.get(e.id)?.startedAt ?? e.t });
+  return [...calls.values()];
+}
+function sumUsage(calls) {
+  const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, unpriced: 0, tools: 0 };
+  for (const c of calls) {
+    if (!c.usage) continue;
+    for (const k of ["input", "output", "cacheRead", "cacheWrite", "tools"]) t[k] += c.usage[k] ?? 0;
+    if (c.usage.costUsd == null) t.unpriced++;
+    else t.costUsd += c.usage.costUsd;
+  }
+  return t;
+}
+const usageText = (u) => `${num(u.input + u.cacheRead + u.cacheWrite)} in · ${num(u.output)} out${u.costUsd ? ` · ${usd(u.costUsd)}` : ""}`;
 const secs = (ms) => (ms == null || Number.isNaN(ms) ? "" : ms < 60000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`);
 function stored(key) { try { return localStorage.getItem(`factory.${key}`); } catch { return null; } }
 function store(key, value) { try { localStorage.setItem(`factory.${key}`, value); } catch {} }
@@ -586,7 +618,8 @@ function stageRows(d) {
       const last = mine.filter((e) => e.type === "stage").at(-1);
       const st = !last ? "todo" : last.status === "start" ? (d.alive ? "running" : "failed") : last.status;
       const file = s.artifact.replace("<round>", round);
-      rows.push({ stage: s.stage, agents: s.agents, round: repeats && rounds.length ? round : undefined, st, last, file, artifact: d.artifacts[file],
+      const calls = agentCalls(d).filter((c) => c.stage === s.stage && (round === undefined || c.round === round));
+      rows.push({ stage: s.stage, agents: s.agents, round: repeats && rounds.length ? round : undefined, st, last, file, artifact: d.artifacts[file], calls,
         checks: mine.slice(Math.max(lastStart, 0)).filter((e) => e.type === "check") });
     }
   }
@@ -747,9 +780,27 @@ function renderPanel(d, rows) {
   body.innerHTML = html;
   for (const el of body.querySelectorAll("details[data-key]")) {
     if (opened.has(el.dataset.key)) el.open = true;
-    el.addEventListener("toggle", () => (el.open ? opened.add(el.dataset.key) : opened.delete(el.dataset.key)));
+    el.addEventListener("toggle", () => {
+      el.open ? opened.add(el.dataset.key) : opened.delete(el.dataset.key);
+      if (el.open) loadTrace(d, el.dataset.key);
+    });
+    if (el.open) loadTrace(d, el.dataset.key);
   }
   body.scrollTop = scroll;
+}
+
+// An open call row: its trace, fetched once it has ended, refetched while it runs.
+async function loadTrace(d, key) {
+  if (!key.startsWith("trace:")) return;
+  const id = key.slice(6);
+  const call = agentCalls(d).find((c) => c.id === id);
+  if (traces.has(id) && call?.status !== "start") return;
+  const res = await fetch(`/api/runs/${encodeURIComponent(d.slug)}/trace/${encodeURIComponent(id)}`);
+  if (!res.ok) return;
+  const records = await res.json();
+  if (JSON.stringify(records) === JSON.stringify(traces.get(id))) return;
+  traces.set(id, records);
+  tick();
 }
 
 function stagesTab(d, rows) {
@@ -759,7 +810,8 @@ function stagesTab(d, rows) {
     <div>
       <div class="name"><strong>${esc(r.stage)}</strong>${r.round ? `<span class="faint">round ${r.round}</span>` : ""}
         <span class="t">${r.st === "skipped" ? "done earlier" : esc(r.last?.status === "start" && !d.alive ? "cut short" : secs(r.last?.ms))}</span></div>
-      <div class="agents">${r.agents.map(esc).join(", ")}</div>
+      <div class="agents">${r.agents.map(esc).join(", ")}${r.calls.length ? ` <span class="usage">· ${esc(usageText(sumUsage(r.calls)))}</span>` : ""}</div>
+      ${r.calls.length ? `<details data-key="${esc(`calls:${d.slug}:${r.file}`)}"><summary>${icon("chevron", "sm")}${r.calls.length} agent call${r.calls.length > 1 ? "s" : ""}</summary><div class="calls">${r.calls.map(callRow).join("")}</div></details>` : ""}
       ${r.last?.error ? `<div class="err">${esc(r.last.error.slice(0, 600))}</div>` : ""}
       ${r.checks.length ? `<ul>${r.checks.map((c) => `<li class="${c.ok ? "ok" : "no"}">${icon(c.ok ? "check" : "x", "sm")}<span>${esc(c.check)}${c.note ? ` <span class="faint">${esc(c.note)}</span>` : ""}</span></li>`).join("")}</ul>` : ""}
       ${r.stage === "evidence" && r.artifact?.items ? evidenceList(d, r.artifact.items) : ""}
@@ -767,6 +819,37 @@ function stagesTab(d, rows) {
     </div>
   </div>`).join("");
 }
+
+// One agent call: label, model, time, tokens, cost; opened, its prompt and every tool call with input and output.
+function callRow(c) {
+  const ms = c.ms ?? (c.status === "start" ? Date.now() - new Date(c.startedAt) : undefined);
+  const u = c.usage ? `${usageText({ ...c.usage, costUsd: c.usage.costUsd ?? 0 })} · ${c.usage.tools} tools` : c.status === "start" ? "running" : "";
+  return `<details data-key="trace:${esc(c.id)}" class="${c.status === "failed" ? "failed" : ""}">
+    <summary>${icon("chevron", "sm")}<strong>${esc(c.label)}</strong><span class="faint">${esc(c.model)} ${esc(c.effort)}</span><span class="usage">${esc(secs(ms))}${u ? ` · ${esc(u)}` : ""}</span></summary>
+    ${traceView(c)}
+  </details>`;
+}
+
+function traceView(c) {
+  const records = traces.get(c.id);
+  if (!records) return `<div class="trace faint">Loading…</div>`;
+  const results = new Map(records.filter((r) => r.type === "result").map((r) => [r.id, r]));
+  const prompt = records.find((r) => r.type === "prompt");
+  const end = records.find((r) => r.type === "end");
+  return `<div class="trace">
+    ${c.error ? `<div class="err">${esc(c.error)}</div>` : ""}
+    ${prompt ? `<details data-key="prompt:${esc(c.id)}"><summary>${icon("chevron", "sm")}Prompt</summary><pre>${esc(prompt.text)}</pre></details>` : ""}
+    ${records.filter((r) => r.type === "tool").map((t) => {
+      const r = results.get(t.id);
+      const took = r ? secs(new Date(r.t) - new Date(t.t)) : "running";
+      return `<div class="tool ${r?.error ? "error" : ""}"><div class="head"><strong>${esc(t.name)}</strong><span class="usage">${esc(took)}</span></div>
+        <pre>${esc(pretty(t.input))}</pre>${r?.output ? `<details data-key="out:${esc(c.id + t.id)}"><summary>${icon("chevron", "sm")}Output</summary><pre>${esc(r.output)}</pre></details>` : ""}</div>`;
+    }).join("")}
+    ${end?.text ? `<details data-key="end:${esc(c.id)}"><summary>${icon("chevron", "sm")}Final answer</summary><pre>${esc(end.text)}</pre></details>` : ""}
+  </div>`;
+}
+
+const pretty = (text) => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
 
 // Each criterion with what proves it: the image or video inline, a log as its excerpt.
 function evidenceList(d, items) {
@@ -799,7 +882,14 @@ function agentsTab(all) {
 }
 
 function runTab(d) {
-  const facts = [["Repo", d.repo, true], ["Branch", d.branch], ["Worktree", d.run.worktree, true], ["Started", d.startedAt && new Date(d.startedAt).toLocaleString()], ["Process", d.alive ? `pid ${d.pid}` : "not running"]];
+  const calls = agentCalls(d);
+  const u = sumUsage(calls);
+  const stages = d.events.filter((e) => e.type === "stage");
+  const wall = stages.length ? (d.alive ? Date.now() : new Date(stages.at(-1).t)) - new Date(stages[0].t) : undefined;
+  const facts = [["Repo", d.repo, true], ["Branch", d.branch], ["Worktree", d.run.worktree, true], ["Started", d.startedAt && new Date(d.startedAt).toLocaleString()], ["Process", d.alive ? `pid ${d.pid}` : "not running"],
+    ["Wall time", secs(wall)], ["Agent calls", `${calls.length} · ${u.tools} tool calls`],
+    ["Tokens", `${num(u.input)} in · ${num(u.cacheRead)} cache read · ${num(u.cacheWrite)} cache write · ${num(u.output)} out`],
+    ["Cost", `${usd(u.costUsd)} API-price estimate${u.unpriced ? ` · ${u.unpriced} Codex call${u.unpriced > 1 ? "s" : ""} not priced` : ""}`]];
   return `<dl class="facts-list">${facts.map(([k, v, code]) => `<dt>${k}</dt><dd>${code ? `<code>${esc(v)}</code>` : esc(v)}</dd>`).join("")}</dl>`;
 }
 

@@ -106,7 +106,7 @@ plan-update       plan-update.json         proposed edits to later phases; appli
 ```
 
 Everything the run knows is in `<worktree>/.factory/` (git-ignored): the artifacts above, `result.json`,
-`log.jsonl` (stage durations), `events.jsonl` (what the progress page and resume read), `steer.md`,
+`log.jsonl` (stage durations), `events.jsonl` (what the progress page and resume read; one `agent` event per call with its stage, model, time, tokens and cost), `trace/<id>.jsonl` (per agent call: prompt, each tool call with input and output, final answer; fetched when its row opens on the page), `steer.md`,
 `phase.json`, `run.json`, `replan.md`, `plan-update.md`.
 
 Decisions (`questions.jsonl`) are the plan's, shared by its phases: `<repo>/.factory/plans/<name>-<hash>/`, also

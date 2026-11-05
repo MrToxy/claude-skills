@@ -8,7 +8,7 @@ import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/cla
 const WORKSPACES = ["demo/", "evidence/"];
 // What the script and the page write while an agent runs and never read back as a result: logs (resume.log: a
 // resume started from the page), page messages.
-const UNCHECKED = [...WORKSPACES, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/"];
+const UNCHECKED = [...WORKSPACES, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/", "trace/"];
 
 // Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run, the run's own and any
 // other, such as the plan's decisions store in the main checkout.

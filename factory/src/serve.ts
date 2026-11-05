@@ -30,6 +30,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method === "GET" && parts.length === 3) return send({ res, status: 200, body: detail(run) });
   if (req.method === "POST" && parts[3] === "answers" && parts[4]) return send({ res, status: 200, body: answer({ run, id: parts[4], body: await json(req) }) });
   if (req.method === "GET" && parts[3] === "evidence" && parts[4]) return evidenceFile({ res, run, name: parts[4] });
+  if (req.method === "GET" && parts[3] === "trace" && parts[4]) return send({ res, status: 200, body: agentTrace({ run, id: parts[4] }) });
   if (req.method === "POST" && parts[3] === "resume") return send({ res, status: 200, body: resume(run) });
   if (req.method === "POST" && parts[3] === "steer") return send({ res, status: 200, body: steer({ run, body: await json(req) }) });
   send({ res, status: 404, body: { error: "not found" } });
@@ -208,6 +209,12 @@ async function json(req: IncomingMessage): Promise<unknown> {
   let text = "";
   for await (const chunk of req) text += chunk;
   return text ? JSON.parse(text) : {};
+}
+
+// One agent call's prompt, tool calls with input and output, and usage, as the run recorded them.
+function agentTrace({ run, id }: { run: Known; id: string }): unknown[] {
+  if (!/^[a-z0-9]+$/.test(id)) return [];
+  return readJsonl({ file: join(run.dir, "trace", `${id}.jsonl`) });
 }
 
 // One file the evidence stage captured, for the page to show beside its criterion.
