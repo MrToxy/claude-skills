@@ -74,6 +74,7 @@ async function prove({ run, agents, commands, findings }: { run: Run; agents: Ag
     schema: proofs,
     hooks: { PreToolUse: [limitWrites({ cwd, allow: ({ path, exists }) => !exists && isProof(path), why: "prove only creates new test files with `prove` in the name" })] },
     vars: {
+      design: designText(readDesign(run)),
       decisions: decisionsText({ run }),
       findings: findings.map((f, i) => `[${i}] ${f.file}:${f.line} (${f.severity}) ${f.issue_identity}: ${f.rationale}`).join("\n"),
     },
