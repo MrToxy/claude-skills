@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Agents, Stage } from "./agents.ts";
 import {
@@ -41,7 +41,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "fix", agents: ["fix", "tiebreak"], artifact: "fix-<round>.json" },
   { stage: "gates.fix", agents: ["fix-gate"], artifact: "gates.fix-<round>.json" },
   { stage: "evidence", agents: ["evidence"], artifact: "evidence-<round>.json" },
-  { stage: "verify-done", agents: ["verify"], artifact: "verify-done-<round>.json" },
+  { stage: "verify-done", agents: ["verify", "look"], artifact: "verify-done-<round>.json" },
   { stage: "demo", agents: ["demo"], artifact: "demo.json" },
   { stage: "pr", agents: ["pr"], artifact: "pr.json" },
   { stage: "plan-update", agents: ["plan"], artifact: "plan-update.json" },
@@ -235,7 +235,7 @@ function fix({ run, agents, review: found, from, round }: Ctx & { review: Review
   });
 }
 
-// Evidence from the final code, then the verifier with it. Anything unmet or out of scope gets one fix round and
+// Evidence from the final code, then verify-done with it. Anything unmet or out of scope gets one fix round and
 // one more look; still unmet goes to the PR, which opens as a draft. → evidence-<n>.json, verify-done-<n>.json
 async function finalCheck({ run, agents, commands, start, round }: Ctx & { commands: ProjectCommands; start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence }> {
   const first = await check({ run, agents, start, round: 1 });
@@ -245,22 +245,49 @@ async function finalCheck({ run, agents, commands, start, round }: Ctx & { comma
   return check({ run, agents, start, round: 2 });
 }
 
+// The script's run of the walkthrough, then verify-done. A red step is an unmet criterion, not a failed stage: only a
+// walkthrough whose steps all held must have left its main capture.
 async function check({ run, agents, start, round }: Ctx & { start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence }> {
   const evidence = await stage({
     run, name: "evidence", round, schema: Evidence,
-    fn: () => withHarness({ run, fn: (up) => captureEvidence({ run, agents, start, up }) }),
+    fn: async () => {
+      await askUnprovenUi({ run, start });
+      return withHarness({ run, fn: (up) => captureEvidence({ run, agents, start, up }) });
+    },
     checks: ({ items }) => {
-      const missing = items.filter((e) => !e.file.startsWith(".factory/evidence/") || !existsSync(join(run.worktree, e.file)) || !statSync(join(run.worktree, e.file)).size);
+      const held = items.filter((e) => e.steps.every((s) => s.code === 0));
+      const missing = held.filter((e) => !e.file.startsWith(".factory/evidence/") || !existsSync(join(run.worktree, e.file)) || !statSync(join(run.worktree, e.file)).size);
       const expected = readDesign(run).acceptance.length;
       return [
         { check: "one item per criterion", ok: items.length === expected, note: `${items.length} of ${expected}` },
-        { check: "every item has a file in .factory/evidence/", ok: missing.length === 0, note: missing.map((e) => e.file).join(", ") || "all present" },
+        { check: "every walkthrough that held left its file in .factory/evidence/", ok: missing.length === 0, note: missing.map((e) => e.file).join(", ") || `${held.length} of ${items.length} held` },
         cleanWorktree(run),
       ];
     },
   });
   const done = await stage({ run, name: "verify-done", round, schema: Review, fn: () => verifyDone({ run, agents, start, evidence }) });
   return { done, evidence };
+}
+
+// Files a person sees rendered. A test file is not one.
+const UI_FILES = ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.html", "**/*.css", "**/*.scss"];
+
+// The phase changed UI files, yet no criterion is proven by what a person sees: preflight picked how the phase is
+// proven, and the diff says that misses the UI. I decide whether to go on without it; --yes stops.
+async function askUnprovenUi({ run, start }: { run: Run; start: string }): Promise<void> {
+  const ui = changed({ run, from: start, to: "HEAD" }).filter((f) => !isTest(f) && UI_FILES.some((glob) => matchesGlob(f, glob)));
+  const seen = readDesign(run).acceptance.some((a) => a.evidence.kind === "screenshot" || a.evidence.kind === "video");
+  if (!ui.length || seen) return;
+  const { answer: reply } = await answer({
+    run,
+    question: {
+      question: `This phase changes ${ui.length} UI file(s), but no acceptance criterion is proven by a screenshot or video, so no one checks what a person sees. Go on without it? (yes, or enter to stop)`,
+      checked: ui.slice(0, 10),
+      default: "stop the run",
+      blocking: true,
+    },
+  });
+  if (!/^y(es)?\b/i.test(reply.trim())) throw new Error(`the phase changes UI files (${ui.slice(0, 5).join(", ")}) and no criterion is proven by a screenshot or video; stopped. Resume and answer yes to go on, or replan with a screenshot criterion.`);
 }
 
 // One command to try the flow by hand, its files in .factory/demo/. → demo.json

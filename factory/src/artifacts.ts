@@ -105,9 +105,31 @@ export const Review = z.object({
 export type Review = z.infer<typeof Review>;
 export type Unmet = Review["unmet"][number];
 
-// evidence-<round>.json: one file under .factory/evidence/ per acceptance criterion, in the design's order.
+// The walkthrough the evidence agent writes, one item per acceptance criterion in the design's order: the steps a
+// consumer of the change takes and the named tests, each a command the script then runs. Exit code decides.
+const step = z.object({
+  say: z.string().describe("What the step does, as the consumer would say it: open the sign-up page, submit the form"),
+  command: z.string().describe("One shell command, run from the worktree root; exit 0 = the step held"),
+  capture: z.string().nullable().describe("The file under .factory/evidence/ this command writes (a screenshot, a log), or null"),
+});
+const namedTest = z.object({
+  file: z.string(),
+  name: z.string(),
+  command: z.string().describe("Runs only this test, from the worktree root, with a reporter that prints each test's name"),
+});
+const walked = z.object({
+  criterion: z.string(),
+  kind: Design.shape.acceptance.element.shape.evidence.shape.kind,
+  file: z.string().describe("The main capture, a path starting with .factory/evidence/: what a person looks at first"),
+  excerpt: z.string().describe("For the person reading the PR: what the capture shows"),
+});
+export const Walkthrough = z.object({ items: z.array(walked.extend({ steps: z.array(step), tests: z.array(namedTest) })) });
+
+// evidence-<round>.json: the walkthrough as the script ran it, each step and test with its exit code and output tail.
+// A step after a red one is not run (code -1). Defaults: older evidence-N.json, from before the script ran steps.
+const ran = { code: z.number(), out: z.string() };
 export const Evidence = z.object({
-  items: z.array(z.object({ criterion: z.string(), kind: Design.shape.acceptance.element.shape.evidence.shape.kind, file: z.string(), excerpt: z.string() })),
+  items: z.array(walked.extend({ steps: z.array(step.extend(ran)).default([]), tests: z.array(namedTest.extend(ran)).default([]) })),
 });
 export type Evidence = z.infer<typeof Evidence>;
 

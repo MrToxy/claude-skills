@@ -18,9 +18,9 @@ Decisions already made in this plan (what they settle is not an open question):
 4. With every answer in, call propose_design with the design note:
    - approach: the files you will touch, the approach, and the existing code it reuses.
    - nonGoals: what this phase deliberately leaves out, so nobody builds it.
-   - acceptance: the phase's criteria verbatim; criteria drafted by the factory may be rewritten. Add what the answers made a criterion, marked "(added)". Each one observable and testable, with:
+   - acceptance: the phase's criteria verbatim; criteria drafted by the factory may be rewritten. Add what the answers made a criterion, marked "(added)". A criterion that only restates a gate (type check, lint, build, format, the test suite passing) is not one: the factory runs every gate on every change, so it goes in done instead. Each one observable and testable, with:
      - tests: the tests that will show it, by file and name (new or changed in this phase).
-     - evidence: what proves it to a person once built. A screenshot or video when a person sees the result in a UI; test output or a log otherwise. Say what to capture and how; the local harness below is what evidence runs against.
+     - evidence: how its consumer would see it hold once built; the evidence agent walks it that way. A customer in a UI: screenshot (or video, plus screenshots), of which page in which state. A client of an API: a log of the requests and responses. An operator of a CLI: a log of the commands and their output. Calling code of a library: a log of a short script's output. An internal change: test output. Say what to capture and how; the local harness below is what evidence runs against. A change to UI files with no screenshot or video criterion stops the run to ask before evidence.
    - done: what done means beyond the criteria (gates green, data migrated, docs updated...).
 5. propose_design returns approved, or what the operator wants changed: revise and propose again until approved. Then return answered.
 

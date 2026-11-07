@@ -263,37 +263,122 @@ function writeConventionsCache(report: z.infer<typeof conventionsReport>): void 
 const verification = z.object({
   criteria: z.array(z.object({ criterion: z.string(), met: z.boolean(), evidence: z.string().describe("file:line, test name, or command output that shows it") })),
   crossed: z.array(z.object({ nonGoal: z.string(), where: z.string().describe("file:line in the diff") })).describe("Non-goals the change does anyway"),
+  done: z.object({ met: z.boolean(), evidence: z.string() }).nullable().describe("Whether the phase meets the design note's Done; null when not asked"),
 });
 
-// The last word before the PR: the verifier with the captured evidence, plus every test the design names, present.
+// The last word before the PR, from four sides. The code: every walkthrough step and named test exited 0 when the
+// script ran it, and each named test is in this phase's diff, printed by its run and not skipped in its file. The
+// look agent: each screenshot, judged from the image alone. The verifier: the code, the tests and the script's
+// results (never the evidence agent's own account of them), plus the design note's Done.
 export async function verifyDone({ run, agents, start, evidence }: { run: Run; agents: Agents; start: string; evidence: Evidence }): Promise<Review> {
-  const shown = evidence.items.map((e, i) => `${i + 1}. ${e.criterion}\n   ${e.kind}: ${e.file}\n   ${e.excerpt}`).join("\n");
-  const unmet = await verify({ run, agents, start, evidence: shown, label: "verify-done" });
-  return { toFix: [], dropped: [], unmet: [...missingTests({ run, start }), ...unmet] };
+  const [seen, unmet] = await Promise.all([
+    look({ run, agents, evidence }),
+    verify({ run, agents, start, evidence: scriptResults(evidence), label: "verify-done", judgeDone: true }),
+  ]);
+  return { toFix: [], dropped: [], unmet: [...untested({ run, start, evidence }), ...seen, ...unmet] };
 }
 
-function missingTests({ run, start }: { run: Run; start: string }): Unmet[] {
+// What the script saw, per criterion: each command, its exit code and capture; the output tail of a red step and of each test.
+function scriptResults(evidence: Evidence): string {
+  return evidence.items.map((e, i) => [
+    `${i + 1}. ${e.criterion} (${e.kind})`,
+    ...e.steps.map((s) => `   step ${s.code === 0 ? "✓" : `✗ exit ${s.code}`}: \`${s.command}\`${s.capture ? ` → ${s.capture}` : ""}${s.code === 0 ? "" : `\n${s.out.replace(/^/gm, "      ")}`}`),
+    ...e.tests.map((t) => `   test ${t.code === 0 ? "✓" : `✗ exit ${t.code}`}: ${t.file} › ${t.name}: \`${t.command}\`\n${tail({ text: t.out, lines: 15 }).replace(/^/gm, "      ")}`),
+  ].join("\n")).join("\n");
+}
+
+// Every criterion was walked and every step held; every test the design names is in the diff, ran, and passed.
+function untested({ run, start, evidence }: { run: Run; start: string; evidence: Evidence }): Unmet[] {
   const changed = new Set(git({ args: ["diff", "--name-only", start, "HEAD"], cwd: run.worktree }).split("\n"));
-  const present = ({ file, name }: { file: string; name: string }) =>
-    changed.has(file) && existsSync(join(run.worktree, file)) && readFileSync(join(run.worktree, file), "utf8").includes(name);
-  return readDesign(run).acceptance.flatMap((a) =>
-    a.tests.filter((t) => !present(t)).map((t) => ({ criterion: a.criterion, evidence: `the design names test "${t.name}" in ${t.file}; it is not in this phase's diff` })));
+  return readDesign(run).acceptance.flatMap((a, i): Unmet[] => {
+    const item = evidence.items[i];
+    const red = item?.steps.find((s) => s.code !== 0);
+    const walk = !item?.steps.length
+      ? [{ criterion: a.criterion, evidence: "the evidence walkthrough has no steps for it" }]
+      : red ? [{ criterion: a.criterion, evidence: `walkthrough step "${red.say}" exited ${red.code}: \`${red.command}\`\n${tail({ text: red.out, lines: 10 })}` }] : [];
+    const tests = a.tests.flatMap(({ file, name }) => {
+      const source = existsSync(join(run.worktree, file)) ? readFileSync(join(run.worktree, file), "utf8") : "";
+      const why = !changed.has(file) || !source.includes(name)
+        ? "it is not in this phase's diff"
+        : testRan({ name, source, run: item?.tests.find((t) => t.file === file && t.name === name) });
+      return why ? [{ criterion: a.criterion, evidence: `the design names test "${name}" in ${file}; ${why}` }] : [];
+    });
+    return [...walk, ...tests];
+  });
 }
 
-// The verifier checks every acceptance criterion (latest version) against the whole phase diff.
-async function verify({ run, agents, start, evidence = "Not captured yet: judge from the code and tests.", label = "verify" }: {
-  run: Run; agents: Agents; start: string; evidence?: string; label?: string;
+const SKIPPED = /\b(?:it|test|describe|context)\.(?:skip|todo)\b|\bx(?:it|test|describe)\b|\.skip\(|@pytest\.mark\.skip|@Disabled\b|\bt\.Skip\(/;
+
+// Why a named test doesn't count as run, or null when it does: its command exited 0, printed its name, and no line
+// of its file that names it marks it skipped. Runner output for "skipped" differs by runner; the source does not.
+export function testRan({ name, source, run }: { name: string; source: string; run?: { code: number; out: string } }): string | null {
+  if (!run) return "the evidence walkthrough never ran it";
+  if (run.code !== 0) return `its run exited ${run.code}`;
+  if (!run.out.includes(name)) return "its run's output never names it, so it may not have run";
+  if (source.split("\n").some((l) => l.includes(name) && SKIPPED.test(l))) return "it is marked skipped in its file";
+  return null;
+}
+
+function isImage(file: string | null): file is string {
+  return Boolean(file && /\.(png|jpe?g|webp)$/i.test(file));
+}
+
+const looked = z.object({ criteria: z.array(z.object({ index: z.number(), met: z.boolean(), saw: z.string().describe("What in the images decides it") })) });
+
+// The criteria a person sees in a UI, judged by a model that opens the screenshots and reads nothing else: not the
+// code, not what the evidence agent said they show. A video is for the person; no model here reads one, so a
+// screenshot or video criterion with no screenshot captured is unmet.
+async function look({ run, agents, evidence }: { run: Run; agents: Agents; evidence: Evidence }): Promise<Unmet[]> {
+  const design = readDesign(run);
+  const visual = design.acceptance.flatMap((a, i) => {
+    if (a.evidence.kind !== "screenshot" && a.evidence.kind !== "video") return [];
+    const item = evidence.items[i];
+    const images = [...new Set([item?.file ?? null, ...(item?.steps ?? []).filter((s) => s.code === 0).map((s) => s.capture)])]
+      .filter(isImage).filter((f) => existsSync(join(run.worktree, f)));
+    return [{ index: i, criterion: a.criterion, what: a.evidence.what, images }];
+  });
+  const blind = visual.filter((v) => !v.images.length).map((v) => ({ criterion: v.criterion, evidence: "no screenshot was captured for it, so no one looked" }));
+  const judged = visual.filter((v) => v.images.length);
+  if (!judged.length) return blind;
+  const { data } = await runAgent({
+    role: agents.look,
+    label: "look",
+    cwd: run.worktree,
+    schema: looked,
+    vars: { criteria: judged.map((v) => `[${v.index}] ${v.criterion}\n   should show: ${v.what}\n   images: ${v.images.join(", ")}`).join("\n") },
+  });
+  return [
+    ...blind,
+    ...judged.flatMap((v) => {
+      const verdict = data.criteria.find((c) => c.index === v.index);
+      if (!verdict) return [{ criterion: v.criterion, evidence: "look returned no verdict for it" }];
+      return verdict.met ? [] : [{ criterion: v.criterion, evidence: `screenshot: ${verdict.saw}` }];
+    }),
+  ];
+}
+
+// The verifier checks every acceptance criterion (latest version) against the whole phase diff. judgeDone: also the
+// design note's Done, asked only at verify-done, once the gates are green on the final code.
+async function verify({ run, agents, start, evidence = "Not captured yet: judge from the code and tests.", label = "verify", judgeDone = false }: {
+  run: Run; agents: Agents; start: string; evidence?: string; label?: string; judgeDone?: boolean;
 }): Promise<Unmet[]> {
+  const design = readDesign(run);
   const { data } = await runAgent({
     role: agents.verify,
     label,
     cwd: run.worktree,
     schema: verification,
-    vars: { start, phase: phaseText(readPhase(run)), design: designText(readDesign(run)), evidence, decisions: decisionsText({ run }) },
+    vars: {
+      start, phase: phaseText(readPhase(run)), design: designText(design), evidence, decisions: decisionsText({ run }),
+      done: judgeDone
+        ? `Also judge Done, the design note's "what done means" beyond the criteria. Every gate the run requires is green on this code. Return done: met or not, with the evidence.`
+        : "Return done: null.",
+    },
   });
   return [
     ...data.criteria.filter((c) => !c.met).map((c) => ({ criterion: c.criterion, evidence: c.evidence })),
     ...data.crossed.map((c) => ({ criterion: `non-goal crossed: ${c.nonGoal}`, evidence: c.where })),
+    ...(judgeDone && !data.done?.met ? [{ criterion: `done: ${design.done}`, evidence: data.done?.evidence ?? "the verifier returned no verdict on Done" }] : []),
   ];
 }
 

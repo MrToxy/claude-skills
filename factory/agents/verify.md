@@ -12,10 +12,11 @@ A criterion is met only when code implements it AND a test or a traced code path
 The approved design note: its criteria, non-goals and what done means:
 {{design}}
 
-Evidence captured for each criterion (read the files; an image or log that shows the criterion failing makes it unmet):
+What the script saw when it ran each criterion's walkthrough and named tests: every command and its exit code, which are facts. Read the log files they captured; a log that shows the criterion failing makes it unmet. Screenshots are judged by another model from the images; judge the code and logs:
 {{evidence}}
 
 Decisions:
 {{decisions}}
 
 Return one entry per criterion, in order. List in crossed every non-goal the diff does anyway, with file:line.
+{{done}}

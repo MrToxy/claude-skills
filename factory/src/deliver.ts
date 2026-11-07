@@ -1,24 +1,51 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
-import { Evidence, type Classification, type Demo, type Review } from "./artifacts.ts";
+import { Walkthrough, type Classification, type Demo, type Evidence, type Review } from "./artifacts.ts";
+import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { browserSession, harnessText } from "./harness.ts";
-import { gh, git, type Run as Ran } from "./shell.ts";
+import { gh, git, sh, tail, type Run as Ran } from "./shell.ts";
 import { approve, decisionsText, designText, readDesign, readPhase, record, type Run } from "./state.ts";
 
-// The proof the design note asks for, one file per criterion under .factory/evidence/, from the final code.
+const STEP_TIMEOUT_MS = 5 * 60_000;
+
+// The proof the design note asks for, from the final code. The agent uses the change as its consumer would and
+// writes that down as commands; the script clears what the agent captured and runs the commands itself, so a step
+// held only when its command exited 0 here, and every file under .factory/evidence/ comes from that run.
 export async function captureEvidence({ run, agents, start, up }: { run: Run; agents: Agents; start: string; up?: Ran }): Promise<Evidence> {
+  const browser = browserSession(run);
   const { data } = await runAgent({
     role: agents.evidence,
     label: "evidence",
     cwd: run.worktree,
-    schema: Evidence,
-    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, up }), browser: browserSession(run) },
+    schema: Walkthrough,
+    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, up }), browser },
   });
-  return data;
+  const dir = join(run.dir, "evidence");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  // Each criterion's walkthrough starts where the agent's exploration left the browser; its first step opens a URL.
+  return {
+    items: data.items.map((item) => {
+      let red = false;
+      const steps = item.steps.map((s) => {
+        if (red) return { ...s, code: -1, out: "not run: an earlier step failed" };
+        const r = runStep({ run, command: s.command });
+        red = r.code !== 0;
+        return { ...s, ...r };
+      });
+      return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command }) })) };
+    }),
+  };
+}
+
+function runStep({ run, command }: { run: Run; command: string }): { code: number; out: string } {
+  const r = sh({ cmd: command, cwd: run.worktree, timeoutMs: STEP_TIMEOUT_MS });
+  line(`  ${r.code === 0 ? "✓" : "✗"} ${command.slice(0, 120)}`);
+  return { code: r.timedOut ? 124 : r.code, out: tail({ text: r.timedOut ? `${r.out}\n(timed out after ${STEP_TIMEOUT_MS / 60_000} min)` : r.out, lines: 40 }) };
 }
 
 const demoPlan = z.object({ command: z.string().describe("One shell command, run from the worktree root"), howToTest: z.array(z.string()) });
@@ -101,9 +128,15 @@ function attention({ classification, review, demo, evidence }: { classification:
   if (gaps.length)
     parts.push(`**Known gaps**: review findings no test could show, not fixed\n${gaps.map((f) => `- \`${f.file}:${f.line}\` ${f.issue_identity} (${f.severity}, ${f.by.join("+")}): ${f.rationale.replaceAll("\n", " ").slice(0, 300)}`).join("\n")}`);
   // Images and video stay on the progress page: gh cannot upload them.
-  parts.push(`**Evidence**\n${evidence.items.map((e) => `- ${e.criterion}\n  ${e.kind} \`${e.file}\`: ${e.excerpt.replaceAll("\n", " ").slice(0, 300)}`).join("\n")}`);
+  parts.push(`**Evidence**\n${evidence.items.map((e) => `- ${e.criterion}\n  ${e.kind} \`${e.file}\`: ${e.excerpt.replaceAll("\n", " ").slice(0, 300)}\n  ${walked(e)}`).join("\n")}`);
   parts.push(`**Try it:** \`${demo.command}\`${demo.starts ? "" : " ⚠️ did not start cleanly"}\n${demo.howToTest.map((s) => `- ${s}`).join("\n")}`);
   return `${parts.join("\n\n")}\n\n---\n`;
+}
+
+// How the script's run of the walkthrough went: steps and named tests that exited 0, of all.
+function walked(e: Evidence["items"][number]): string {
+  const ok = (rs: { code: number }[]) => rs.filter((r) => r.code === 0).length;
+  return `script ran: ${ok(e.steps)}/${e.steps.length} steps ✓, ${ok(e.tests)}/${e.tests.length} named tests ✓`;
 }
 
 const planUpdate = z.object({ summary: z.array(z.string()), plan: z.string().describe("The full updated plan text") });
