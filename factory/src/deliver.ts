@@ -34,8 +34,11 @@ export async function captureEvidence({ run, agents, start, up }: { run: Run; ag
       const steps = item.steps.map((s) => {
         if (red) return { ...s, code: -1, out: "not run: an earlier step failed" };
         const r = runStep({ run, command: s.command });
-        red = r.code !== 0;
-        return { ...s, ...r };
+        // Exit 0 without its capture: the command wrote it elsewhere (agent-browser resolves a relative path from its daemon's directory).
+        const lost = r.code === 0 && s.capture !== null && !existsSync(join(run.worktree, s.capture));
+        const result = lost ? { code: 1, out: `${r.out}\nexited 0 but ${s.capture} does not exist` } : r;
+        red = result.code !== 0;
+        return { ...s, ...result };
       });
       // A test's output is kept longer: verify-done looks for the test's name in it.
       return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command, lines: 400 }) })) };

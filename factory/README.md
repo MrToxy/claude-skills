@@ -124,7 +124,7 @@ worktree <repo>.worktrees/<slug>, branch factory/<slug>
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
 conventions       conventions.json         rules frozen in .factory/conventions/ with base's violations; rebuilt when inputs changed (SETUP.md § 2)
-preflight         preflight.json           every answered + asked question is recorded, every criterion has a test; asks blocking questions as it reads (ask tool), then a design note (approach, non-goals, criteria with tests + evidence, done) through propose_design until you approve; the note's criteria replace phase.json's
+preflight         preflight.json           every answered + asked question is recorded, every criterion has a test (screenshot/video ones may go without); asks blocking questions as it reads (ask tool), then a design note (approach, non-goals, criteria with tests + evidence, done) through propose_design until you approve; the note's criteria replace phase.json's
 implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
 gates.implement   gates.implement.json     format?, typecheck, lint (+ the factory's rules), build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
 simplify          simplify.json            no test file deleted; simplify-net plans changes + names or writes (`pin` files) the tests pinning each, green on the code as is; simplify edits only planned files, never tests; edits outside the plan undone; net lines added or a pin red → all undone; pins removed
@@ -247,6 +247,10 @@ Built autonomously; each is João's to confirm or reverse.
   button (it resumes inside the VM), a repo's `.factory/harness` in the VM (bisondesk's still reads core's
   `.env.dev`, which never enters the VM), a plan file as input, questions answered through `msb exec --tty`
   (every run used `--yes`; stdin was only proven piped).
+
+- Done verification (2026-11-07): toy web repo in a VM (`--yes --no-pr`): the script replayed 6 walkthroughs (12 steps,
+  2 named-test runs), all exit 0; look opened 5 screenshots and judged 4 UI criteria met; verify-done had no unmet.
+  Not yet: an unmet criterion through the fix round, the UI-without-screenshot question, a run with a harness.
 
 ## Eval results (2026-10-27, default `agents.yml`)
 

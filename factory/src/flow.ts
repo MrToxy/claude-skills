@@ -113,10 +113,11 @@ function preparePhase({ run, agents }: Ctx): Promise<Preflight> {
     fn: () => preflight({ run, agents }),
     checks: ({ answered, asked, design }) => {
       const logged = readDecisions(run).filter((d) => d.phase === run.slug).length;
-      const untested = design.acceptance.filter((a) => !a.tests.length).map((a) => a.criterion);
+      // A screenshot or video criterion is proven by its walkthrough and the look agent; a test is optional there.
+      const untested = design.acceptance.filter((a) => !a.tests.length && a.evidence.kind !== "screenshot" && a.evidence.kind !== "video").map((a) => a.criterion);
       return [
         { check: "every question recorded", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` },
-        { check: "every criterion has a test", ok: untested.length === 0, note: untested.join("; ") || `${design.acceptance.length} criteria` },
+        { check: "every criterion without a screenshot or video has a test", ok: untested.length === 0, note: untested.join("; ") || `${design.acceptance.length} criteria` },
       ];
     },
   });
