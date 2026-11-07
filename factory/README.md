@@ -236,8 +236,10 @@ Built autonomously; each is João's to confirm or reverse.
 - `pr` stage end to end (push, `gh pr create`, `/visual-pr` editing the body): no throwaway GitHub repo was created overnight. Everything up to and including the demo ran on a fixture repo.
 
 - VM (2026-11-07): toy repo end to end in a VM (Claude-only agents, `--no-pr`), resume of a stopped VM, branches
-  fetched back, VM removed. Not yet: Codex in the VM, `pr` from the VM through the bastion (allowlist unit-tested
-  only), the progress page's Resume
+  fetched back, VM removed. `pr` from the VM through the bastion on a private throwaway repo: PR opened, `/visual-pr`
+  edited its body through the shim; from inside the VM, merge, close, `--base`, `api -X PUT …/merge`, GraphQL and
+  `-R` refused, `git push origin HEAD:main` landed only in the outbox, a second `factory/*` ref locked every call.
+  Not yet: Codex in the VM, the progress page's Resume
   button (it resumes inside the VM), a repo's `.factory/harness` in the VM (bisondesk's still reads core's
   `.env.dev`, which never enters the VM), a plan file as input, questions answered through `msb exec --tty`
   (every run used `--yes`; stdin was only proven piped).
