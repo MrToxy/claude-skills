@@ -230,7 +230,8 @@ function fix({ run, agents, review: found, from, round }: Ctx & { review: Review
       return { before, after: head({ cwd: run.worktree }), dropped, unresolved };
     },
     checks: ({ before, after, dropped, unresolved }) => [
-      { check: "fix changed code", ok: before !== after || dropped > 0 || unresolved.length > 0, note: `${before.slice(0, 7)}..${after.slice(0, 7)}${dropped ? `, ${dropped} dropped for a recorded decision` : ""}${unresolved.length ? `, proof still red: ${unresolved.map((f) => f.issue_identity).join(", ")}` : ""}` },
+      // Unmet criteria alone may need no code change (a walkthrough step that was wrong): the next evidence run retries.
+      { check: "fix changed code", ok: before !== after || dropped > 0 || unresolved.length > 0 || found.toFix.length === 0, note: `${before.slice(0, 7)}..${after.slice(0, 7)}${dropped ? `, ${dropped} dropped for a recorded decision` : ""}${unresolved.length ? `, proof still red: ${unresolved.map((f) => f.issue_identity).join(", ")}` : ""}` },
     ],
   });
 }
@@ -255,7 +256,7 @@ async function check({ run, agents, start, round }: Ctx & { start: string; round
       return withHarness({ run, fn: (up) => captureEvidence({ run, agents, start, up }) });
     },
     checks: ({ items }) => {
-      const held = items.filter((e) => e.steps.every((s) => s.code === 0));
+      const held = items.filter((e) => e.steps.length && e.steps.every((s) => s.code === 0));
       const missing = held.filter((e) => !e.file.startsWith(".factory/evidence/") || !existsSync(join(run.worktree, e.file)) || !statSync(join(run.worktree, e.file)).size);
       const expected = readDesign(run).acceptance.length;
       return [

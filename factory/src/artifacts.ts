@@ -120,7 +120,7 @@ const namedTest = z.object({
 const walked = z.object({
   criterion: z.string(),
   kind: Design.shape.acceptance.element.shape.evidence.shape.kind,
-  file: z.string().describe("The main capture, a path starting with .factory/evidence/: what a person looks at first"),
+  file: z.string().describe("The main capture: one of the steps' capture paths, starting with .factory/evidence/; what a person looks at first"),
   excerpt: z.string().describe("For the person reading the PR: what the capture shows"),
 });
 export const Walkthrough = z.object({ items: z.array(walked.extend({ steps: z.array(step), tests: z.array(namedTest) })) });

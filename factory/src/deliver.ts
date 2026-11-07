@@ -37,15 +37,16 @@ export async function captureEvidence({ run, agents, start, up }: { run: Run; ag
         red = r.code !== 0;
         return { ...s, ...r };
       });
-      return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command }) })) };
+      // A test's output is kept longer: verify-done looks for the test's name in it.
+      return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command, lines: 400 }) })) };
     }),
   };
 }
 
-function runStep({ run, command }: { run: Run; command: string }): { code: number; out: string } {
+function runStep({ run, command, lines = 40 }: { run: Run; command: string; lines?: number }): { code: number; out: string } {
   const r = sh({ cmd: command, cwd: run.worktree, timeoutMs: STEP_TIMEOUT_MS });
   line(`  ${r.code === 0 ? "✓" : "✗"} ${command.slice(0, 120)}`);
-  return { code: r.timedOut ? 124 : r.code, out: tail({ text: r.timedOut ? `${r.out}\n(timed out after ${STEP_TIMEOUT_MS / 60_000} min)` : r.out, lines: 40 }) };
+  return { code: r.timedOut ? 124 : r.code, out: tail({ text: r.timedOut ? `${r.out}\n(timed out after ${STEP_TIMEOUT_MS / 60_000} min)` : r.out, lines }) };
 }
 
 const demoPlan = z.object({ command: z.string().describe("One shell command, run from the worktree root"), howToTest: z.array(z.string()) });
