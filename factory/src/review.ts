@@ -371,7 +371,7 @@ async function verify({ run, agents, start, evidence = "Not captured yet: judge 
     vars: {
       start, phase: phaseText(readPhase(run)), design: designText(design), evidence, decisions: decisionsText({ run }),
       done: judgeDone
-        ? `Also judge Done, the design note's "what done means" beyond the criteria. Every gate the run requires is green on this code. Return done: met or not, with the evidence.`
+        ? `Also judge Done, the design note's "what done means" beyond the criteria. Every gate the run requires is green on this code. The factory commits each stage itself: how the work is committed or branched is not part of Done, and never a reason it is unmet. Return done: met or not, with the evidence.`
         : "Return done: null.",
     },
   });

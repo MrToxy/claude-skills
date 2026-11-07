@@ -250,7 +250,10 @@ Built autonomously; each is João's to confirm or reverse.
 
 - Done verification (2026-11-07): toy web repo in a VM (`--yes --no-pr`): the script replayed 6 walkthroughs (12 steps,
   2 named-test runs), all exit 0; look opened 5 screenshots and judged 4 UI criteria met; verify-done had no unmet.
-  Not yet: an unmet criterion through the fix round, the UI-without-screenshot question, a run with a harness.
+  Unmet through the fix round (toy, 2026-11-07): verify-done 1 flagged Done → fix → gates → evidence 2 → verify-done 2
+  clean. The Done it flagged was "one commit"; the fix agent squashed the factory's commits with `git reset --soft`.
+  Done now excludes how work is committed. The UI-without-screenshot question: `src/flow.test.ts` only, since
+  preflight picked a screenshot criterion on its own in the live run. Not yet: a run with a harness.
 
 ## Eval results (2026-10-27, default `agents.yml`)
 

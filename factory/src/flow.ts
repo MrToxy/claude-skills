@@ -276,7 +276,7 @@ const UI_FILES = ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.astro
 
 // The phase changed UI files, yet no criterion is proven by what a person sees: preflight picked how the phase is
 // proven, and the diff says that misses the UI. I decide whether to go on without it; --yes stops.
-async function askUnprovenUi({ run, start }: { run: Run; start: string }): Promise<void> {
+export async function askUnprovenUi({ run, start }: { run: Run; start: string }): Promise<void> {
   const ui = changed({ run, from: start, to: "HEAD" }).filter((f) => !isTest(f) && UI_FILES.some((glob) => matchesGlob(f, glob)));
   const seen = readDesign(run).acceptance.some((a) => a.evidence.kind === "screenshot" || a.evidence.kind === "video");
   if (!ui.length || seen) return;
