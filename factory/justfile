@@ -8,8 +8,8 @@ phase input phase="" base="main" *flags:
 
 # Picks up a run that stopped (crash, sleep, kill): done stages are skipped, see README "Recovery".
 [no-cd]
-resume worktree *flags:
-    {{tsx}} {{justfile_directory()}}/src/factory.ts --resume "{{worktree}}" {{flags}}
+resume vm *flags:
+    {{tsx}} {{justfile_directory()}}/src/factory.ts --resume "{{vm}}" {{flags}}
 
 # The portless proxy (port 443) is installed on first use (sudo once) and starts at login.
 # The progress page for every run on this machine, at https://factory.localhost; a run starts it when it is not up.

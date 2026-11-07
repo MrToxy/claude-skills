@@ -38,8 +38,8 @@ export function live({ file, args, cwd, detail }: { file: string; args: string[]
 }
 
 // A program that must succeed; returns trimmed stdout, throws with stderr otherwise.
-export function exec({ file, args, cwd, input }: { file: string; args: string[]; cwd: string; input?: string }): string {
-  const r = spawnSync(file, args, { cwd, input, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+export function exec({ file, args, cwd, input, env }: { file: string; args: string[]; cwd: string; input?: string; env?: NodeJS.ProcessEnv }): string {
+  const r = spawnSync(file, args, { cwd, input, env, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`${file} ${args.join(" ")} → exit ${r.status}\n${r.stderr || r.stdout}`);
   return r.stdout.trim();
 }

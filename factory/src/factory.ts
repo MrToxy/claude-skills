@@ -9,10 +9,15 @@ import { idle, line, waited } from "./ledger.ts";
 import { extractPhase } from "./phase.ts";
 import { git, head } from "./shell.ts";
 import { createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
+import { runInVm, stamp } from "./vm.ts";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 
 async function main(): Promise<void> {
+  if (!process.env.FACTORY_VM) {
+    process.exitCode = await runInVm({ argv: process.argv.slice(2) });
+    return;
+  }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -108,7 +113,7 @@ function watchClock(run: Run): void {
     const workedMs = before + Date.now() - started - waited();
     writeFileSync(file, `${JSON.stringify({ workedMs })}\n`);
     if (run.budget && workedMs >= run.budget)
-      stopAgents(`time budget reached: ${minutes(workedMs)} of work, budget ${minutes(run.budget)}. Resume with: just resume ${run.worktree} --budget <higher>`);
+      stopAgents(`time budget reached: ${minutes(workedMs)} of work, budget ${minutes(run.budget)}. Resume with: just resume ${process.env.FACTORY_VM} --budget <higher>`);
   }, 10_000).unref();
 }
 
@@ -148,10 +153,6 @@ async function ensureUi(run: Run): Promise<void> {
 function ignoreFactoryDir(worktree: string): void {
   const exclude = resolve(worktree, git({ args: ["rev-parse", "--git-path", "info/exclude"], cwd: worktree }));
   if (!existsSync(exclude) || !readFileSync(exclude, "utf8").includes("/.factory/")) appendFileSync(exclude, "\n/.factory/\n");
-}
-
-function stamp(): string {
-  return new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
 }
 
 await main();

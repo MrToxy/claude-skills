@@ -42,7 +42,7 @@ just -f <factory>/justfile phase <input> [phase] [base] [flags…]
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied | off | |
 | `--no-pr` | everything except push + PR | off | |
 | `--agent <agent>=model:effort` | per-run model override, repeatable; comma list for multi-model agents | `agents/*.md` | `--agent implement=opus:max --agent review=opus:high,codex:high` |
-| `--budget <time>` | working-time budget (wall clock minus waits on answers); reached → agents stopped mid-call, run stops; `just resume <worktree> --budget <higher>` continues (cut Claude sessions resume) | none | `3h`, `90m`, `2h30m` |
+| `--budget <time>` | working-time budget (wall clock minus waits on answers); reached → agents stopped mid-call, run stops; `just resume <vm> --budget <higher>` continues (cut Claude sessions resume) | none | `3h`, `90m`, `2h30m` |
 | `--max-rounds N` | cap on review/fix rounds, ≥ 1; round 2+ only when the fix strayed outside the findings' files | `3` | |
 | `--repo <path>` | target repo when not run from inside it | cwd | |
 
@@ -81,7 +81,7 @@ stdin. An agent's shell tool can't answer those, so pick one:
 
 ## Resume a stopped run
 
-Crash, sleep, kill, or `outcome: failed` you fixed by hand: `just -f <factory>/justfile resume <worktree>`
+Crash, sleep, kill, or `outcome: failed` you fixed by hand: `just -f <factory>/justfile resume <vm>` from the repo (the VM name is in the run's last lines)
 (same terminal rules as `phase`), or Resume on the progress page (`http://localhost:4477`). Stages with an
 artifact are skipped; the one cut short resumes its Claude sessions or restarts from the commit it began on.
 `README.md` § Recovery lists what is not handled yet.

@@ -10,9 +10,34 @@ cd ~/Documents/Development/claude-skills/factory && pnpm install
 ln -s ~/Documents/Development/claude-skills/factory ~/.claude/skills/factory   # Claude Code; pi + Codex: CALLING.md
 ```
 
-Needs: `just`, `gh` (logged in to the account that can push to the target repo), `codex`
-(logged in), Claude Code logged in with your subscription. `ANTHROPIC_API_KEY` is stripped
-from every agent's env, and a run aborts if a session reports any other key source.
+Needs: `just`, Docker (builds the VM image), [microsandbox](https://github.com/superradcompany/microsandbox)
+(`brew install superradcompany/tap/microsandbox`; Apple Silicon or Linux with KVM), and the tokens in [VM](#vm).
+`ANTHROPIC_API_KEY` is stripped from every agent's env, and a run aborts if a session reports any other key source.
+
+## VM
+
+Every run is one microsandbox VM (`src/vm.ts`, image `vm/Dockerfile`, entry `vm/enter.sh`): the factory, agents,
+gates, the repo's harness, Docker and Chromium all run inside it, as the `node` user, with no Claude sandbox.
+
+- **Credentials**: none enter the VM. Each token is a microsandbox secret: the VM sees a placeholder, swapped for
+  the real value only on requests to that token's hosts (sent anywhere else → 403). Kept in Keychain:
+
+  ```sh
+  claude setup-token                                              # in your own terminal, not through an agent
+  security add-generic-password -U -s factory-claude -a factory -w  # paste it at the prompt
+  security add-generic-password -U -s factory-github -a factory -w  # optional: fine-grained token; without it runs are --no-pr
+  ```
+- **Reads** (read-only): the repo (cloned inside), the factory, `~/.claude/{CLAUDE.md,agents,skills}` and
+  `~/.codex/config.toml` copied per run (never settings.json, credentials or transcripts), the repo's
+  `.factory/harness/`. **Writes**: the plan file's directory, the repo's `.factory/plans/`, and the run's outbox
+  `<repo>/.factory/vms/<vm>/` (factory branches, fetched into the repo when the run exits; `runs/<slug>/` = the
+  worktree's `.factory/`).
+- **Network**: public internet; not the Mac's services or the LAN.
+- **Lifetime**: one VM per run (`factory-<stamp>`), removed once the run is delivered (`pr` / `no-pr`), stopped
+  otherwise: `just resume <vm>` from the repo starts it again. Discard: `msb rm <vm>`.
+- **Size**: `--vm-cpus 6 --vm-memory 12G` by default.
+- **Codex**: not authenticated in the VM yet (needs a Codex access token as a secret); until then pass
+  `--agent classify=opus:medium --agent review=opus:high --agent verify=opus:medium`.
 
 ## Run a phase
 
@@ -37,7 +62,7 @@ risk rules): [`SETUP.md`](SETUP.md).
 | `--agent <agent>=model:effort` | per-run model override of `agents/<agent>.md`, repeatable; arrays: `review=opus:high,codex:high` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied |
 | `--no-pr` | everything except push + PR |
-| `--budget 3h` | working-time budget (wall clock minus waits on your answers, kept across resumes in `.factory/clock.json`); reached → running agents stopped mid-call, run stops. Continue: `just resume <worktree> --budget 4h`. Default: none |
+| `--budget 3h` | working-time budget (wall clock minus waits on your answers, kept across resumes in `.factory/clock.json`); reached → running agents stopped mid-call, run stops. Continue: `just resume <vm> --budget 4h`. Default: none |
 | `--max-rounds N` | cap on review/fix rounds (default 3); a round after the first runs only when the fix strayed outside the findings' files |
 
 A run prints each stage (`▶ implement`, `✓ just test`, tool calls, Claude session ids) and
@@ -116,7 +141,7 @@ not. Nothing deletes a plan's store yet (TODO.md). A prompt run keeps its own in
 
 ## Recovery
 
-The machine dies, sleeps through a dropped request, or the run is killed: `just resume <worktree>` (or Resume
+The machine dies, sleeps through a dropped request, or the run is killed: `just resume <vm>` (or Resume
 on the progress page) picks it up.
 
 - A stage whose artifact (`.factory/<stage>[-round].json`) exists and parses is skipped. Artifacts are written
@@ -163,7 +188,7 @@ See [`evals/CONTRACT.md`](evals/CONTRACT.md).
 | Codex headless from TS? | `codex exec --json -s read-only\|workspace-write -C <dir> --output-schema <file> -o <file> -c model_reasoning_effort="<e>" -` with the prompt on stdin. Exits 0; `-o` holds the schema-valid JSON. | Probe |
 | Model + effort per agent? | SDK: `query({ options: { model, effort } })`. Codex: `-m <model>` + `-c model_reasoning_effort=…`. On a ChatGPT account `-m gpt-5.3-codex` is rejected, so `codex` = config default (gpt-6.1-sol). | Probe + `sdk.d.ts` |
 | Can a running agent ask and wait? | Custom in-process MCP tool (`tool()` + `createSdkMcpServer`). The handler held 130 s and the agent kept waiting (`MCP_TOOL_TIMEOUT` set to 24 h). The built-in question tool can't be answered from a script. | Probe |
-| Resume after the script exits? | `options.resume: <sessionId>`; `just resume <worktree>` passes it for each Claude session cut short. See [Recovery](#recovery). | Docs (Context7), not exercised |
+| Resume after the script exits? | `options.resume: <sessionId>`; `just resume <vm>` passes it for each Claude session cut short. See [Recovery](#recovery). | Docs (Context7), not exercised |
 | consult-llm per-call model / effort? | Model yes (`-m`, repeatable). Effort no: it is config-only (`consult-llm config set <provider>.reasoning_effort`). So reviewers run through the factory's own runner, not consult-llm. | `consult-llm --help`, `consult-llm docs` |
 | Does review-panel merge/verify findings? | It merges (same file + hunk + `issue_identity`, highest severity wins, single-reviewer nits dropped). It does not verify: no cross-check. The factory reuses its finding format and grouping and adds the cross-check. | `review-panel/SKILL.md` |
 | Invoke my skills through the SDK? | `options.skills: ["visual-pr"]` with `settingSources: ["user", "project"]`; the prompt starts with `/visual-pr`. | Docs (Context7); the smoke run exercised `simplify` |
@@ -189,7 +214,7 @@ Built autonomously; each is João's to confirm or reverse.
 - **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.
 - **PR body**: `/visual-pr` writes the description; the script prepends the attention block (HIGH review map, unmet criteria from verify-done, unresolved findings, evidence per criterion, demo command) and appends the decisions log.
 - **Local harness**: `<main checkout>/.factory/harness/` (git-excluded, so never committed, and the same for every worktree): `harness.sh up|down`, run from a worktree root, and `harness.md` on how to use what it starts. When present, the script runs `up` before evidence and `down` after (also on failure); preflight, evidence and demo get `harness.md`, evidence also what `up` printed or that it failed. Absent → agents start the app the README/justfile way.
-- **Sandbox**: agents' Bash runs in the operator's Claude sandbox (user settings). Chrome can't start inside it, so the script opens the evidence browser session (`factory-<run>`) outside it before evidence and closes it after; the agent only drives it with `--session`. A Bash call an agent runs with the sandbox off is marked `⚠ sandbox off` in the log, the agent call, its trace and the Run tab.
+- **Sandbox**: none inside the run's VM (see [VM](#vm)); the VM is the boundary. The evidence browser session (`factory-<run>`) is still opened by the script before evidence; a Bash call with the sandbox off is still marked `⚠ sandbox off`, which in the VM means nothing.
 - **No operator MCP servers**: Claude agents get only the factory's own (`strictMcpConfig`, claude.ai connectors off). The operator's plugins and connectors put ~65k tokens of tool definitions into every turn (measured: 77k → 12k base context); no agent uses them. User settings, CLAUDE.md and skills still load.
 - **Context cap**: Claude agents compact at 150k tokens (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CONTEXT_WINDOW` in `src/agents.ts`) instead of near the model's 1M window; every turn resends the context, so a long session paid for its size on each call. review and fix get the design note (approach, files, non-goals) so they start from it instead of exploring.
 - **Commits** use `--no-verify`: gates run anyway, and repo hooks would reformat mid-run.
@@ -203,6 +228,11 @@ Built autonomously; each is João's to confirm or reverse.
   (bisondesk's reviewer cache is empty, so none were proposed).
 
 - `pr` stage end to end (push, `gh pr create`, `/visual-pr` editing the body): no throwaway GitHub repo was created overnight. Everything up to and including the demo ran on a fixture repo.
+
+- VM (2026-11-07): toy repo end to end in a VM (Claude-only agents, `--no-pr`), resume of a stopped VM, branches
+  fetched back, VM removed. Not yet: Codex in the VM, `pr` from the VM (GitHub token), the progress page's Resume
+  button (it resumes inside the VM), a repo's `.factory/harness` in the VM (bisondesk's still reads core's
+  `.env.dev`, which never enters the VM), a plan file as input.
 
 ## Eval results (2026-10-27, default `agents.yml`)
 

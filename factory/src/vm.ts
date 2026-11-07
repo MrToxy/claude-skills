@@ -1,0 +1,186 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { exec, git, sh } from "./shell.ts";
+
+// Every run is one microsandbox VM: the factory, its agents, gates, harness and browser run inside it with no Claude
+// sandbox. The VM gets no real credential: each token is a microsandbox secret, swapped in at the network boundary
+// for its own hosts only. It reads the host repo, factory and ~/.claude rules read-only, and writes only the plan's
+// directory, the repo's plan stores and its outbox (<repo>/.factory/vms/<vm>/), where the branches and run state
+// land when the factory exits. A VM lives until its run is delivered; `just resume <vm>` starts it again.
+const HERE = dirname(dirname(new URL(import.meta.url).pathname));
+const IMAGE_DIR = join(HERE, "vm");
+
+// Keychain items the launcher reads; the value goes to microsandbox, never into the VM.
+const SECRETS = [
+  { env: "CLAUDE_CODE_OAUTH_TOKEN", item: "factory-claude", hosts: "api.anthropic.com", required: true },
+  { env: "GH_TOKEN", item: "factory-github", hosts: "github.com,api.github.com", required: false },
+];
+
+export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    strict: false,
+    options: {
+      repo: { type: "string", default: process.cwd() },
+      resume: { type: "string" },
+      base: { type: "string", default: "main" },
+      "no-pr": { type: "boolean", default: false },
+      "vm-cpus": { type: "string", default: "6" },
+      "vm-memory": { type: "string", default: "12G" },
+    },
+  });
+  const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: resolve(String(values.repo)) });
+  const name = typeof values.resume === "string" ? values.resume : `factory-${stamp()}`;
+  const outbox = join(repo, ".factory", "vms", name);
+  const env = { ...process.env, ...secretEnv() };
+  const args = innerArgs({ argv, noPr: !env.GH_TOKEN && !values["no-pr"] }).map((a) => (a === positionals[0] && existsSync(a) ? resolve(a) : a));
+  if (!env.GH_TOKEN && !values["no-pr"]) console.log("no factory-github token in Keychain: running with --no-pr");
+
+  if (values.resume) {
+    if (!existsSync(outbox)) throw new Error(`no VM ${name} for ${repo}: ${outbox} is missing`);
+    exec({ file: "msb", args: ["start", name], cwd: repo, env });
+  } else {
+    const input = positionals[0];
+    await createVm({ name, repo, outbox, env, plan: input && existsSync(input) ? dirname(resolve(input)) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
+  }
+  console.log(`ui: http://localhost:${readFileSync(join(outbox, "port"), "utf8").trim()}`);
+  const code = await enter({ name, repo, env, args, base: values.resume ? "" : String(values.base), resume: Boolean(values.resume) });
+  return deliver({ name, repo, outbox, code });
+}
+
+// The token values, read from Keychain into the launcher's environment for msb, which keeps them on the host.
+function secretEnv(): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const s of SECRETS) {
+    const r = sh({ cmd: `security find-generic-password -s ${s.item} -a factory -w`, cwd: homedir() });
+    if (r.code === 0 && r.out.trim()) found[s.env] = r.out.trim();
+    else if (s.required) throw new Error(`no ${s.item} token in Keychain: see README "VM"`);
+  }
+  return found;
+}
+
+// The factory's own arguments: the launcher's flags and --repo dropped (the VM sets its clone), --resume dropped
+// (enter.sh finds the VM's one worktree).
+function innerArgs({ argv, noPr }: { argv: string[]; noPr: boolean }): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (["--repo", "--resume", "--vm-cpus", "--vm-memory"].includes(a)) i++;
+    else if (!/^--(repo|resume|vm-cpus|vm-memory)=/.test(a)) out.push(a);
+  }
+  return noPr ? [...out, "--no-pr"] : out;
+}
+
+// The progress page's host port is fixed at creation, kept in the outbox for resumes.
+async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
+  name: string; repo: string; outbox: string; env: NodeJS.ProcessEnv; plan?: string; cpus: string; memory: string;
+}): Promise<void> {
+  mkdirSync(join(outbox, "runs"), { recursive: true });
+  if (!existsSync(join(outbox, "repo.git"))) git({ args: ["init", "-q", "--bare", join(outbox, "repo.git")], cwd: repo });
+  const plans = join(repo, ".factory", "plans");
+  mkdirSync(plans, { recursive: true });
+  const home = stageHome({ outbox });
+  // Presented as the VM's node user (uid 1000), which runs the factory: git refuses a repo another uid owns.
+  const node = "uid=1000,gid=1000";
+  const mounts = [
+    `${repo}:/host/repo:ro,${node}`, `${HERE}:/host/factory:ro,${node}`, `${home}:/host/home:ro,${node}`,
+    `${outbox}:/host/out:${node}`, `${plans}:/host/plans:${node}`, ...(plan ? [`${plan}:${plan}:${node}`] : []),
+  ];
+  const port = await freePort();
+  writeFileSync(join(outbox, "port"), `${port}\n`);
+  const secrets = SECRETS.filter((s) => env[s.env]).flatMap((s) => ["--secret", `${s.env}@${s.hosts}`]);
+  exec({
+    file: "msb",
+    args: [
+      "create", "--name", name, "-c", cpus, "-m", memory, "--net", "public",
+      "--mount-owned", "/var/lib/docker:kind=disk,size=40G", "-p", `${port}:4477`,
+      ...mounts.flatMap((m) => ["--mount-dir", m]), ...secrets, ensureImage(),
+    ],
+    cwd: repo,
+    env,
+  });
+  console.log(`vm: ${name} (${cpus} cpus, ${memory})`);
+}
+
+// The base image, tagged by its Dockerfile's hash: rebuilt with the host's Docker and loaded when the file changes.
+function ensureImage(): string {
+  const tag = `factory-vm:${createHash("sha256").update(readFileSync(join(IMAGE_DIR, "Dockerfile"))).digest("hex").slice(0, 12)}`;
+  if (sh({ cmd: `msb image inspect ${tag}`, cwd: IMAGE_DIR }).code === 0) return tag;
+  console.log(`building ${tag}`);
+  const built = sh({ cmd: `docker build -q -t ${tag} . && docker save ${tag} | msb load -q -t ${tag}`, cwd: IMAGE_DIR });
+  if (built.code !== 0) throw new Error(`building ${tag} failed:\n${built.out}`);
+  return tag;
+}
+
+// What the agents keep from ~/.claude and ~/.codex: rules, agent definitions, skills (symlinks resolved) and Codex's
+// model config. Never settings.json (it turns the Claude sandbox on), credentials or transcripts.
+function stageHome({ outbox }: { outbox: string }): string {
+  const home = join(outbox, "home");
+  mkdirSync(join(home, "codex"), { recursive: true });
+  const claude = join(homedir(), ".claude");
+  // Links followed; links that resolve nowhere (a skill whose repo moved) are left out.
+  rmSync(join(home, "claude"), { recursive: true, force: true });
+  for (const part of ["CLAUDE.md", "agents", "skills"].filter((p) => existsSync(join(claude, p))))
+    cpSync(join(claude, part), join(home, "claude", part), { recursive: true, dereference: true, filter: (src) => existsSync(src) });
+  const codex = join(homedir(), ".codex", "config.toml");
+  if (existsSync(codex)) cpSync(codex, join(home, "codex", "config.toml"));
+  return home;
+}
+
+// Runs enter.sh in the VM on this terminal, so questions and approvals reach me as they do on the host.
+function enter({ name, repo, env, args, base, resume }: {
+  name: string; repo: string; env: NodeJS.ProcessEnv; args: string[]; base: string; resume: boolean;
+}): Promise<number> {
+  const who = (key: string) => sh({ cmd: `git config ${key}`, cwd: repo }).out.trim();
+  const vars = { GIT_NAME: who("user.name"), GIT_EMAIL: who("user.email"), VM_NAME: name, REPO_NAME: basename(repo), ORIGIN: httpsOrigin({ repo }), BASE: base, RESUME: resume ? "1" : "" };
+  const child = spawn("msb", [
+    "exec", ...(process.stdin.isTTY ? ["--tty"] : []), name, "--",
+    "env", ...Object.entries(vars).map(([k, v]) => `${k}=${v}`), "bash", "/host/factory/vm/enter.sh", ...args,
+  ], { cwd: repo, env, stdio: "inherit" });
+  return new Promise((done) => child.on("close", (code) => done(code ?? 1)));
+}
+
+// The push URL inside the VM: https, so the GH_TOKEN secret authenticates it (an ssh remote has no key in there).
+function httpsOrigin({ repo }: { repo: string }): string {
+  const r = sh({ cmd: "git remote get-url origin", cwd: repo });
+  if (r.code !== 0) return "";
+  const url = r.out.trim();
+  const ssh = /^git@github\.com:(.+?)(\.git)?$/.exec(url);
+  return ssh ? `https://github.com/${ssh[1]}.git` : url;
+}
+
+function freePort(): Promise<number> {
+  return new Promise((done, fail) => {
+    const server = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => done(port));
+    }).on("error", fail);
+  });
+}
+
+// Brings the factory branches into the host repo; a delivered run's VM is removed, any other is stopped for resume.
+function deliver({ name, repo, outbox, code }: { name: string; repo: string; outbox: string; code: number }): number {
+  sh({ cmd: `git fetch -q ${JSON.stringify(join(outbox, "repo.git"))} '+refs/heads/factory/*:refs/heads/factory/*'`, cwd: repo });
+  const results = existsSync(join(outbox, "runs"))
+    ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug, "result.json")).filter(existsSync)
+    : [];
+  const outcome = results.length ? (JSON.parse(readFileSync(results[0], "utf8")) as { outcome: string }).outcome : "unknown";
+  if (outcome === "pr" || outcome === "no-pr") {
+    sh({ cmd: `msb stop ${name}; msb rm ${name}`, cwd: repo });
+    console.log(`vm ${name} removed; run state in ${join(outbox, "runs")}`);
+  } else {
+    sh({ cmd: `msb stop ${name}`, cwd: repo });
+    console.log(`vm ${name} stopped (${outcome}). Resume with: just resume ${name}`);
+  }
+  return code;
+}
+
+export function stamp(): string {
+  return new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+}

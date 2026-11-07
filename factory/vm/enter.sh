@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Runs as root inside the run's VM (src/vm.ts): starts dockerd, clones the host repo on first entry, then runs the
+# factory as node with the given arguments. Afterwards the factory branches and each worktree's .factory/ go to the
+# outbox, the only host directory the VM can write besides the plan's.
+#   env: GIT_NAME, GIT_EMAIL (commit identity, from the host repo), VM_NAME, REPO_NAME, ORIGIN (push URL), BASE (branch the run starts from; empty on resume), RESUME (1 or empty)
+set -euo pipefail
+work="/work/$REPO_NAME"
+
+pgrep -x dockerd >/dev/null || (dockerd >/var/log/dockerd.log 2>&1 &)
+
+as_node() { runuser -u node -- env HOME=/home/node "$@"; }
+
+rsync -a --delete --exclude node_modules --exclude .git /host/factory/ /opt/factory/
+mkdir -p /home/node/.claude /home/node/.codex
+rsync -a /host/home/claude/ /home/node/.claude/
+[[ -f /host/home/codex/config.toml ]] && cp /host/home/codex/config.toml /home/node/.codex/
+chown -R node:node /opt/factory /home/node
+as_node git config --global user.name "$GIT_NAME"
+as_node git config --global user.email "$GIT_EMAIL"
+
+if [[ ! -d "$work" ]]; then
+  as_node git clone -q --no-hardlinks /host/repo "$work"
+  as_node git -C "$work" fetch -q /host/repo '+refs/remotes/origin/*:refs/remotes/origin/*'
+  [[ -n "$ORIGIN" ]] && as_node git -C "$work" remote set-url origin "$ORIGIN"
+  as_node git -C "$work" remote add out /host/out/repo.git
+  echo /.factory/ >>"$work/.git/info/exclude"
+fi
+if [[ -n "$BASE" ]] && ! as_node git -C "$work" show-ref -q --verify "refs/heads/$BASE"; then
+  as_node git -C "$work" branch -q "$BASE" "origin/$BASE"
+fi
+# The harness and the plan stores live in the host checkout's git-excluded .factory/: the harness is copied, the
+# plan stores are the host's own (decisions carry across runs).
+mkdir -p "$work/.factory"
+[[ -d /host/repo/.factory/harness ]] && rsync -a --delete /host/repo/.factory/harness/ "$work/.factory/harness/"
+ln -sfn /host/plans "$work/.factory/plans"
+chown -R node:node "$work/.factory"
+
+cd /opt/factory
+as_node pnpm install --frozen-lockfile --silent
+[[ -n "${GH_TOKEN:-}" ]] && as_node gh auth setup-git
+for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+
+args=("$@")
+if [[ -n "$RESUME" ]]; then
+  wt=$(ls -d "/work/$REPO_NAME.worktrees"/*/ | head -1)
+  args=(--resume "${wt%/}" "${args[@]}")
+fi
+code=0
+as_node FACTORY_VM="$VM_NAME" node_modules/.bin/tsx src/factory.ts "${args[@]}" --repo "$work" || code=$?
+
+as_node git -C "$work" push -q --force out 'refs/heads/factory/*:refs/heads/factory/*' || true
+for wt in "/work/$REPO_NAME.worktrees"/*/; do
+  [[ -d "$wt.factory" ]] && rsync -a "$wt.factory/" "/host/out/runs/$(basename "$wt")/"
+done
+exit "$code"
