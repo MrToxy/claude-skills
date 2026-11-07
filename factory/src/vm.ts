@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -50,7 +50,7 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
     await createVm({ name, repo, outbox, env, plan: input && existsSync(input) ? dirname(resolve(input)) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
   }
   console.log(`ui: http://localhost:${readFileSync(join(outbox, "port"), "utf8").trim()}`);
-  const code = await enter({ name, repo, env, args, base: values.resume ? "" : String(values.base), resume: Boolean(values.resume) });
+  const code = await enter({ name, repo, args, base: values.resume ? "" : String(values.base), resume: Boolean(values.resume) });
   return deliver({ name, repo, outbox, code });
 }
 
@@ -82,6 +82,7 @@ async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
   name: string; repo: string; outbox: string; env: NodeJS.ProcessEnv; plan?: string; cpus: string; memory: string;
 }): Promise<void> {
   mkdirSync(join(outbox, "runs"), { recursive: true });
+  ignoreFactoryDir(repo);
   if (!existsSync(join(outbox, "repo.git"))) git({ args: ["init", "-q", "--bare", join(outbox, "repo.git")], cwd: repo });
   const plans = join(repo, ".factory", "plans");
   mkdirSync(plans, { recursive: true });
@@ -134,15 +135,16 @@ function stageHome({ outbox }: { outbox: string }): string {
 }
 
 // Runs enter.sh in the VM on this terminal, so questions and approvals reach me as they do on the host.
-function enter({ name, repo, env, args, base, resume }: {
-  name: string; repo: string; env: NodeJS.ProcessEnv; args: string[]; base: string; resume: boolean;
+// No token values here: only `msb create` and `msb start` read them.
+function enter({ name, repo, args, base, resume }: {
+  name: string; repo: string; args: string[]; base: string; resume: boolean;
 }): Promise<number> {
   const who = (key: string) => sh({ cmd: `git config ${key}`, cwd: repo }).out.trim();
   const vars = { GIT_NAME: who("user.name"), GIT_EMAIL: who("user.email"), VM_NAME: name, REPO_NAME: basename(repo), ORIGIN: httpsOrigin({ repo }), BASE: base, RESUME: resume ? "1" : "" };
   const child = spawn("msb", [
     "exec", ...(process.stdin.isTTY ? ["--tty"] : []), name, "--",
     "env", ...Object.entries(vars).map(([k, v]) => `${k}=${v}`), "bash", "/host/factory/vm/enter.sh", ...args,
-  ], { cwd: repo, env, stdio: "inherit" });
+  ], { cwd: repo, stdio: "inherit" });
   return new Promise((done) => child.on("close", (code) => done(code ?? 1)));
 }
 
@@ -179,6 +181,12 @@ function deliver({ name, repo, outbox, code }: { name: string; repo: string; out
     console.log(`vm ${name} stopped (${outcome}). Resume with: just resume ${name}`);
   }
   return code;
+}
+
+// .factory/ is run state (worktrees) or VM outboxes and plan stores (the checkout), never part of a branch.
+export function ignoreFactoryDir(dir: string): void {
+  const exclude = resolve(dir, git({ args: ["rev-parse", "--git-path", "info/exclude"], cwd: dir }));
+  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").includes("/.factory/")) appendFileSync(exclude, "\n/.factory/\n");
 }
 
 export function stamp(): string {

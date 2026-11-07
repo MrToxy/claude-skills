@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -9,7 +9,7 @@ import { idle, line, waited } from "./ledger.ts";
 import { extractPhase } from "./phase.ts";
 import { git, head } from "./shell.ts";
 import { createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
-import { runInVm, stamp } from "./vm.ts";
+import { ignoreFactoryDir, runInVm, stamp } from "./vm.ts";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -147,12 +147,6 @@ async function ensureUi(run: Run): Promise<void> {
     child.unref();
   }
   line(`ui: ${url}/#${run.slug}`);
-}
-
-// .factory/ is run state, never part of the branch.
-function ignoreFactoryDir(worktree: string): void {
-  const exclude = resolve(worktree, git({ args: ["rev-parse", "--git-path", "info/exclude"], cwd: worktree }));
-  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").includes("/.factory/")) appendFileSync(exclude, "\n/.factory/\n");
 }
 
 await main();

@@ -232,7 +232,8 @@ Built autonomously; each is João's to confirm or reverse.
 - VM (2026-11-07): toy repo end to end in a VM (Claude-only agents, `--no-pr`), resume of a stopped VM, branches
   fetched back, VM removed. Not yet: Codex in the VM, `pr` from the VM (GitHub token), the progress page's Resume
   button (it resumes inside the VM), a repo's `.factory/harness` in the VM (bisondesk's still reads core's
-  `.env.dev`, which never enters the VM), a plan file as input.
+  `.env.dev`, which never enters the VM), a plan file as input, questions answered through `msb exec --tty`
+  (every run used `--yes`; stdin was only proven piped).
 
 ## Eval results (2026-10-27, default `agents.yml`)
 

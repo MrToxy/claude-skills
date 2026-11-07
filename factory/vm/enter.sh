@@ -4,6 +4,8 @@
 # outbox, the only host directory the VM can write besides the plan's.
 #   env: GIT_NAME, GIT_EMAIL (commit identity, from the host repo), VM_NAME, REPO_NAME, ORIGIN (push URL), BASE (branch the run starts from; empty on resume), RESUME (1 or empty)
 set -euo pipefail
+# The VM must only ever hold placeholders; a real token here means the secret wiring broke.
+[[ "${CLAUDE_CODE_OAUTH_TOKEN:-}" == '$MSB_'* ]] || { echo "CLAUDE_CODE_OAUTH_TOKEN is not a microsandbox placeholder: refusing to run" >&2; exit 1; }
 work="/work/$REPO_NAME"
 
 pgrep -x dockerd >/dev/null || (dockerd >/var/log/dockerd.log 2>&1 &)
