@@ -7,6 +7,7 @@
 set -euo pipefail
 # The VM must only ever hold placeholders; a real token here means the secret wiring broke.
 [[ "${CLAUDE_CODE_OAUTH_TOKEN:-}" == '$MSB_'* ]] || { echo "CLAUDE_CODE_OAUTH_TOKEN is not a microsandbox placeholder: refusing to run" >&2; exit 1; }
+[[ -z "${CODEX_CHATGPT_TOKEN:-}" || "$CODEX_CHATGPT_TOKEN" == '$MSB_'* ]] || { echo "CODEX_CHATGPT_TOKEN is not a microsandbox placeholder: refusing to run" >&2; exit 1; }
 work="/work/$REPO_NAME"
 
 pgrep -x dockerd >/dev/null || (dockerd >/var/log/dockerd.log 2>&1 &)

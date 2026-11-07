@@ -18,6 +18,11 @@ const IMAGE_DIR = join(HERE, "vm");
 
 // Keychain items the launcher reads; the value goes to microsandbox, never into the VM.
 const SECRETS = [{ env: "CLAUDE_CODE_OAUTH_TOKEN", item: "factory-claude", hosts: "api.anthropic.com" }];
+// Codex on my ChatGPT subscription: the access token Codex keeps in ~/.codex/auth.json on the Mac (it lasts 10 days and
+// Codex there refreshes it) is a secret for chatgpt.com. In the VM a custom model provider sends it from the env as a
+// bearer token: no auth.json, so nothing in the VM refreshes it and no real token ever lands there.
+const CODEX = { env: "CODEX_CHATGPT_TOKEN", hosts: "chatgpt.com", provider: "chatgpt-swap" };
+const CODEX_MIN_LEFT_MS = 12 * 3600_000;
 
 export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -72,7 +77,26 @@ function secretEnv(): Record<string, string> {
     if (r.code === 0 && r.out.trim()) found[s.env] = r.out.trim();
     else throw new Error(`no ${s.item} token in Keychain: see README "VM"`);
   }
+  const codex = chatgptLogin();
+  if (codex) found[CODEX.env] = codex.token;
   return found;
+}
+
+// My Codex ChatGPT login, when it has the time left for a run; null (Codex agents fail in the VM) otherwise.
+function chatgptLogin(): { token: string; account: string } | null {
+  const file = join(homedir(), ".codex", "auth.json");
+  const auth = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { auth_mode?: string; tokens?: { access_token?: string; account_id?: string } }) : {};
+  const { access_token: token, account_id: account } = auth.tokens ?? {};
+  if (auth.auth_mode !== "chatgpt" || !token || !account) {
+    console.log("codex: not logged in with ChatGPT on this Mac (`codex login`): Codex agents will fail in the VM");
+    return null;
+  }
+  const exp = (JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()) as { exp: number }).exp * 1000;
+  if (exp - Date.now() < CODEX_MIN_LEFT_MS) {
+    console.log("codex: the ChatGPT token expires within 12 h: run any `codex` command on this Mac to refresh it, then retry");
+    return null;
+  }
+  return { token, account };
 }
 
 // The factory's own arguments: the launcher's flags and --repo dropped (the VM sets its clone), --resume dropped
@@ -96,7 +120,7 @@ async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
   if (!existsSync(join(outbox, "repo.git"))) git({ args: ["init", "-q", "--bare", join(outbox, "repo.git")], cwd: repo });
   const plans = join(repo, ".factory", "plans");
   mkdirSync(plans, { recursive: true });
-  const home = stageHome({ outbox });
+  const home = stageHome({ outbox, codexAccount: env[CODEX.env] ? chatgptLogin()?.account : undefined });
   // Presented as the VM's node user (uid 1000), which runs the factory: git refuses a repo another uid owns.
   const node = "uid=1000,gid=1000";
   const mounts = [
@@ -105,7 +129,7 @@ async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
   ];
   const port = await freePort();
   writeFileSync(join(outbox, "port"), `${port}\n`);
-  const secrets = SECRETS.filter((s) => env[s.env]).flatMap((s) => ["--secret", `${s.env}@${s.hosts}`]);
+  const secrets = [...SECRETS, CODEX].filter((s) => env[s.env]).flatMap((s) => ["--secret", `${s.env}@${s.hosts}`]);
   exec({
     file: "msb",
     args: [
@@ -130,8 +154,9 @@ function ensureImage(): string {
 }
 
 // What the agents keep from ~/.claude and ~/.codex: rules, agent definitions, skills (symlinks resolved) and Codex's
-// model config. Never settings.json (it turns the Claude sandbox on), credentials or transcripts.
-function stageHome({ outbox }: { outbox: string }): string {
+// model config, pointed at the swapped-token provider. Never settings.json (it turns the Claude sandbox on),
+// credentials or transcripts.
+function stageHome({ outbox, codexAccount }: { outbox: string; codexAccount?: string }): string {
   const home = join(outbox, "home");
   mkdirSync(join(home, "codex"), { recursive: true });
   const claude = join(homedir(), ".claude");
@@ -140,8 +165,25 @@ function stageHome({ outbox }: { outbox: string }): string {
   for (const part of ["CLAUDE.md", "agents", "skills"].filter((p) => existsSync(join(claude, p))))
     cpSync(join(claude, part), join(home, "claude", part), { recursive: true, dereference: true, filter: (src) => existsSync(src) });
   const codex = join(homedir(), ".codex", "config.toml");
-  if (existsSync(codex)) cpSync(codex, join(home, "codex", "config.toml"));
+  const config = existsSync(codex) ? readFileSync(codex, "utf8") : "";
+  writeFileSync(join(home, "codex", "config.toml"), codexAccount ? codexConfig({ config, account: codexAccount }) : config);
   return home;
+}
+
+// My config with its model provider replaced (top-level keys must come before any table, so it goes first).
+function codexConfig({ config, account }: { config: string; account: string }): string {
+  return [
+    `model_provider = "${CODEX.provider}"`,
+    config.replace(/^model_provider\s*=.*$/m, ""),
+    `[model_providers.${CODEX.provider}]`,
+    `name = "ChatGPT, token swapped in at the VM boundary"`,
+    `base_url = "https://chatgpt.com/backend-api/codex"`,
+    `wire_api = "responses"`,
+    `env_key = "${CODEX.env}"`,
+    `requires_openai_auth = false`,
+    `http_headers = { "ChatGPT-Account-Id" = "${account}" }`,
+    "",
+  ].join("\n");
 }
 
 // Runs enter.sh in the VM on this terminal, so questions and approvals reach me as they do on the host.

@@ -42,7 +42,10 @@ gates, the repo's harness, Docker and Chromium all run inside it, as the `node` 
 - **Lifetime**: one VM per run (`factory-<stamp>`), removed after a `no-pr` run, stopped otherwise (disk kept, an
   opened PR's too): `just resume <vm>` from the repo starts it again. Discard: `msb rm <vm>`.
 - **Size**: `--vm-cpus 6 --vm-memory 12G` by default.
-- **Codex**: not authenticated in the VM yet (needs a Codex access token as a secret); until then pass
+- **Codex**: on my ChatGPT subscription. The access token in the Mac's `~/.codex/auth.json` (10 days; Codex on the
+  Mac refreshes it) is a secret for `chatgpt.com`; the VM's Codex config uses a custom provider (`chatgpt-swap`) that
+  sends it from the env as a bearer token, with no `auth.json` in the VM, so nothing there refreshes it. Under 12 h
+  left → the launcher says to run `codex` on the Mac first; not logged in → Codex agents fail, pass
   `--agent classify=opus:medium --agent review=opus:high --agent verify=opus:medium`.
 
 ## Run a phase
@@ -239,7 +242,8 @@ Built autonomously; each is João's to confirm or reverse.
   fetched back, VM removed. `pr` from the VM through the bastion on a private throwaway repo: PR opened, `/visual-pr`
   edited its body through the shim; from inside the VM, merge, close, `--base`, `api -X PUT …/merge`, GraphQL and
   `-R` refused, `git push origin HEAD:main` landed only in the outbox, a second `factory/*` ref locked every call.
-  Not yet: Codex in the VM, the progress page's Resume
+  Codex in the VM on the subscription: classify, review and verify-done ran through `chatgpt-swap` (toy repo).
+  Not yet: the progress page's Resume
   button (it resumes inside the VM), a repo's `.factory/harness` in the VM (bisondesk's still reads core's
   `.env.dev`, which never enters the VM), a plan file as input, questions answered through `msb exec --tty`
   (every run used `--yes`; stdin was only proven piped).
