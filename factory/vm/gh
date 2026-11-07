@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# The VM's gh: no GitHub credential here. Each call goes to the host's bastion (src/bastion.ts) through the outbox,
+# which runs it with the host's gh login if its allowlist lets it, and answers with stdout, stderr and exit code.
+# A --body-file is sent as its content.
+set -euo pipefail
+dir=/host/out/bastion
+mkdir -p "$dir"
+id="$(date +%s%N)-$$"
+
+files='{}'
+if [[ "${1:-}" == pr ]]; then
+  args=("$@")
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in
+      --body-file | -F) f=${args[i + 1]:-} ;;
+      --body-file=*) f=${args[i]#*=} ;;
+      *) continue ;;
+    esac
+    [[ "$f" == - || ! -f "$f" ]] && { echo "bastion: --body-file needs a file path" >&2; exit 1; }
+    files=$(jq --arg k "$f" --rawfile v "$f" '. + {($k): $v}' <<<"$files")
+  done
+fi
+
+jq -n --argjson files "$files" '{argv: $ARGS.positional, files: $files}' --args -- "$@" >"$dir/$id.req.tmp"
+mv "$dir/$id.req.tmp" "$dir/$id.req"
+
+for ((t = 0; t < 1500; t++)); do
+  if [[ -f "$dir/$id.res" ]]; then
+    jq -j .stdout "$dir/$id.res"
+    jq -j .stderr "$dir/$id.res" >&2
+    exit "$(jq .code "$dir/$id.res")"
+  fi
+  sleep 0.2
+done
+echo "bastion: no answer from the host in 5 minutes" >&2
+exit 1

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs as root inside the run's VM (src/vm.ts): starts dockerd, clones the host repo on first entry, then runs the
 # factory as node with the given arguments. Afterwards the factory branches and each worktree's .factory/ go to the
-# outbox, the only host directory the VM can write besides the plan's.
+# outbox, the only host directory the VM can write besides the plan's. Pushes to origin land there too; `gh` is the
+# shim (vm/gh) that asks the host's bastion, the only path to GitHub.
 #   env: GIT_NAME, GIT_EMAIL (commit identity, from the host repo), VM_NAME, REPO_NAME, ORIGIN (push URL), BASE (branch the run starts from; empty on resume), RESUME (1 or empty)
 set -euo pipefail
 # The VM must only ever hold placeholders; a real token here means the secret wiring broke.
@@ -17,6 +18,7 @@ mkdir -p /home/node/.claude /home/node/.codex
 rsync -a /host/home/claude/ /home/node/.claude/
 [[ -f /host/home/codex/config.toml ]] && cp /host/home/codex/config.toml /home/node/.codex/
 chown -R node:node /opt/factory /home/node
+install -m 755 /host/factory/vm/gh /usr/local/bin/gh
 as_node git config --global user.name "$GIT_NAME"
 as_node git config --global user.email "$GIT_EMAIL"
 
@@ -24,6 +26,7 @@ if [[ ! -d "$work" ]]; then
   as_node git clone -q --no-hardlinks /host/repo "$work"
   as_node git -C "$work" fetch -q /host/repo '+refs/remotes/origin/*:refs/remotes/origin/*'
   [[ -n "$ORIGIN" ]] && as_node git -C "$work" remote set-url origin "$ORIGIN"
+  as_node git -C "$work" remote set-url --push origin /host/out/repo.git
   as_node git -C "$work" remote add out /host/out/repo.git
   echo /.factory/ >>"$work/.git/info/exclude"
 fi
@@ -39,7 +42,6 @@ chown -R node:node "$work/.factory"
 
 cd /opt/factory
 as_node pnpm install --frozen-lockfile --silent
-[[ -n "${GH_TOKEN:-}" ]] && as_node gh auth setup-git
 for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
 
 args=("$@")

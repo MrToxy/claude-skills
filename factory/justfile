@@ -63,3 +63,6 @@ eval-check case="":
 
 typecheck:
     pnpm tsc --noEmit
+
+test:
+    node --import tsx --test src/*.test.ts

@@ -19,22 +19,28 @@ Needs: `just`, Docker (builds the VM image), [microsandbox](https://github.com/s
 Every run is one microsandbox VM (`src/vm.ts`, image `vm/Dockerfile`, entry `vm/enter.sh`): the factory, agents,
 gates, the repo's harness, Docker and Chromium all run inside it, as the `node` user, with no Claude sandbox.
 
-- **Credentials**: none enter the VM. Each token is a microsandbox secret: the VM sees a placeholder, swapped for
-  the real value only on requests to that token's hosts (sent anywhere else → 403). Kept in Keychain:
+- **Credentials**: none enter the VM. Claude's token is a microsandbox secret: the VM sees a placeholder, swapped
+  for the real value only on requests to `api.anthropic.com` (sent anywhere else → 403). Kept in Keychain:
 
   ```sh
   claude setup-token                                              # in your own terminal, not through an agent
   security add-generic-password -U -s factory-claude -a factory -w  # paste it at the prompt
-  security add-generic-password -U -s factory-github -a factory -w  # optional: fine-grained token; without it runs are --no-pr
   ```
+- **GitHub**: through the bastion only (`src/bastion.ts`), with the Mac's `gh` login; not logged in → `--no-pr`.
+  The VM's `gh` is a shim (`vm/gh`) that sends each call through the outbox (`bastion/<id>.req`, answered in
+  `.res`, both kept as the run's GitHub log). Deny by default; allowed, on the run's own PR and branch only:
+  `pr view|diff|checks|create|edit (title, body)|comment|ready`, `run list|view|rerun --failed` on the run's branch,
+  `api` GET of the PR's comments, reviews and files, and replies to its review comments. Never a merge, close,
+  reopen, base change, GraphQL, or another repo. `git push origin` in the VM lands in the outbox; the host pushes
+  only `factory/<slug>`, fast-forward only, before each call. Tests: `just test`.
 - **Reads** (read-only): the repo (cloned inside), the factory, `~/.claude/{CLAUDE.md,agents,skills}` and
   `~/.codex/config.toml` copied per run (never settings.json, credentials or transcripts), the repo's
   `.factory/harness/`. **Writes**: the plan file's directory, the repo's `.factory/plans/`, and the run's outbox
   `<repo>/.factory/vms/<vm>/` (factory branches, fetched into the repo when the run exits; `runs/<slug>/` = the
   worktree's `.factory/`).
 - **Network**: public internet; not the Mac's services or the LAN.
-- **Lifetime**: one VM per run (`factory-<stamp>`), removed once the run is delivered (`pr` / `no-pr`), stopped
-  otherwise: `just resume <vm>` from the repo starts it again. Discard: `msb rm <vm>`.
+- **Lifetime**: one VM per run (`factory-<stamp>`), removed after a `no-pr` run, stopped otherwise (disk kept, an
+  opened PR's too): `just resume <vm>` from the repo starts it again. Discard: `msb rm <vm>`.
 - **Size**: `--vm-cpus 6 --vm-memory 12G` by default.
 - **Codex**: not authenticated in the VM yet (needs a Codex access token as a secret); until then pass
   `--agent classify=opus:medium --agent review=opus:high --agent verify=opus:medium`.
@@ -101,7 +107,7 @@ Outcomes:
 - `replan`: the agent found the phase no longer holds. Branch kept, `.factory/replan.md` says why, no PR.
 - `failed`: a gate stayed red after 3 fix attempts, or a stage crashed. `reason` in `result.json`; branch kept.
 
-Push/PR use whatever `gh` is logged in as. For TheTruckCompany repos:
+The bastion's push and PR use whatever `gh` is logged in as on the Mac. For TheTruckCompany repos:
 `GH_TOKEN=$(gh auth token --user joaottc) just -f … phase …`.
 
 ## What a run does
@@ -230,7 +236,8 @@ Built autonomously; each is João's to confirm or reverse.
 - `pr` stage end to end (push, `gh pr create`, `/visual-pr` editing the body): no throwaway GitHub repo was created overnight. Everything up to and including the demo ran on a fixture repo.
 
 - VM (2026-11-07): toy repo end to end in a VM (Claude-only agents, `--no-pr`), resume of a stopped VM, branches
-  fetched back, VM removed. Not yet: Codex in the VM, `pr` from the VM (GitHub token), the progress page's Resume
+  fetched back, VM removed. Not yet: Codex in the VM, `pr` from the VM through the bastion (allowlist unit-tested
+  only), the progress page's Resume
   button (it resumes inside the VM), a repo's `.factory/harness` in the VM (bisondesk's still reads core's
   `.env.dev`, which never enters the VM), a plan file as input, questions answered through `msb exec --tty`
   (every run used `--yes`; stdin was only proven piped).

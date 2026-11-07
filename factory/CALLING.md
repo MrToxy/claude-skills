@@ -50,7 +50,7 @@ Agents for `--agent` (one file each in `agents/`): `extract bootstrap preflight 
 simplify-net simplify classify review prove confirm tiebreak conventions verify evidence demo pr plan`; `confirm` follows `review`'s models; prove, simplify-net, simplify and fix need a Claude model (they run write hooks). Models: Claude aliases or ids (`opus`, `sonnet`, `haiku`,
 `claude-opus-5-5`), `codex` (Codex's configured default), `codex:<model>`.
 
-GitHub account: push and PR use whatever `gh` is logged in as. For an org that needs another
+GitHub account: push and PR go through the host's bastion, as whatever `gh` is logged in as on the Mac. For an org that needs another
 account, prefix the command: `GH_TOKEN=$(gh auth token --user joaottc) just -f …`.
 
 ## Interactive or unattended

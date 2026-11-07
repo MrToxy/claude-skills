@@ -5,21 +5,19 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { startBastion } from "./bastion.ts";
 import { exec, git, sh } from "./shell.ts";
 
 // Every run is one microsandbox VM: the factory, its agents, gates, harness and browser run inside it with no Claude
-// sandbox. The VM gets no real credential: each token is a microsandbox secret, swapped in at the network boundary
-// for its own hosts only. It reads the host repo, factory and ~/.claude rules read-only, and writes only the plan's
+// sandbox. The VM gets no real credential: Claude's token is a microsandbox secret, swapped in at the network boundary
+// for its own host only, and GitHub is reached only through the host's bastion (src/bastion.ts), with my gh login. It reads the host repo, factory and ~/.claude rules read-only, and writes only the plan's
 // directory, the repo's plan stores and its outbox (<repo>/.factory/vms/<vm>/), where the branches and run state
-// land when the factory exits. A VM lives until its run is delivered; `just resume <vm>` starts it again.
+// land when the factory exits. A VM is removed only after a no-pr run; `just resume <vm>` starts any other again.
 const HERE = dirname(dirname(new URL(import.meta.url).pathname));
 const IMAGE_DIR = join(HERE, "vm");
 
 // Keychain items the launcher reads; the value goes to microsandbox, never into the VM.
-const SECRETS = [
-  { env: "CLAUDE_CODE_OAUTH_TOKEN", item: "factory-claude", hosts: "api.anthropic.com", required: true },
-  { env: "GH_TOKEN", item: "factory-github", hosts: "github.com,api.github.com", required: false },
-];
+const SECRETS = [{ env: "CLAUDE_CODE_OAUTH_TOKEN", item: "factory-claude", hosts: "api.anthropic.com" }];
 
 export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -39,8 +37,11 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
   const name = typeof values.resume === "string" ? values.resume : `factory-${stamp()}`;
   const outbox = join(repo, ".factory", "vms", name);
   const env = { ...process.env, ...secretEnv() };
-  const args = innerArgs({ argv, noPr: !env.GH_TOKEN && !values["no-pr"] }).map((a) => (a === positionals[0] && existsSync(a) ? resolve(a) : a));
-  if (!env.GH_TOKEN && !values["no-pr"]) console.log("no factory-github token in Keychain: running with --no-pr");
+  const ghUser = values["no-pr"] ? "" : sh({ cmd: "gh api user --jq .login", cwd: repo }).out.trim();
+  const noPr = !values["no-pr"] && !/^[\w-]+$/.test(ghUser);
+  const args = innerArgs({ argv, noPr }).map((a) => (a === positionals[0] && existsSync(a) ? resolve(a) : a));
+  if (noPr) console.log("gh is not logged in on this Mac: running with --no-pr");
+  else if (ghUser) console.log(`github: as ${ghUser}, through the bastion`);
 
   if (values.resume) {
     if (!existsSync(outbox)) throw new Error(`no VM ${name} for ${repo}: ${outbox} is missing`);
@@ -50,7 +51,9 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
     await createVm({ name, repo, outbox, env, plan: input && existsSync(input) ? dirname(resolve(input)) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
   }
   console.log(`ui: http://localhost:${readFileSync(join(outbox, "port"), "utf8").trim()}`);
+  const stopBastion = startBastion({ repo, outbox });
   const code = await enter({ name, repo, args, base: values.resume ? "" : String(values.base), resume: Boolean(values.resume) });
+  stopBastion();
   return deliver({ name, repo, outbox, code });
 }
 
@@ -60,7 +63,7 @@ function secretEnv(): Record<string, string> {
   for (const s of SECRETS) {
     const r = sh({ cmd: `security find-generic-password -s ${s.item} -a factory -w`, cwd: homedir() });
     if (r.code === 0 && r.out.trim()) found[s.env] = r.out.trim();
-    else if (s.required) throw new Error(`no ${s.item} token in Keychain: see README "VM"`);
+    else throw new Error(`no ${s.item} token in Keychain: see README "VM"`);
   }
   return found;
 }
@@ -148,7 +151,7 @@ function enter({ name, repo, args, base, resume }: {
   return new Promise((done) => child.on("close", (code) => done(code ?? 1)));
 }
 
-// The push URL inside the VM: https, so the GH_TOKEN secret authenticates it (an ssh remote has no key in there).
+// The origin URL inside the VM, https like a clone's: conventions key their cache on it. Pushes go to the outbox.
 function httpsOrigin({ repo }: { repo: string }): string {
   const r = sh({ cmd: "git remote get-url origin", cwd: repo });
   if (r.code !== 0) return "";
@@ -166,14 +169,15 @@ function freePort(): Promise<number> {
   });
 }
 
-// Brings the factory branches into the host repo; a delivered run's VM is removed, any other is stopped for resume.
+// Brings the factory branches into the host repo. A no-pr run's VM is removed; any other is stopped, its disk kept,
+// for `just resume <vm>`: an opened PR's too, for the comments and CI that come after.
 function deliver({ name, repo, outbox, code }: { name: string; repo: string; outbox: string; code: number }): number {
   sh({ cmd: `git fetch -q ${JSON.stringify(join(outbox, "repo.git"))} '+refs/heads/factory/*:refs/heads/factory/*'`, cwd: repo });
   const results = existsSync(join(outbox, "runs"))
     ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug, "result.json")).filter(existsSync)
     : [];
   const outcome = results.length ? (JSON.parse(readFileSync(results[0], "utf8")) as { outcome: string }).outcome : "unknown";
-  if (outcome === "pr" || outcome === "no-pr") {
+  if (outcome === "no-pr") {
     sh({ cmd: `msb stop ${name}; msb rm ${name}`, cwd: repo });
     console.log(`vm ${name} removed; run state in ${join(outbox, "runs")}`);
   } else {
