@@ -48,7 +48,14 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
     exec({ file: "msb", args: ["start", name], cwd: repo, env });
   } else {
     const input = positionals[0];
-    await createVm({ name, repo, outbox, env, plan: input && existsSync(input) ? dirname(resolve(input)) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
+    try {
+      await createVm({ name, repo, outbox, env, plan: input && existsSync(input) ? dirname(resolve(input)) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
+    } catch (error) {
+      // msb can register the VM and then fail (an unset secret's env var): nothing ran in it, so it and its outbox go.
+      sh({ cmd: `msb rm -f -q ${name}`, cwd: repo });
+      rmSync(outbox, { recursive: true, force: true });
+      throw error;
+    }
   }
   console.log(`ui: http://localhost:${readFileSync(join(outbox, "port"), "utf8").trim()}`);
   const stopBastion = startBastion({ repo, outbox });
