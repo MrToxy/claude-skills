@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs as root inside the run's VM (src/vm.ts): starts dockerd, clones the host repo on first entry, then runs the
-# factory as node with the given arguments. Afterwards the factory branches and each worktree's .factory/ go to the
-# outbox, the only host directory the VM can write besides the plan's. Pushes to origin land there too; `gh` is the
+# factory as node with the given arguments. A run's .factory/ is a link into the outbox (FACTORY_STATE), so its state
+# is on the host as it is written; the factory branches go there at the end. The outbox is the only host directory
+# the VM can write besides the plan's. Pushes to origin land there too; `gh` is the
 # shim (vm/gh) that asks the host's bastion, the only path to GitHub.
 #   env: GIT_NAME, GIT_EMAIL (commit identity, from the host repo), VM_NAME, REPO_NAME, ORIGIN (push URL), BASE (branch the run starts from; empty on resume), RESUME (1 or empty)
 set -euo pipefail
@@ -29,7 +30,7 @@ if [[ ! -d "$work" ]]; then
   [[ -n "$ORIGIN" ]] && as_node git -C "$work" remote set-url origin "$ORIGIN"
   as_node git -C "$work" remote set-url --push origin /host/out/repo.git
   as_node git -C "$work" remote add out /host/out/repo.git
-  echo /.factory/ >>"$work/.git/info/exclude"
+  echo /.factory >>"$work/.git/info/exclude"
 fi
 if [[ -n "$BASE" ]] && ! as_node git -C "$work" rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   as_node git -C "$work" branch -q "$BASE" "origin/$BASE"
@@ -51,10 +52,11 @@ if [[ -n "$RESUME" ]]; then
   args=(--resume "${wt%/}" "${args[@]}")
 fi
 code=0
-as_node FACTORY_VM="$VM_NAME" node_modules/.bin/tsx src/factory.ts "${args[@]}" --repo "$work" || code=$?
+as_node FACTORY_VM="$VM_NAME" FACTORY_STATE=/host/out/runs node_modules/.bin/tsx src/factory.ts "${args[@]}" --repo "$work" || code=$?
 
 as_node git -C "$work" push -q --force out 'refs/heads/factory/*:refs/heads/factory/*' || true
 for wt in "/work/$REPO_NAME.worktrees"/*/; do
-  [[ -d "$wt.factory" ]] && rsync -a "$wt.factory/" "/host/out/runs/$(basename "$wt")/"
+  # A run started before its state moved to the outbox (a symlink to it now) still has it on the VM disk.
+  [[ -d "$wt.factory" && ! -L "${wt%/}/.factory" ]] && rsync -a "$wt.factory/" "/host/out/runs/$(basename "$wt")/"
 done
 exit "$code"

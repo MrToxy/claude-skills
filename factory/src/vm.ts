@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { startBastion } from "./bastion.ts";
 import { exec, git, sh } from "./shell.ts";
+import { RUNS, UI_PORT } from "./state.ts";
 
 // Every run is one microsandbox VM: the factory, its agents, gates, harness and browser run inside it with no Claude
 // sandbox. The VM gets no real credential: Claude's token is a microsandbox secret, swapped in at the network boundary
@@ -62,7 +62,11 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
       throw error;
     }
   }
-  console.log(`ui: http://localhost:${readFileSync(join(outbox, "port"), "utf8").trim()}`);
+  // The Mac's page lists this run from the outbox; alive while this launcher is.
+  writeFileSync(join(outbox, "pid"), `${process.pid}\n`);
+  mkdirSync(dirname(RUNS), { recursive: true });
+  appendFileSync(RUNS, `${JSON.stringify({ outbox, startedAt: new Date().toISOString() })}\n`);
+  await ensureUi();
   const stopBastion = startBastion({ repo, outbox });
   const code = await enter({ name, repo, args, base: values.resume ? "" : String(values.base), resume: Boolean(values.resume) });
   stopBastion();
@@ -111,7 +115,6 @@ function innerArgs({ argv, noPr }: { argv: string[]; noPr: boolean }): string[] 
   return noPr ? [...out, "--no-pr"] : out;
 }
 
-// The progress page's host port is fixed at creation, kept in the outbox for resumes.
 async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
   name: string; repo: string; outbox: string; env: NodeJS.ProcessEnv; plan?: string; cpus: string; memory: string;
 }): Promise<void> {
@@ -130,14 +133,12 @@ async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
     `${repo}:/host/repo:ro,${node}`, `${HERE}:/host/factory:ro,${node}`, `${home}:/host/home:ro,${node}`,
     `${outbox}:/host/out:${node}`, `${plans}:/host/plans:${node}`, ...(plan ? [`${plan}:${plan}:${node}`] : []),
   ];
-  const port = await freePort();
-  writeFileSync(join(outbox, "port"), `${port}\n`);
   const secrets = [...SECRETS, CODEX].filter((s) => env[s.env]).flatMap((s) => ["--secret", `${s.env}@${s.hosts}`]);
   exec({
     file: "msb",
     args: [
       "create", "--name", name, "-c", cpus, "-m", memory, "--net", "public",
-      "--mount-owned", "/var/lib/docker:kind=disk,size=40G", "-p", `${port}:4477`,
+      "--mount-owned", "/var/lib/docker:kind=disk,size=40G",
       ...mounts.flatMap((m) => ["--mount-dir", m]), ...secrets, ensureImage(),
     ],
     cwd: repo,
@@ -212,13 +213,10 @@ function httpsOrigin({ repo }: { repo: string }): string {
   return ssh ? `https://github.com/${ssh[1]}.git` : url;
 }
 
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    }).on("error", fail);
-  });
+// The progress page on the Mac: one server for every run, VM or not, started by the first launcher that finds none.
+async function ensureUi(): Promise<void> {
+  const up = await fetch(`http://localhost:${UI_PORT}/api/runs`, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false);
+  if (!up) spawn(join(HERE, "node_modules", ".bin", "tsx"), [join(HERE, "src", "serve.ts")], { detached: true, stdio: "ignore" }).unref();
 }
 
 // Brings the factory branches into the host repo. A no-pr run's VM is removed; any other is stopped, its disk kept,
@@ -245,7 +243,8 @@ function deliver({ name, repo, outbox, code }: { name: string; repo: string; out
 // .factory/ is run state (worktrees) or VM outboxes and plan stores (the checkout), never part of a branch.
 export function ignoreFactoryDir(dir: string): void {
   const exclude = resolve(dir, git({ args: ["rev-parse", "--git-path", "info/exclude"], cwd: dir }));
-  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").includes("/.factory/")) appendFileSync(exclude, "\n/.factory/\n");
+  // No trailing slash: in a VM run .factory is a symlink, which a directory-only pattern does not match.
+  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").split("\n").includes("/.factory")) appendFileSync(exclude, "\n/.factory\n");
 }
 
 export function stamp(): string {

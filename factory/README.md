@@ -92,8 +92,11 @@ Either can also be answered on the progress page; the first answer wins.
 ## Progress page
 
 `http://localhost:4477` (`FACTORY_UI_PORT`): every run on this machine, its stages with their checks and
-artifacts, the ledger, decisions and agents. A run starts it when it is not up (the run prints `ui: …/#<slug>`);
-`just ui` starts it by hand at `https://factory.localhost` (portless; the first time asks for sudo). Runs are listed from `~/.factory/runs.jsonl` (`FACTORY_HOME`). From the page:
+artifacts, the ledger, decisions and agents. It runs on the Mac, never in a VM: a launcher starts it when it is not up
+(the run prints `ui: https://factory.localhost/#<slug>`); `just ui` starts it by hand at `https://factory.localhost`
+(portless; the first time asks for sudo). Runs are listed from `~/.factory/runs.jsonl` (`FACTORY_HOME`): each VM
+launcher registers its outbox, whose `runs/<slug>/` is the run's `.factory/` (a link in the VM), so the page reads it
+live, its answers and steer messages reach the run, and a run is alive while its launcher is. From the page:
 
 - **New run**: same as `just phase` (repo, plan or prompt, phase, base, agent overrides, no PR). It shows under
   Starting while the phase is extracted, then opens; a start that dies first shows its log

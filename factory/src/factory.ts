@@ -1,17 +1,14 @@
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadAgents, resumeSessions, stopAgents } from "./agents.ts";
 import { buildPhase, progress, type Outcome } from "./flow.ts";
 import { idle, line, waited } from "./ledger.ts";
 import { extractPhase } from "./phase.ts";
 import { git, head } from "./shell.ts";
-import { createRun, openRun, readJsonl, UI_PORT, watchSteering, writeJson, type Run } from "./state.ts";
+import { createRun, openRun, readJsonl, watchSteering, writeJson, type Run } from "./state.ts";
 import { ignoreFactoryDir, runInVm, stamp } from "./vm.ts";
 
-const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 
 async function main(): Promise<void> {
   if (!process.env.FACTORY_VM) {
@@ -34,7 +31,7 @@ async function main(): Promise<void> {
   const budget = values.budget === undefined ? undefined : parseDuration(values.budget);
   const run = values.resume ? resumeRun({ worktree: resolve(values.resume), budget }) : await startRun({ values, positionals, budget });
   watchClock(run);
-  await ensureUi(run);
+  line(`ui: https://factory.localhost/#${run.slug}`);
   watchSteering(run);
 
   let outcome: Outcome;
@@ -73,6 +70,11 @@ async function startRun({ values, positionals, budget }: {
   const worktree = join(dirname(repo), `${basename(repo)}.worktrees`, slug);
   git({ args: ["worktree", "add", "-b", branch, worktree, values.base], cwd: repo });
   ignoreFactoryDir(worktree);
+  // In the VM the run's state lives on the host from its first write (the outbox's runs/<slug>/), for the Mac's page.
+  if (process.env.FACTORY_STATE) {
+    mkdirSync(join(process.env.FACTORY_STATE, slug), { recursive: true });
+    symlinkSync(join(process.env.FACTORY_STATE, slug), join(worktree, ".factory"));
+  }
 
   const run = createRun({ repo, input: inputPath, slug, worktree, branch, base: values.base, maxRounds, budget, noPr: values["no-pr"], yes: values.yes, agent: values.agent });
   // Drafted criteria reach me in preflight's design note.
@@ -136,17 +138,6 @@ function cutShort(run: Run): { sessions: Map<string, string>; startedAt?: string
     if (e.type === "session-end") sessions.delete(e.label);
   }
   return { sessions, startedAt: events[lastStart].head };
-}
-
-// The progress page: one server for every run on this machine, started by the first run that finds none.
-async function ensureUi(run: Run): Promise<void> {
-  const url = `http://localhost:${UI_PORT}`;
-  const up = await fetch(`${url}/api/runs`, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false);
-  if (!up) {
-    const child = spawn(join(HERE, "node_modules", ".bin", "tsx"), [join(HERE, "src", "serve.ts")], { detached: true, stdio: "ignore" });
-    child.unref();
-  }
-  line(`ui: ${url}/#${run.slug}`);
 }
 
 await main();

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadAgents } from "./agents.ts";
 import { STAGES } from "./flow.ts";
@@ -36,20 +36,33 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   send({ res, status: 404, body: { error: "not found" } });
 }
 
-type Known = RunOptions & { dir: string; store: string; pid?: number };
+// vm: a VM run's outbox, <host repo>/.factory/vms/<vm>/. Its run.json has paths and a pid inside the VM.
+type Known = RunOptions & { dir: string; store: string; pid?: number; vm?: string };
 
-// Every registered run whose worktree still exists, newest first.
+// Every registered run whose state still exists, newest first. A VM launcher registers its outbox; the runs in it
+// are alive while that launcher is.
 function runs(): Known[] {
-  const worktrees = [...new Set(readJsonl<{ worktree: string }>({ file: RUNS }).map((r) => r.worktree))].reverse();
-  return worktrees
-    .map((worktree) => join(worktree, ".factory"))
-    .filter((dir) => existsSync(join(dir, "run.json")))
-    .map((dir) => {
-      // {} while run.json is half-written, as the spread of undefined gave before.
-      const options = (readJson(join(dir, "run.json")) ?? {}) as RunOptions & { pid?: number };
-      return { ...options, dir, store: options.store ?? dir };
-    });
+  const entries = [...new Set(readJsonl<{ worktree?: string; outbox?: string }>({ file: RUNS }).map((r) => r.outbox ? `vm:${r.outbox}` : join(r.worktree ?? "", ".factory")))].reverse();
+  return entries.flatMap((entry) => {
+    if (!entry.startsWith("vm:")) return existsSync(join(entry, "run.json")) ? [known({ dir: entry })] : [];
+    const outbox = entry.slice(3);
+    const dirs = existsSync(join(outbox, "runs")) ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug)) : [];
+    return dirs.filter((dir) => existsSync(join(dir, "run.json"))).map((dir) => known({ dir, outbox }));
+  });
 }
+
+function known({ dir, outbox }: { dir: string; outbox?: string }): Known {
+  // {} while run.json is half-written, as the spread of undefined gave before.
+  const options = (readJson(join(dir, "run.json")) ?? {}) as RunOptions & { pid?: number; store?: string };
+  if (!outbox) return { ...options, dir, store: options.store ?? dir };
+  // The plan stores are the host checkout's .factory/plans/, mounted in the VM; a prompt's is the run's own dir.
+  const plan = options.store?.split("/.factory/plans/")[1];
+  const pid = Number(readJson(join(outbox, "pid"))) || undefined;
+  return { ...options, dir, pid, vm: outbox, store: plan ? join(hostRepo(outbox), ".factory", "plans", plan) : dir };
+}
+
+// <host repo>/.factory/vms/<vm>
+const hostRepo = (outbox: string): string => dirname(dirname(dirname(outbox)));
 
 function summary(run: Known) {
   const phase = readJson(join(run.dir, "phase.json")) as { title?: string } | undefined;
@@ -100,7 +113,8 @@ function answer({ run, id, body }: { run: Known; id: string; body: unknown }) {
 // Same as `just resume <worktree>`, detached; with no terminal, its questions are answered here.
 function resume(run: Known) {
   if (alive(run)) return { ok: false, error: "run is still going" };
-  factory({ args: ["--resume", run.worktree], cwd: run.worktree, log: join(run.dir, "resume.log") });
+  const [args, cwd] = run.vm ? [["--resume", basename(run.vm)], hostRepo(run.vm)] : [["--resume", run.worktree], run.worktree];
+  factory({ args, cwd, log: join(run.dir, "resume.log") });
   return { ok: true };
 }
 
