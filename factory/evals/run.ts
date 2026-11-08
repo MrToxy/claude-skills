@@ -2,7 +2,7 @@
 // Usage: tsx evals/run.ts [case] [--ask]
 // --ask: no --yes; blocking questions wait for you on the progress page (the run's stdin is not a terminal).
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Classification } from "../src/classify.ts";
 import {
   type Case,
@@ -30,7 +30,9 @@ const REQUIRED_STAGES = ["commands", "conventions", "preflight", "implement", "g
 // Approvals the factory itself asks under --yes; they are not questions about the phase.
 const FACTORY_PROMPTS = [/^Add gate recipes/, /^Apply plan update/, /^Approve the design note/];
 
-type FactoryResult = { outcome: string; worktree: string; demo?: { command: string }; reason?: string };
+type FactoryResult = { outcome: string; branch: string; demo?: { command: string }; reason?: string };
+// The run happened in a VM: its state is in the outbox (`state`), its branch fetched into the checkout (`dir`).
+type Ran = { result: FactoryResult; state: string; dir: string };
 type LogLine = { stage: string; ok: boolean; round?: number };
 type Question = { question: string; blocking: boolean };
 
@@ -60,27 +62,28 @@ const main = () => {
 
 const evalCase = ({ c, outDir }: { c: Case; outDir: string }): Score[] => {
   console.error(`running factory on ${c.id}…`);
-  const result = runFactory({ c, outDir });
+  const ran = runFactory({ c, outDir });
 
-  if ("error" in result) {
-    return [{ item: "factory", ok: false, detail: result.error }];
+  if ("error" in ran) {
+    return [{ item: "factory", ok: false, detail: ran.error }];
   }
 
-  const state = join(result.worktree, ".factory");
+  const { result, state, dir } = ran;
   const expected = readExpected(c);
+  git({ args: ["checkout", "--quiet", "--detach", result.branch], cwd: dir });
 
   return [
-    scoreHiddenTests({ c, worktree: result.worktree, outDir }),
+    scoreHiddenTests({ c, worktree: dir, outDir }),
     scoreLoop(readJsonl<LogLine>(join(state, "log.jsonl"))),
     { item: "demo", ok: Boolean(result.demo?.command), detail: result.demo?.command ?? "no demo command" },
     ...scoreAttention({ state, expected }),
-    scoreBlockingQuestion({ questions: readJsonl<Question>(join(decisionStore(state), "questions.jsonl")), expected }),
+    scoreBlockingQuestion({ questions: readJsonl<Question>(join(decisionStore({ state, dir }), "questions.jsonl")), expected }),
   ];
 };
 
 // The factory reads .review-rules.yml from its own worktree, which it cuts from --base, so the
 // rules are committed on top of `ref` in the scratch checkout and that commit is the base.
-const runFactory = ({ c, outDir }: { c: Case; outDir: string }): FactoryResult | { error: string } => {
+const runFactory = ({ c, outDir }: { c: Case; outDir: string }): Ran | { error: string } => {
   const dir = checkout({ c, sha: c.ref });
   copyFileSync(join(c.dir, "review-rules.yml"), join(dir, ".review-rules.yml"));
   git({ args: ["add", ".review-rules.yml"], cwd: dir });
@@ -95,13 +98,14 @@ const runFactory = ({ c, outDir }: { c: Case; outDir: string }): FactoryResult |
   const args = [join(c.dir, "input.md"), c.phase, "--base", base, "--repo", dir, ...(ASK ? [] : ["--yes"]), "--no-pr"];
   sh({ command: [TSX, FACTORY, ...args].map(shellArg).join(" "), cwd: FACTORY_DIR, log });
 
-  const resultPath = readFileSync(log, "utf8").match(/^FACTORY_RESULT (.+)$/m)?.[1];
+  // The last one: the launcher's, on the host (the VM prints its own path first).
+  const resultPath = [...readFileSync(log, "utf8").matchAll(/^FACTORY_RESULT (.+)$/gm)].at(-1)?.[1];
 
   if (!resultPath || !existsSync(resultPath)) {
     return { error: `no FACTORY_RESULT line; see ${log}` };
   }
 
-  return JSON.parse(readFileSync(resultPath, "utf8")) as FactoryResult;
+  return { result: JSON.parse(readFileSync(resultPath, "utf8")) as FactoryResult, state: dirname(resultPath), dir };
 };
 
 const shellArg = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -144,9 +148,13 @@ const scoreBlockingQuestion = ({ questions, expected }: { questions: Question[];
   };
 };
 
-// Questions live in the plan's store since decisions are shared across phases; run.json points at it.
-const decisionStore = (state: string): string =>
-  (JSON.parse(readFileSync(join(state, "run.json"), "utf8")) as { store?: string }).store ?? state;
+// Questions live in the plan's store since decisions are shared across phases; run.json points at it, by its path in
+// the VM: the store itself is the checkout's .factory/plans/, mounted there.
+const decisionStore = ({ state, dir }: { state: string; dir: string }): string => {
+  const store = (JSON.parse(readFileSync(join(state, "run.json"), "utf8")) as { store?: string }).store;
+  const inPlans = store?.split("/.factory/plans/")[1];
+  return inPlans ? join(dir, ".factory", "plans", inPlans) : state;
+};
 
 const readJsonl = <T>(path: string): T[] =>
   existsSync(path)

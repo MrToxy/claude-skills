@@ -123,7 +123,10 @@ async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
   const home = stageHome({ outbox, codexAccount: env[CODEX.env] ? chatgptLogin()?.account : undefined });
   // Presented as the VM's node user (uid 1000), which runs the factory: git refuses a repo another uid owns.
   const node = "uid=1000,gid=1000";
+  // A linked worktree's .git is a file naming the main repo's git dir by host path: mounted at that path, read-only.
+  const common = resolve(repo, git({ args: ["rev-parse", "--git-common-dir"], cwd: repo }));
   const mounts = [
+    ...(common === join(repo, ".git") ? [] : [`${common}:${common}:ro,${node}`]),
     `${repo}:/host/repo:ro,${node}`, `${HERE}:/host/factory:ro,${node}`, `${home}:/host/home:ro,${node}`,
     `${outbox}:/host/out:${node}`, `${plans}:/host/plans:${node}`, ...(plan ? [`${plan}:${plan}:${node}`] : []),
   ];
@@ -226,6 +229,8 @@ function deliver({ name, repo, outbox, code }: { name: string; repo: string; out
     ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug, "result.json")).filter(existsSync)
     : [];
   const outcome = results.length ? (JSON.parse(readFileSync(results[0], "utf8")) as { outcome: string }).outcome : "unknown";
+  // The VM printed its own FACTORY_RESULT, a path inside it; this one is on the host, and last.
+  const report = () => results.length && console.log(`FACTORY_RESULT ${results[0]}`);
   if (outcome === "no-pr") {
     sh({ cmd: `msb stop ${name}; msb rm ${name}`, cwd: repo });
     console.log(`vm ${name} removed; run state in ${join(outbox, "runs")}`);
@@ -233,6 +238,7 @@ function deliver({ name, repo, outbox, code }: { name: string; repo: string; out
     sh({ cmd: `msb stop ${name}`, cwd: repo });
     console.log(`vm ${name} stopped (${outcome}). Resume with: just resume ${name}`);
   }
+  report();
   return code;
 }
 

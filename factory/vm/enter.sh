@@ -31,7 +31,7 @@ if [[ ! -d "$work" ]]; then
   as_node git -C "$work" remote add out /host/out/repo.git
   echo /.factory/ >>"$work/.git/info/exclude"
 fi
-if [[ -n "$BASE" ]] && ! as_node git -C "$work" show-ref -q --verify "refs/heads/$BASE"; then
+if [[ -n "$BASE" ]] && ! as_node git -C "$work" rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   as_node git -C "$work" branch -q "$BASE" "origin/$BASE"
 fi
 # The harness and the plan stores live in the host checkout's git-excluded .factory/: the harness is copied, the
