@@ -71,8 +71,9 @@ export const checkout = ({ c, sha }: { c: Case; sha: string }): string => {
 
   git({ args: ["reset", "--quiet", "--hard", sha], cwd: dir });
   // -x drops stale build output from the other sha (bisondesk resolves workspace packages
-  // through it); node_modules stays so setup is an incremental install.
-  git({ args: ["clean", "-fdqx", "-e", "node_modules"], cwd: dir });
+  // through it); node_modules stays so setup is an incremental install, .factory (VM outboxes, plan stores) so
+  // earlier runs stay readable.
+  git({ args: ["clean", "-fdqx", "-e", "node_modules", "-e", "/.factory"], cwd: dir });
   return dir;
 };
 

@@ -6,6 +6,8 @@
 # shim (vm/gh) that asks the host's bastion, the only path to GitHub.
 #   env: GIT_NAME, GIT_EMAIL (commit identity, from the host repo), VM_NAME, REPO_NAME, ORIGIN (push URL), BASE (branch the run starts from; empty on resume), RESUME (1 or empty)
 set -euo pipefail
+# One block: bash parses it whole before running, so a factory checkout edited mid-run cannot change what runs.
+{
 # The VM must only ever hold placeholders; a real token here means the secret wiring broke.
 [[ "${CLAUDE_CODE_OAUTH_TOKEN:-}" == '$MSB_'* ]] || { echo "CLAUDE_CODE_OAUTH_TOKEN is not a microsandbox placeholder: refusing to run" >&2; exit 1; }
 [[ -z "${CODEX_CHATGPT_TOKEN:-}" || "$CODEX_CHATGPT_TOKEN" == '$MSB_'* ]] || { echo "CODEX_CHATGPT_TOKEN is not a microsandbox placeholder: refusing to run" >&2; exit 1; }
@@ -60,3 +62,4 @@ for wt in "/work/$REPO_NAME.worktrees"/*/; do
   [[ -d "$wt.factory" && ! -L "${wt%/}/.factory" ]] && rsync -a "$wt.factory/" "/host/out/runs/$(basename "$wt")/"
 done
 exit "$code"
+}

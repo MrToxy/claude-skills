@@ -1,6 +1,7 @@
 // The real eval: runs the factory on each case and scores one line per "done" item in PLAN.md.
-// Usage: tsx evals/run.ts [case] [--ask]
+// Usage: tsx evals/run.ts [case] [--ask] [--result <result.json>]
 // --ask: no --yes; blocking questions wait for you on the progress page (the run's stdin is not a terminal).
+// --result: score a run that already finished (its result.json in the outbox) instead of starting one.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Classification } from "../src/classify.ts";
@@ -37,6 +38,7 @@ type LogLine = { stage: string; ok: boolean; round?: number };
 type Question = { question: string; blocking: boolean };
 
 const ASK = process.argv.includes("--ask");
+const RESULT = process.argv.includes("--result") ? (process.argv[process.argv.indexOf("--result") + 1] ?? "") : "";
 
 const main = () => {
   if (!existsSync(FACTORY)) {
@@ -46,7 +48,7 @@ const main = () => {
 
   const outDir = join(EVALS_DIR, "results", new Date().toISOString().replace(/[:.]/g, "-"));
   mkdirSync(outDir, { recursive: true });
-  const runs = loadCases(process.argv.slice(2).find((arg) => !arg.startsWith("--"))).map((c) => {
+  const runs = loadCases(process.argv.slice(2).find((arg) => !arg.startsWith("--") && arg !== RESULT)).map((c) => {
     const scores = evalCase({ c, outDir });
     writeFileSync(join(outDir, `${c.id}.json`), `${JSON.stringify({ case: c.id, scores }, null, 2)}\n`);
     return { c, scores };
@@ -96,10 +98,10 @@ const runFactory = ({ c, outDir }: { c: Case; outDir: string }): Ran | { error: 
   git({ args: ["remote", "set-url", "--push", "origin", "no-push://evals"], cwd: dir });
   const log = join(outDir, `${c.id}-factory.log`);
   const args = [join(c.dir, "input.md"), c.phase, "--base", base, "--repo", dir, ...(ASK ? [] : ["--yes"]), "--no-pr"];
-  sh({ command: [TSX, FACTORY, ...args].map(shellArg).join(" "), cwd: FACTORY_DIR, log });
+  if (!RESULT) sh({ command: [TSX, FACTORY, ...args].map(shellArg).join(" "), cwd: FACTORY_DIR, log });
 
   // The last one: the launcher's, on the host (the VM prints its own path first).
-  const resultPath = [...readFileSync(log, "utf8").matchAll(/^FACTORY_RESULT (.+)$/gm)].at(-1)?.[1];
+  const resultPath = RESULT || [...readFileSync(log, "utf8").matchAll(/^FACTORY_RESULT (.+)$/gm)].at(-1)?.[1];
 
   if (!resultPath || !existsSync(resultPath)) {
     return { error: `no FACTORY_RESULT line; see ${log}` };
