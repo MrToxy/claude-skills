@@ -10,8 +10,9 @@ import type { HookCallbackMatcher, PostToolUseHookInput } from "@anthropic-ai/cl
 import { stringify as toYaml, parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { loadAgents, runAgent, type Agents } from "./agents.ts";
+import { Commands } from "./artifacts.ts";
 import { line } from "./ledger.ts";
-import { git } from "./shell.ts";
+import { git, tail } from "./shell.ts";
 import { RUNS, type Question } from "./state.ts";
 
 // The factory's own conventions layer, independent of the repo's linter. Per repo, under
@@ -306,27 +307,41 @@ export function violationsText(hits: Hit[]): string {
   return hits.map((h) => `${h.file}:${h.line} ${h.rule}: ${h.message}\n  found: ${h.text.split("\n")[0].slice(0, 160)}\n  instead: ${h.note}`).join("\n");
 }
 
-/** After every Write/Edit by a Claude agent: the new violations in that file, next to the tool result. */
+/** After every Write/Edit by a Claude agent: the new violations in that file and the repo's own linter on it, next to the tool result. */
 export function lintHook({ cwd }: { cwd: string }): HookCallbackMatcher {
   return {
     matcher: "Write|Edit|MultiEdit",
     hooks: [
       async (input) => {
         const { file_path } = (input as PostToolUseHookInput).tool_input as { file_path?: string };
-        if (!file_path || !existsSync(join(cwd, ".factory", "conventions", "baseline.json"))) return {};
+        if (!file_path) return {};
         const file = relative(cwd, resolve(cwd, file_path));
         if (file.startsWith("..") || file.startsWith(".factory/") || !existsSync(join(cwd, file))) return {};
-        const hits = newViolations({ cwd, paths: [file] });
-        if (!hits.length) return {};
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PostToolUse" as const,
-            additionalContext: `This edit breaks the repo's conventions (the lint gate fails on these):\n${violationsText(hits)}`,
-          },
-        };
+        const hits = existsSync(join(cwd, ".factory", "conventions", "baseline.json")) ? newViolations({ cwd, paths: [file] }) : [];
+        const repo = repoLint({ cwd, file });
+        const found = [
+          hits.length ? `This edit breaks the repo's conventions (the lint gate fails on these):\n${violationsText(hits)}` : "",
+          repo ? `The repo's linter fails on this file (\`just lint-file ${file}\`; the lint gate fails on it too):\n${repo}` : "",
+        ].filter(Boolean);
+        if (!found.length) return {};
+        return { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: found.join("\n\n") } };
       },
     ],
   };
+}
+
+// The repo's `lint-file` recipe on one file, only when `just lint` was green at base: any error in the file is then
+// the agent's. Empty when the recipe is missing, passes or times out.
+function repoLint({ cwd, file }: { cwd: string; file: string }): string {
+  const commands = join(cwd, ".factory", "commands.json");
+  if (!existsSync(commands)) return "";
+  const { justfile, required } = Commands.parse(JSON.parse(readFileSync(commands, "utf8")));
+  if (!required.includes("lint")) return "";
+  const just = ["--justfile", justfile, "--working-directory", "."];
+  if (spawnSync("just", [...just, "--show", "lint-file"], { cwd }).status !== 0) return "";
+  const result = spawnSync("just", [...just, "lint-file", file], { cwd, encoding: "utf8", timeout: 60_000 });
+  if (result.status === 0 || result.status === null) return "";
+  return tail({ text: `${result.stdout}${result.stderr}`.trim(), lines: 60 });
 }
 
 function scan({ cwd, dir, paths }: { cwd: string; dir: string; paths?: string[] }): Hit[] {

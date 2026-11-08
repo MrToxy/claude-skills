@@ -26,6 +26,7 @@ goes to a fix agent with its output, up to 3 attempts.
 | `format` | no: runs if defined | check mode, never writes (`prettier --check .`, `biome format .`, `ruff format --check`). A writing formatter would hide what the agent did |
 | `typecheck` | yes | the compiler, no emit |
 | `lint` | yes | the repo's linter, non-fixing |
+| `lint-file *files` | no: runs if defined | the same linter and config on the given files only (`[positional-arguments]`, body `pnpm exec eslint "$@"`). After every edit by a Claude agent, a hook runs it on the edited file and puts the errors next to the tool result. Only while `lint` is green at `base` |
 | `build` | no: runs if defined | the build CI runs (`next build`, `tsc --build`), when typecheck alone misses things like route or bundling errors. Slow: leave it out if typecheck covers it |
 | `test` | yes | the fast unit suite a developer runs before pushing; no deploys; no external services unless the recipe starts them |
 
@@ -170,6 +171,8 @@ your global `~/.claude/CLAUDE.md`, and the patterns the reviewer inferred, from 
 - **ast-grep rules** (`lint`): the factory runs them, whatever linter the repo has. After every edit by a
   Claude agent, a hook reports the new violations in that file next to the tool result. The `lint` gate runs
   the repo's `just lint`, then these rules; they run even when the repo's lint was red at base.
+- **The repo's linter, per edit**: the same hook runs the repo's `just lint-file <file>` (optional recipe, see
+  the table above) when `lint` was green at base, so an error lands next to the edit instead of in a fix-gate round.
 - **`semantic.md`**: what needs judgment. It goes into the implement and fix prompts and is the
   conventions reviewer's avoid list.
 
