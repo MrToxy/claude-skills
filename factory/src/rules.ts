@@ -1,14 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, stringify as toYaml } from "yaml";
 import { z } from "zod";
 import { loadAgents, runAgent, type Agents } from "./agents.ts";
 import { Rules } from "./artifacts.ts";
-import { line } from "./ledger.ts";
+import { attach, busy, idle, line } from "./ledger.ts";
 import { git } from "./shell.ts";
 import { runTools, type Run } from "./state.ts";
+import { ignoreFactoryDir } from "./vm.ts";
 
 // The repo's review rules: the paths whose change needs a person, and why. They live in the main checkout's
 // .factory/review-rules.yml (git-excluded: never committed, the same for every worktree, out of any agent's reach).
@@ -59,9 +59,16 @@ async function main(): Promise<void> {
     console.log(`${rulesFile({ repo })} exists; --force interviews again`);
     return;
   }
-  const dir = mkdtempSync(join(tmpdir(), "factory-rules-"));
+  // The raw record (every file the agent read, every search, its prompt) goes here; the terminal gets the findings.
+  const dir = join(repo, ".factory", "review-rules-interview");
+  mkdirSync(dir, { recursive: true });
+  ignoreFactoryDir(repo);
+  attach(join(dir, "events.jsonl"));
+  console.log(`Full log of the interview: ${join(dir, "trace")}`);
+  busy({ stage: "review rules" });
   const run = { repo, worktree: repo, dir, store: dir, slug: "review-rules", yes: false } as Run;
   await interviewRules({ run, agents: loadAgents({ overrides: [] }) });
+  idle();
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
