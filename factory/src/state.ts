@@ -255,11 +255,40 @@ export function designText(design: Design): string {
   ].join("\n");
 }
 
+// Text for the terminal, wrapped at its width (at most 100 columns), each line indented; line breaks in the text
+// are kept, and a list item's wrapped lines hang under its text.
+function wrap({ text, indent }: { text: string; indent: string }): string {
+  const width = Math.min(process.stdout.columns || 100, 100) - indent.length;
+  return text.split("\n").map((para) => {
+    const hang = " ".repeat(/^\s*(?:[-*•]|\(?\w\)|\d+\.)\s+/.exec(para)?.[0].length ?? 0);
+    const lines: string[] = [];
+    let current = "";
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      if (current && current.length + 1 + word.length > width) {
+        lines.push(current);
+        current = hang + word;
+      } else current = current ? `${current} ${word}` : word;
+    }
+    lines.push(current);
+    return lines.map((l) => `${indent}${l}`.trimEnd()).join("\n");
+  }).join("\n");
+}
+
 async function prompt({ run, question }: { run: Run; question: Question }): Promise<string> {
+  return (await ask({ run, pending: { kind: "question", ...question }, text: `\n${questionText(question)}\n`, question: "   › " })).trim();
+}
+
+// A question as the terminal shows it: the question, its context and options, what was checked, the default.
+export function questionText(question: Question): string {
   const { actions } = question;
-  const options = actions ? `\n   ${[...actions.choices.map((c) => `${c.label}: ${c.value || "enter"}`), actions.steer].join(" · ")}` : "";
-  const text = `\n❓ ${question.question}${question.body ? `\n${question.body.replace(/^/gm, "   ")}` : ""}${options}\n   checked: ${question.checked.join("; ")}\n   default: ${question.default}`;
-  return (await ask({ run, pending: { kind: "question", ...question }, text, question: "   answer (enter = default): " })).trim();
+  const options = actions ? [...actions.choices.map((c) => `${c.label}: ${c.value || "enter"}`), actions.steer].join(" · ") : "";
+  return [
+    `❓ ${wrap({ text: question.question, indent: "   " }).trimStart()}`,
+    question.body && wrap({ text: question.body, indent: "   " }),
+    options && wrap({ text: options, indent: "   " }),
+    question.checked.length && `   Checked:\n${question.checked.map((c) => wrap({ text: `- ${c}`, indent: "   " })).join("\n")}`,
+    `   If you just press enter:\n${wrap({ text: question.default, indent: "     " })}`,
+  ].filter(Boolean).join("\n\n");
 }
 
 // Waits on me in two places at once: the terminal, and .factory/pending/<id>.json for the page, which
@@ -318,7 +347,8 @@ export function watchSteering(run: Run): void {
 }
 
 const questionShape = {
-  question: z.string(),
+  question: z.string().describe("The question alone, one or two sentences"),
+  body: z.string().optional().describe("What the operator needs to answer it: the context; a blank line; each option on its own line as '(a) ...'; a blank line; your recommendation"),
   checked: z.array(z.string()).describe("What you read before asking: plan sections, files, ADRs, docs"),
   default: z.string().describe("What you will do if nobody answers, and why"),
   blocking: z.boolean().describe("true when the answer changes behavior, scope, data or acceptance criteria, or your default departs from the plan"),
