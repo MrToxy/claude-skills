@@ -66,3 +66,8 @@ typecheck:
 
 test:
     node --import tsx --test src/*.test.ts
+
+# Interviews you for the repo's review rules (<repo>/.factory/review-rules.yml) before its first run; --force redoes it.
+[no-cd]
+review-rules *flags:
+    {{tsx}} {{justfile_directory()}}/src/rules.ts {{flags}}

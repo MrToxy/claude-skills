@@ -1,12 +1,10 @@
 import { matchesGlob } from "node:path";
 import { z } from "zod";
 import { loadAgents, runAgent, type Agents, type AgentSpec, type Role } from "./agents.ts";
-import type { Classification } from "./artifacts.ts";
+import type { Classification, Rules } from "./artifacts.ts";
 
 export type { Classification };
-// A repo's .review-rules.yml: paths whose change needs a person, and why.
-export const Rules = z.array(z.object({ id: z.string().min(1), why: z.string().min(1), globs: z.array(z.string().min(1)).min(1) }));
-export type Rule = z.infer<typeof Rules>[number];
+export type Rule = Rules[number];
 type Flag = Classification["flags"][number];
 type ReviewMapEntry = Classification["reviewMap"][number];
 

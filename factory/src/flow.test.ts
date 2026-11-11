@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Design } from "./artifacts.ts";
-import { askUnprovenUi, loadRules } from "./flow.ts";
+import { askUnprovenUi } from "./flow.ts";
+import { loadRules } from "./rules.ts";
 import type { Run } from "./state.ts";
 
 type Kind = Design["acceptance"][number]["evidence"]["kind"];
@@ -59,19 +60,18 @@ describe("askUnprovenUi", () => {
 });
 
 describe("loadRules", () => {
-  // A repo whose base commit holds `.review-rules.yml` with `text`, or no such file when `text` is undefined.
-  function repo({ text }: { text?: string }): { run: Run; rev: string } {
-    const worktree = mkdtempSync(join(tmpdir(), "factory-rules-"));
-    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: worktree, encoding: "utf8" }).trim();
-    git("init", "-q");
-    if (text !== undefined) writeFileSync(join(worktree, ".review-rules.yml"), text);
-    git("add", "-A");
-    git("commit", "-q", "--allow-empty", "-m", "base");
-    return { run: { worktree } as Run, rev: git("rev-parse", "HEAD") };
+  // A main checkout whose .factory/review-rules.yml holds `text`, or no such file when `text` is undefined.
+  function repo({ text }: { text?: string }): { repo: string } {
+    const dir = mkdtempSync(join(tmpdir(), "factory-rules-"));
+    if (text !== undefined) {
+      mkdirSync(join(dir, ".factory"));
+      writeFileSync(join(dir, ".factory", "review-rules.yml"), text);
+    }
+    return { repo: dir };
   }
 
-  it("gives no rules when the repo has no rules file", () => {
-    assert.deepEqual(loadRules(repo({})), []);
+  it("says the repo has no rules yet when the file is missing", () => {
+    assert.equal(loadRules(repo({})), null);
   });
 
   it("gives no rules for an empty rules file", () => {

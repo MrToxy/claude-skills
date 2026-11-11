@@ -4,9 +4,10 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { stringify as toYaml } from "yaml";
 import { z } from "zod";
 import { steer } from "./agents.ts";
-import { Design } from "./artifacts.ts";
+import { Design, Rules } from "./artifacts.ts";
 import { owned } from "./guard.ts";
 import { attach, busy, event, idle, line, scope, waiting } from "./ledger.ts";
 import { head } from "./shell.ts";
@@ -327,8 +328,8 @@ export const questionSchema = z.object(questionShape);
 // The tools agents get to settle things. implement: ask, propose_acceptance, replan, decide, decisions,
 // decisions_all. fix: decide, decisions, decisions_all, and conflict when it is given somewhere to put them.
 // preflight: ask, propose_design, decisions, decisions_all; `preflight` gets the questions asked and the approved design.
-export function runTools({ run, by, conflicts, preflight }: {
-  run: Run; by: "implement" | "fix" | "preflight"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design };
+export function runTools({ run, by, conflicts, preflight, rules }: {
+  run: Run; by: "implement" | "fix" | "preflight" | "review-rules"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design }; rules?: { approved?: Rules };
 }) {
   const ask = tool(
     "ask",
@@ -349,6 +350,18 @@ export function runTools({ run, by, conflicts, preflight }: {
       if (reply) return text(`Not approved. The operator says: ${reply}\nRevise the note and call propose_design again.`);
       if (preflight) preflight.design = design;
       return text("Approved. Return answered and end your turn.");
+    },
+  );
+  const proposeRules = tool(
+    "propose_rules",
+    "Show the operator the review rules. Returns approved, or what to change: revise the rules and call this again.",
+    { rules: Rules },
+    async ({ rules: drafted }) => {
+      const reply = await propose({ run, title: "Review rules for this repo: approve, or say what to change", body: toYaml(drafted) });
+      record({ run, decision: { question: "Approve the review rules?", checked: [], default: "approve", blocking: true, answer: reply || "approved", by: "me" } });
+      if (reply) return text(`Not approved. The operator says: ${reply}\nRevise the rules and call propose_rules again.`);
+      if (rules) rules.approved = drafted;
+      return text("Approved. End your turn.");
     },
   );
   const proposeAcceptance = tool(
@@ -390,7 +403,7 @@ export function runTools({ run, by, conflicts, preflight }: {
     async ({ supersedes, ...choice }) => {
       const refused = supersedes && refuseSupersede({ run, id: supersedes });
       if (refused) return text(refused);
-      return text(record({ run, decision: { ...choice, ...(supersedes ? { supersedes } : {}), checked: [], default: choice.answer, blocking: false, by } }));
+      return text(record({ run, decision: { ...choice, ...(supersedes ? { supersedes } : {}), checked: [], default: choice.answer, blocking: false, by: by === "review-rules" ? "agent" : by } })); // review-rules has no decide tool
     },
   );
   const decisions = tool(
@@ -413,6 +426,7 @@ export function runTools({ run, by, conflicts, preflight }: {
     implement: [ask, proposeAcceptance, replan, decide, decisions, decisionsAll],
     fix: [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])],
     preflight: [ask, proposeDesign, decisions, decisionsAll],
+    "review-rules": [ask, proposeRules],
   }[by];
   return { factory: createSdkMcpServer({ name: "factory", version: "1.0.0", tools }) };
 }

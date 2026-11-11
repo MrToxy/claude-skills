@@ -5,6 +5,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Classification } from "../src/classify.ts";
+import { rulesFile } from "../src/rules.ts";
 import {
   type Case,
   checkout,
@@ -83,17 +84,13 @@ const evalCase = ({ c, outDir }: { c: Case; outDir: string }): Score[] => {
   ];
 };
 
-// The factory reads .review-rules.yml from its own worktree, which it cuts from --base, so the
-// rules are committed on top of `ref` in the scratch checkout and that commit is the base.
+// The factory reads the review rules from the checkout's .factory/review-rules.yml; without it the run would
+// stop to interview, which no one answers in an eval.
 const runFactory = ({ c, outDir }: { c: Case; outDir: string }): Ran | { error: string } => {
   const dir = checkout({ c, sha: c.ref });
-  copyFileSync(join(c.dir, "review-rules.yml"), join(dir, ".review-rules.yml"));
-  git({ args: ["add", ".review-rules.yml"], cwd: dir });
-  git({
-    args: ["-c", "user.name=factory-evals", "-c", "user.email=factory-evals@localhost", "commit", "--quiet", "--no-verify", "-m", "evals: review rules"],
-    cwd: dir,
-  });
-  const base = git({ args: ["rev-parse", "HEAD"], cwd: dir }).trim();
+  mkdirSync(join(dir, ".factory"), { recursive: true });
+  copyFileSync(join(c.dir, "review-rules.yml"), rulesFile({ repo: dir }));
+  const base = c.ref;
   // --no-pr already skips the push; a dead push URL makes it impossible for an eval to reach the real repo.
   git({ args: ["remote", "set-url", "--push", "origin", "no-push://evals"], cwd: dir });
   const log = join(outDir, `${c.id}-factory.log`);

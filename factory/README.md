@@ -126,13 +126,14 @@ extract phase ── not found / ambiguous → exit, no worktree
 worktree <repo>.worktrees/<slug>, branch factory/<slug>
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
+review-rules      review-rules.json        `<repo>/.factory/review-rules.yml` read once (unreadable or misshapen → fails); absent → the review-rules agent reads the repo, asks you (even on --yes), propose_rules until you approve; saved there (a VM run sends it back through its outbox)
 conventions       conventions.json         rules frozen in .factory/conventions/ with base's violations; rebuilt when inputs changed (SETUP.md § 2)
 preflight         preflight.json           every answered + asked question is recorded, every criterion has a test (screenshot/video ones may go without); asks blocking questions as it reads (ask tool), then a design note (approach, non-goals, criteria with tests + evidence, done) through propose_design until you approve; the note's criteria replace phase.json's
 implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
 gates.implement   gates.implement.json     format?, typecheck, lint (+ the factory's rules), build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
 simplify          simplify.json            no test file deleted; simplify-net plans changes + names or writes (`pin` files) the tests pinning each, green on the code as is; simplify edits only planned files, never tests; edits outside the plan undone; net lines added or a pin red → all undone; pins removed
 gates.simplify    gates.simplify.json
-classify          classify.json            every flag is in the review map; `.review-rules.yml` as of the phase's start (absent → no rules; unreadable or misshapen → the stage fails), globs + deps + config + size, then Claude and Codex (union; each model flag keeps the model's `why`)
+classify          classify.json            every flag is in the review map; the rules from `review-rules.json`, globs + deps + config + size, then Claude and Codex (union; each model flag keeps the model's `why`)
 review × N        review-N.json            findings point at real files; both reviewers on every change (any risk) + conventions on the delta (round 1: the whole phase), prove (a new `prove` test per finding, red on HEAD or dropped), confirm + tiebreak for untestable must-fix, verifier (round 1 only); keeps each reviewer's findings before merging (`raw`) and the commits read (`reviewed`)
 fix × N           fix-N.json               HEAD moved or a finding dropped for a decision; decisions / decide / conflict tools; tiebreak on conflicts; proofs restored as written, must pass; still red → removed, finding to the PR
 gates.fix × N     gates.fix-N.json         then another review round when the fix or its gate fixes changed a non-test file, up to the cap; the cap round's fix still runs, unreviewed
@@ -180,7 +181,7 @@ Not handled yet:
 - `src/flow.ts` — the stages, in order; `src/artifacts.ts` — what each one leaves.
 - Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
 - `~/.factory/repos/<owner>/<repo>/conventions/` — the factory's convention rules for that repo (ast-grep + `semantic.md`); `just conventions [base] [--force]` from the repo builds them. See [`SETUP.md`](SETUP.md) § 2.
-- Target repo `.review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids.
+- Target repo `.factory/review-rules.yml` (main checkout, git-excluded) — `[{ id, why, globs }]`; flags must cite these ids.
 
 ## Evals
 

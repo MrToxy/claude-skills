@@ -66,6 +66,12 @@ export const Simplified = Change.extend({ undone: z.array(z.string()).default([]
 export type Simplified = z.infer<typeof Simplified>;
 
 // classify.json
+// The repo's review rules: paths whose change needs a person, and why. → review-rules.json, with where they came from.
+export const Rules = z.array(z.object({ id: z.string().min(1), why: z.string().min(1), globs: z.array(z.string().min(1)).min(1) }));
+export type Rules = z.infer<typeof Rules>;
+export const ReviewRules = z.object({ source: z.enum(["file", "interview"]), rules: Rules });
+export type ReviewRules = z.infer<typeof ReviewRules>;
+
 export const Classification = z.object({
   risk: z.enum(["HIGH", "LOW"]),
   flags: z.array(z.object({ rule: z.string(), file: z.string(), lines: z.tuple([z.number(), z.number()]), by: z.string(), why: z.string().optional().describe("The model's own reason; none on a code flag") })),

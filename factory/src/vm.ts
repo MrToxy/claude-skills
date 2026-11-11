@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { startBastion } from "./bastion.ts";
+import { rulesFile } from "./rules.ts";
 import { exec, git, sh } from "./shell.ts";
 import { RUNS, UI_PORT } from "./state.ts";
 
@@ -223,6 +224,9 @@ async function ensureUi(): Promise<void> {
 // for `just resume <vm>`: an opened PR's too, for the comments and CI that come after.
 function deliver({ name, repo, outbox, code }: { name: string; repo: string; outbox: string; code: number }): number {
   sh({ cmd: `git fetch -q ${JSON.stringify(join(outbox, "repo.git"))} '+refs/heads/factory/*:refs/heads/factory/*'`, cwd: repo });
+  // Rules the run's interview wrote (src/rules.ts); one already on the host, written since, is kept.
+  const rules = join(outbox, "review-rules.yml");
+  if (existsSync(rules) && !existsSync(rulesFile({ repo }))) copyFileSync(rules, rulesFile({ repo }));
   const results = existsSync(join(outbox, "runs"))
     ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug, "result.json")).filter(existsSync)
     : [];

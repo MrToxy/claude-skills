@@ -1,13 +1,12 @@
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, matchesGlob } from "node:path";
-import { parse as parseYaml } from "yaml";
 import type { Agents, Stage } from "./agents.ts";
 import {
-  Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review, Simplified,
-  type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult,
+  Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review, ReviewRules, Simplified,
+  type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult, type ReviewRules as ReviewRulesRun,
 } from "./artifacts.ts";
-import { z } from "zod";
-import { classify, DIFF_ARGS, Rules, type Rule } from "./classify.ts";
+import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
+import { interviewRules, loadRules } from "./rules.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
 import { buildDemo, captureEvidence, openPr, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
@@ -31,6 +30,7 @@ export type Outcome = { outcome: "pr" | "no-pr" | "replan" | "failed"; prUrl?: s
 // it leaves; the progress page draws from this. review, fix and gates.fix repeat once per round.
 export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "commands", agents: ["bootstrap"], artifact: "commands.json" },
+  { stage: "review-rules", agents: ["review-rules"], artifact: "review-rules.json" },
   { stage: "conventions", agents: ["conventions-build"], artifact: "conventions.json" },
   { stage: "preflight", agents: ["preflight"], artifact: "preflight.json" },
   { stage: "implement", agents: ["implement"], artifact: "implement.json" },
@@ -50,6 +50,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
 
 export async function buildPhase(c: Ctx): Promise<Outcome> {
   const commands = await determineProjectCommands(c);
+  const { rules } = await reviewRules(c);
   await conventions(c);
   await preparePhase(c);
   const { start, replan } = await implement({ ...c, commands });
@@ -57,7 +58,7 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   await gates({ ...c, commands, after: "implement" });
   await simplify({ ...c, start });
   await gates({ ...c, commands, after: "simplify" });
-  const classification = await classifyRisk({ ...c, start });
+  const classification = await classifyRisk({ ...c, start, rules });
   const reviewed = await reviewUntilClean({ ...c, commands, risk: classification.risk, start });
   const { done, evidence, fixReview } = await finalCheck({ ...c, commands, risk: classification.risk, start, round: reviewed.round });
   // verify-done judged the final code, so its verdict replaces the last review's on the criteria.
@@ -87,6 +88,18 @@ function determineProjectCommands({ run, agents }: Ctx): Promise<ProjectCommands
       { check: "justfile exists", ok: existsSync(commands.justfile), note: commands.justfile },
       ...commands.required.map((recipe) => ({ check: `recipe ${recipe}`, ok: hasRecipe({ cwd: run.worktree, justfile: commands.justfile, recipe }), note: "just --show" })),
     ],
+  });
+}
+
+// The repo's review rules, read once here so nothing the phase does can loosen them; the first run on a repo
+// interviews me for them. → review-rules.json, <repo>/.factory/review-rules.yml
+function reviewRules({ run, agents }: Ctx): Promise<ReviewRulesRun> {
+  return stage({
+    run, name: "review-rules", schema: ReviewRules,
+    fn: async () => {
+      const onFile = loadRules({ repo: run.repo });
+      return onFile ? { source: "file" as const, rules: onFile } : { source: "interview" as const, rules: await interviewRules({ run, agents }) };
+    },
   });
 }
 
@@ -171,11 +184,11 @@ function simplify({ run, agents, start }: Ctx & { start: string }): Promise<Simp
   });
 }
 
-// Code rules, then Claude and Codex; union, never downgraded. Rules as of `start`: the branch can't loosen them. → classify.json
-function classifyRisk({ run, agents, start }: Ctx & { start: string }): Promise<Risk> {
+// Code rules, then Claude and Codex; union, never downgraded. Rules as read before implement. → classify.json
+function classifyRisk({ run, agents, start, rules }: Ctx & { start: string; rules: Rule[] }): Promise<Risk> {
   return stage({
     run, name: "classify", schema: Classification,
-    fn: () => classify({ diff: git({ args: [...DIFF_ARGS, start, "HEAD"], cwd: run.worktree }), rules: loadRules({ run, rev: start }), cwd: run.worktree, agents }),
+    fn: () => classify({ diff: git({ args: [...DIFF_ARGS, start, "HEAD"], cwd: run.worktree }), rules, cwd: run.worktree, agents }),
     checks: ({ flags, reviewMap }) => {
       const mapped = new Set(reviewMap.map((e) => e.file));
       const unmapped = flags.filter((f) => !mapped.has(f.file));
@@ -348,16 +361,6 @@ function cleanWorktree(run: Run): Checked {
 
 function changed({ run, from, to }: { run: Run; from: string; to: string }): string[] {
   return git({ args: ["diff", "--name-only", from, to], cwd: run.worktree }).split("\n").filter(Boolean);
-}
-
-// A repo without .review-rules.yml has no rules; one that is unreadable or misshapen stops the run, rather than
-// classifying with no rules and calling a sensitive change LOW.
-export function loadRules({ run, rev }: { run: Run; rev: string }): Rule[] {
-  const path = ".review-rules.yml";
-  if (!git({ args: ["ls-tree", "--name-only", rev, "--", path], cwd: run.worktree })) return [];
-  const parsed = Rules.safeParse(parseYaml(git({ args: ["show", `${rev}:${path}`], cwd: run.worktree })) ?? []);
-  if (!parsed.success) throw new Error(`${path} at ${rev.slice(0, 7)} is not a list of { id, why, globs }: ${z.prettifyError(parsed.error)}`);
-  return parsed.data;
 }
 
 // What result.json reports, read back from whatever artifacts exist, so a failed run still says how far it got.

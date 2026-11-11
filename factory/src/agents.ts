@@ -13,7 +13,7 @@ import { busy, event, line, scope, trace } from "./ledger.ts";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
 export type Stage =
-  | "extract" | "preflight" | "bootstrap" | "implement" | "fix-gate" | "fix" | "simplify" | "classify"
+  | "extract" | "preflight" | "bootstrap" | "review-rules" | "implement" | "fix-gate" | "fix" | "simplify" | "classify"
   | "simplify-net" | "review" | "prove" | "confirm" | "tiebreak" | "conventions" | "conventions-build" | "verify" | "look" | "evidence" | "demo" | "pr" | "plan";
 // One agent: agents/<name>.md, its frontmatter plus its body as the prompt.
 export type Role = {

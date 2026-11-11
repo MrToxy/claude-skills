@@ -18,7 +18,7 @@ metadata:
 Thin wrapper over the CLI in this directory. The CLI does the work; this skill starts it in
 the right place, and reads its results back. Never reimplement a stage here.
 Arguments, sandbox rules per agent (Claude Code, pi, Codex) and result files: `CALLING.md`.
-Preparing a target repo (gate recipes, conventions files, `.review-rules.yml`): `SETUP.md`.
+Preparing a target repo (gate recipes, conventions files, `.factory/review-rules.yml`): `SETUP.md`.
 
 ## Set up a repo
 

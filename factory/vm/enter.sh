@@ -37,10 +37,11 @@ fi
 if [[ -n "$BASE" ]] && ! as_node git -C "$work" rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   as_node git -C "$work" branch -q "$BASE" "origin/$BASE"
 fi
-# The harness and the plan stores live in the host checkout's git-excluded .factory/: the harness is copied, the
+# The harness, the review rules and the plan stores live in the host checkout's git-excluded .factory/: the harness and rules are copied, the
 # plan stores are the host's own (decisions carry across runs).
 mkdir -p "$work/.factory"
 [[ -d /host/repo/.factory/harness ]] && rsync -a --delete /host/repo/.factory/harness/ "$work/.factory/harness/"
+[[ -f /host/repo/.factory/review-rules.yml ]] && cp /host/repo/.factory/review-rules.yml "$work/.factory/review-rules.yml"
 ln -sfn /host/plans "$work/.factory/plans"
 chown -R node:node "$work/.factory"
 
