@@ -26,7 +26,7 @@ export type Expected = {
   risk: "HIGH" | "LOW";
   inferred: boolean;
   rules: string[];
-  attention: { file: string; line: number; why: string }[];
+  attention: { file: string; line: number; kind: "decision" | "defect"; note?: string; why: string }[];
   blockingQuestion: boolean;
 };
 
