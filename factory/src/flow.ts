@@ -6,7 +6,8 @@ import {
   Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review, Simplified,
   type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult,
 } from "./artifacts.ts";
-import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
+import { z } from "zod";
+import { classify, DIFF_ARGS, Rules, type Rule } from "./classify.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
 import { buildDemo, captureEvidence, openPr, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
@@ -58,9 +59,14 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   await gates({ ...c, commands, after: "simplify" });
   const classification = await classifyRisk({ ...c, start });
   const reviewed = await reviewUntilClean({ ...c, commands, risk: classification.risk, start });
-  const { done, evidence } = await finalCheck({ ...c, commands, start, round: reviewed.round });
+  const { done, evidence, fixReview } = await finalCheck({ ...c, commands, risk: classification.risk, start, round: reviewed.round });
   // verify-done judged the final code, so its verdict replaces the last review's on the criteria.
-  const review = { ...reviewed.review, unmet: done.unmet };
+  const review = {
+    ...reviewed.review,
+    toFix: [...reviewed.review.toFix, ...(fixReview?.toFix ?? [])],
+    dropped: [...reviewed.review.dropped, ...(fixReview?.dropped ?? [])],
+    unmet: done.unmet,
+  };
   const demoRun = await demo({ ...c, start });
   const pr = c.run.noPr ? null : await pullRequest({ ...c, classification, review, demo: demoRun, evidence });
   const outcome: Outcome = { outcome: pr ? "pr" : "no-pr", prUrl: pr?.url, reason: leftover({ run: c.run, review, round: reviewed.round }) };
@@ -178,10 +184,10 @@ function classifyRisk({ run, agents, start }: Ctx & { start: string }): Promise<
   });
 }
 
-// Review → fix → gates. Another round only when the fix (or its gate fixes) touched code outside the findings'
-// files: what the fix did to those files its proofs and the gates already checked, and verify-done reads the criteria
-// at the end. Up to the round cap; what is left goes to the PR as unresolved, with every proven finding whose proof a
-// fix left red, and every round's drops (untestable ones: known gaps).
+// Review → fix → gates, then the next round reviews what the fix (and its gate fixes) changed outside tests. Every
+// round's findings get a fix, the last round's too; only that last fix goes unreviewed, and verify-done still reads
+// the criteria on the final code. What is left goes to the PR as unresolved: every proven finding whose proof a fix
+// left red, and every round's drops (untestable ones: known gaps).
 async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<{ review: ReviewResult; round: number }> {
   let from = start;
   const open: ReviewResult["toFix"] = [];
@@ -189,23 +195,27 @@ async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { 
   for (let round = 1; ; round++) {
     const found = await review({ run, agents, commands, risk, from, start, round });
     dropped.push(...found.dropped);
-    if ((!found.toFix.length && !found.unmet.length) || round === run.maxRounds) {
-      // Out of rounds: the last round's proofs never reach a fix, so they don't stay in the worktree.
-      for (const f of found.toFix) if (f.proof) rmSync(join(run.worktree, f.proof.file), { force: true });
-      return { review: { ...found, toFix: [...found.toFix, ...open], dropped }, round };
-    }
+    if (!found.toFix.length && !found.unmet.length) return { review: { ...found, toFix: open, dropped }, round };
     const fixed = await fix({ run, agents, review: found, from, round });
     open.push(...fixed.unresolved);
     await gates({ run, agents, commands, after: "fix", round });
-    const reviewed = new Set(found.toFix.flatMap((f) => [f.file, ...(f.proof ? [f.proof.file] : [])]));
-    const outside = changed({ run, from: fixed.before, to: head({ cwd: run.worktree }) }).filter((f) => !reviewed.has(f) && !isTest(f));
-    if (!outside.length) {
-      line(`  review: the fix stayed inside the findings' files; no round ${round + 1}`);
+    const code = codeChanged({ run, from: fixed.before });
+    if (!code.length) {
+      line(`  review: the fix changed only tests; no round ${round + 1}`);
       return { review: { ...found, toFix: open, dropped }, round };
     }
-    line(`  review: the fix touched ${outside.length} other file(s) (${outside.slice(0, 3).join(", ")}); round ${round + 1} reviews the fix`);
+    if (round === run.maxRounds) {
+      line(`  review: round cap ${run.maxRounds} reached; the last fix (${code.slice(0, 3).join(", ")}) is not reviewed`);
+      return { review: { ...found, toFix: open, dropped }, round };
+    }
+    line(`  review: the fix changed ${code.length} file(s) (${code.slice(0, 3).join(", ")}); round ${round + 1} reviews it`);
     from = fixed.before;
   }
+}
+
+// Non-test files changed since `from`: what a fix did that a review has not seen.
+function codeChanged({ run, from }: { run: Run; from: string }): string[] {
+  return changed({ run, from, to: head({ cwd: run.worktree }) }).filter((f) => !isTest(f));
 }
 
 // Reviewers and conventions on the delta since `from` (round 1: the whole phase), verifier on the criteria in round 1 only. → review-<round>.json
@@ -237,14 +247,18 @@ function fix({ run, agents, review: found, from, round }: Ctx & { review: Review
   });
 }
 
-// Evidence from the final code, then verify-done with it. Anything unmet or out of scope gets one fix round and
-// one more look; still unmet goes to the PR, which opens as a draft. → evidence-<n>.json, verify-done-<n>.json
-async function finalCheck({ run, agents, commands, start, round }: Ctx & { commands: ProjectCommands; start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence }> {
+// Evidence from the final code, then verify-done with it. Anything unmet or out of scope gets one fix round, a review
+// of what that fix changed, and one more look; still unmet goes to the PR, which opens as a draft. The review's
+// findings are not fixed: they go to the PR as unresolved. → evidence-<n>.json, verify-done-<n>.json
+async function finalCheck({ run, agents, commands, risk, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence; fixReview?: ReviewResult }> {
   const first = await check({ run, agents, start, round: 1 });
   if (!first.done.unmet.length) return first;
-  await fix({ run, agents, review: first.done, from: start, round: round + 1 });
+  const fixed = await fix({ run, agents, review: first.done, from: start, round: round + 1 });
   await gates({ run, agents, commands, after: "fix", round: round + 1 });
-  return check({ run, agents, start, round: 2 });
+  const fixReview = codeChanged({ run, from: fixed.before }).length ? await review({ run, agents, commands, risk, from: fixed.before, start, round: round + 1 }) : undefined;
+  // No fix follows, so its proofs don't stay in the worktree.
+  for (const f of fixReview?.toFix ?? []) if (f.proof) rmSync(join(run.worktree, f.proof.file), { force: true });
+  return { ...(await check({ run, agents, start, round: 2 })), fixReview };
 }
 
 // The script's run of the walkthrough, then verify-done. A red step is an unmet criterion, not a failed stage: only a
@@ -336,12 +350,14 @@ function changed({ run, from, to }: { run: Run; from: string; to: string }): str
   return git({ args: ["diff", "--name-only", from, to], cwd: run.worktree }).split("\n").filter(Boolean);
 }
 
-function loadRules({ run, rev }: { run: Run; rev: string }): Rule[] {
-  try {
-    return (parseYaml(git({ args: ["show", `${rev}:.review-rules.yml`], cwd: run.worktree })) as Rule[] | null) ?? [];
-  } catch {
-    return [];
-  }
+// A repo without .review-rules.yml has no rules; one that is unreadable or misshapen stops the run, rather than
+// classifying with no rules and calling a sensitive change LOW.
+export function loadRules({ run, rev }: { run: Run; rev: string }): Rule[] {
+  const path = ".review-rules.yml";
+  if (!git({ args: ["ls-tree", "--name-only", rev, "--", path], cwd: run.worktree })) return [];
+  const parsed = Rules.safeParse(parseYaml(git({ args: ["show", `${rev}:${path}`], cwd: run.worktree })) ?? []);
+  if (!parsed.success) throw new Error(`${path} at ${rev.slice(0, 7)} is not a list of { id, why, globs }: ${z.prettifyError(parsed.error)}`);
+  return parsed.data;
 }
 
 // What result.json reports, read back from whatever artifacts exist, so a failed run still says how far it got.

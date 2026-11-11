@@ -4,7 +4,9 @@ import { loadAgents, runAgent, type Agents, type AgentSpec, type Role } from "./
 import type { Classification } from "./artifacts.ts";
 
 export type { Classification };
-export type Rule = { id: string; why: string; globs: string[] };
+// A repo's .review-rules.yml: paths whose change needs a person, and why.
+export const Rules = z.array(z.object({ id: z.string().min(1), why: z.string().min(1), globs: z.array(z.string().min(1)).min(1) }));
+export type Rule = z.infer<typeof Rules>[number];
 type Flag = Classification["flags"][number];
 type ReviewMapEntry = Classification["reviewMap"][number];
 

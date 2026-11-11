@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Design } from "./artifacts.ts";
-import { askUnprovenUi } from "./flow.ts";
+import { askUnprovenUi, loadRules } from "./flow.ts";
 import type { Run } from "./state.ts";
 
 type Kind = Design["acceptance"][number]["evidence"]["kind"];
@@ -55,5 +55,39 @@ describe("askUnprovenUi", () => {
   it("does not count a UI test file as UI", async () => {
     const { run, start } = phase({ files: ["Counter.test.tsx"], kinds: ["test"] });
     await askUnprovenUi({ run, start });
+  });
+});
+
+describe("loadRules", () => {
+  // A repo whose base commit holds `.review-rules.yml` with `text`, or no such file when `text` is undefined.
+  function repo({ text }: { text?: string }): { run: Run; rev: string } {
+    const worktree = mkdtempSync(join(tmpdir(), "factory-rules-"));
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: worktree, encoding: "utf8" }).trim();
+    git("init", "-q");
+    if (text !== undefined) writeFileSync(join(worktree, ".review-rules.yml"), text);
+    git("add", "-A");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    return { run: { worktree } as Run, rev: git("rev-parse", "HEAD") };
+  }
+
+  it("gives no rules when the repo has no rules file", () => {
+    assert.deepEqual(loadRules(repo({})), []);
+  });
+
+  it("gives no rules for an empty rules file", () => {
+    assert.deepEqual(loadRules(repo({ text: "" })), []);
+  });
+
+  it("reads each rule's id, why and globs", () => {
+    const rules = loadRules(repo({ text: "- id: auth\n  why: decides who is signed in\n  globs: [src/auth/**]\n" }));
+    assert.deepEqual(rules, [{ id: "auth", why: "decides who is signed in", globs: ["src/auth/**"] }]);
+  });
+
+  it("stops on a rule without globs instead of running with no rules", () => {
+    assert.throws(() => loadRules(repo({ text: "- id: auth\n  why: decides who is signed in\n" })), /not a list of \{ id, why, globs \}/);
+  });
+
+  it("stops on a file that is not YAML", () => {
+    assert.throws(() => loadRules(repo({ text: "- id: [unclosed\n" })));
   });
 });
