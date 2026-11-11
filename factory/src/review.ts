@@ -11,7 +11,7 @@ import { just } from "./gates.ts";
 import { limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
-import { clearScaffolding, git, isProof, sh, tail, untracked } from "./shell.ts";
+import { clearScaffolding, git, head, isProof, sh, tail, untracked } from "./shell.ts";
 import { decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
@@ -21,7 +21,8 @@ import { decisionsText, designText, readDecisions, readDesign, readPhase, record
 export async function reviewRound({ run, agents, commands, risk, from, start }: { run: Run; agents: Agents; commands: Commands; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
   // Every review model on every change: independent reviewers, and prove filters what one of them imagines.
   const reviewers = agents.review.models;
-  const delta = git({ args: ["diff", from, "HEAD"], cwd: run.worktree });
+  const reviewed = { from, head: head({ cwd: run.worktree }) };
+  const delta = git({ args: ["diff", from, reviewed.head], cwd: run.worktree });
   // Later rounds review only the fix; the criteria are judged again by verify-done at the end.
   const [reviews, conventions, unmet] = await Promise.all([
     Promise.all(reviewers.map((spec) => review({ run, agents, spec, diff: delta }))),
@@ -45,6 +46,8 @@ export async function reviewRound({ run, agents, commands, risk, from, start }: 
       ...rejected.filter((f) => !kept.has(key(f))).map(({ rejected: why, ...f }) => ({ ...f, dropped: `untestable, rejected: ${why}` })),
     ],
     unmet,
+    raw: reviews.flat(),
+    reviewed,
   };
 }
 
@@ -137,7 +140,7 @@ function group(reviews: Finding[][]): { agreed: Finding[]; single: Finding[] } {
   const merged: Finding[] = [];
   for (const f of reviews.flat()) {
     const twin = merged.find((m) => m.file === f.file && Math.abs(m.line - f.line) <= 5 && (m.issue_identity === f.issue_identity || m.line === f.line) && !m.by.includes(f.by[0]));
-    if (!twin) merged.push({ ...f });
+    if (!twin) merged.push({ ...f, by: [...f.by] }); // its own `by`: the raw finding keeps only its reviewer
     else {
       twin.by.push(...f.by);
       if (rank(f.severity) > rank(twin.severity)) Object.assign(twin, { severity: f.severity, confidence: f.confidence });

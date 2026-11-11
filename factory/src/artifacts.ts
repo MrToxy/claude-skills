@@ -68,7 +68,7 @@ export type Simplified = z.infer<typeof Simplified>;
 // classify.json
 export const Classification = z.object({
   risk: z.enum(["HIGH", "LOW"]),
-  flags: z.array(z.object({ rule: z.string(), file: z.string(), lines: z.tuple([z.number(), z.number()]), by: z.string() })),
+  flags: z.array(z.object({ rule: z.string(), file: z.string(), lines: z.tuple([z.number(), z.number()]), by: z.string(), why: z.string().optional().describe("The model's own reason; none on a code flag") })),
   disagreements: z.array(z.object({ rule: z.string(), file: z.string(), by: z.string() })),
   reviewMap: z.array(z.object({ file: z.string(), lines: z.tuple([z.number(), z.number()]), rules: z.array(z.string()), why: z.string() })),
 });
@@ -101,6 +101,9 @@ export const Review = z.object({
   toFix: z.array(Finding),
   dropped: z.array(Finding),
   unmet: z.array(z.object({ criterion: z.string(), evidence: z.string() })),
+  // What each reviewer raised before findings were merged and filtered, and the commits the round read.
+  raw: z.array(Finding).optional(),
+  reviewed: z.object({ from: z.string(), head: z.string() }).optional(),
 });
 export type Review = z.infer<typeof Review>;
 export type Unmet = Review["unmet"][number];

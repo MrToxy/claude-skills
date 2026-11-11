@@ -85,7 +85,7 @@ async function flagByModel({ role, spec, diff, rules, cwd }: { role: Role; spec:
       diff: clip(diff),
     },
   });
-  return data.flags.map((f) => ({ rule: f.rule, file: f.file, lines: [f.from, f.to], by: spec.model }));
+  return data.flags.map((f) => ({ rule: f.rule, file: f.file, lines: [f.from, f.to], by: spec.model, why: f.why }));
 }
 
 function clip(diff: string): string {
@@ -98,7 +98,7 @@ function dedupe(flags: Flag[]): Flag[] {
   for (const flag of flags) {
     const key = `${flag.rule}|${flag.file}|${flag.lines.join("-")}`;
     const prior = seen.get(key);
-    seen.set(key, prior ? { ...prior, by: `${prior.by}+${flag.by}` } : flag);
+    seen.set(key, prior ? { ...prior, by: `${prior.by}+${flag.by}`, why: [prior.why, flag.why].filter(Boolean).join(" / ") || undefined } : flag);
   }
   return [...seen.values()];
 }
