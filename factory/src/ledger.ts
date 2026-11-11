@@ -87,8 +87,9 @@ export function idle(): () => void {
   };
 }
 
+// Never while a question waits: the agent's stream keeps calling busy(), and a redraw would erase the prompt line.
 function start(): void {
-  if (!tty || timer) return;
+  if (!tty || timer || asking) return;
   timer = setInterval(draw, 100);
   timer.unref();
 }
