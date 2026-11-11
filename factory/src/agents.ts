@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { query, type McpSdkServerConfigWithInstance, type Options, type SDKUserMessage, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { parse as parseYaml } from "yaml";
@@ -188,7 +188,8 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
         for (const block of m.message.content) {
           if (block.type !== "tool_use") continue;
           const unsandboxed = block.name === "Bash" && (block.input as { dangerouslyDisableSandbox?: boolean }).dangerouslyDisableSandbox === true;
-          line(`  [${call.label}] ${block.name}${unsandboxed ? " ⚠ sandbox off" : ""}`);
+          const said = toolSummary({ name: block.name, input: block.input as Record<string, unknown>, cwd: call.cwd });
+          if (said) line(`  [${call.label}] ${said}${unsandboxed ? " ⚠ sandbox off" : ""}`);
           usage.tools++;
           if (unsandboxed) usage.unsandboxed++;
           trace(call.traceId, { type: "tool", id: block.id, name: block.name, input: block.input, unsandboxed });
@@ -356,6 +357,26 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
   return { text, data: call.schema ? JSON.parse(text) : undefined, sessionId, usage };
 }
 
+// One line on what a tool call does, for the terminal: what is read, searched or run, never just the tool's name.
+// null for the factory's own ask and note tools, which print themselves.
+function toolSummary({ name, input, cwd }: { name: string; input: Record<string, unknown>; cwd: string }): string | null {
+  const path = (p: unknown) => (typeof p === "string" ? relative(cwd, p) || "." : "the repo");
+  switch (name) {
+    case "Read": return `read ${path(input.file_path)}`;
+    case "Grep": return `search "${clip(String(input.pattern ?? ""), 60)}" in ${input.path ? path(input.path) : "the repo"}${input.glob ? ` (${input.glob})` : ""}`;
+    case "Glob": return `list ${input.pattern}${input.path ? ` in ${path(input.path)}` : ""}`;
+    case "Bash": return `run ${clip(String(input.command ?? ""), 100)}`;
+    case "Edit": case "Write": case "MultiEdit": return `edit ${path(input.file_path)}`;
+    case "mcp__factory__ask": case "mcp__factory__note": return null;
+    default: return name.replace(/^mcp__factory__/, "");
+  }
+}
+
+function clip(text: string, max: number): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
 type CodexItem = { id?: string; type?: string; command?: string; aggregated_output?: string; exit_code?: number | null; changes?: unknown; query?: string; server?: string; tool?: string; arguments?: unknown; result?: unknown };
 type CodexEvent = { type?: string; thread_id?: string; item?: CodexItem; usage?: { input_tokens: number; cached_input_tokens?: number; output_tokens: number } };
 
@@ -363,7 +384,7 @@ type CodexEvent = { type?: string; thread_id?: string; item?: CodexItem; usage?:
 function codexItem({ call, item, usage }: { call: Resolved<unknown>; item: CodexItem; usage: Usage }): void {
   const tool = ({ command_execution: "shell", file_change: "edit", mcp_tool_call: "mcp", web_search: "web_search" } as Record<string, string>)[item.type ?? ""];
   if (!tool) return;
-  if (tool === "shell") line(`  [${call.label}] shell`);
+  if (tool === "shell") line(`  [${call.label}] run ${clip(item.command ?? "", 100)}`);
   usage.tools++;
   const id = item.id ?? String(usage.tools);
   const input = tool === "shell" ? item.command : tool === "edit" ? item.changes : tool === "mcp" ? { server: item.server, tool: item.tool, arguments: item.arguments } : item.query;

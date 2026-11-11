@@ -31,6 +31,7 @@ export function loadRules({ repo }: { repo: string }): Rules | null {
 // Asked even on --yes: without them classify has nothing to go on, and they are set once per repo.
 export async function interviewRules({ run, agents }: { run: Run; agents: Agents }): Promise<Rules> {
   const out: { approved?: Rules } = {};
+  line(`No review rules for ${run.repo} yet: reading the repo to draft them, then a few questions for you.`);
   await runAgent({
     role: agents["review-rules"],
     label: "review-rules",
@@ -48,7 +49,7 @@ function saveRules({ repo, rules }: { repo: string; rules: Rules }): void {
   writeFileSync(rulesFile({ repo }), text);
   // In a VM the checkout is a clone: the host's copy comes from the outbox (FACTORY_STATE is <outbox>/runs).
   if (process.env.FACTORY_STATE) writeFileSync(join(dirname(process.env.FACTORY_STATE), "review-rules.yml"), text);
-  line(`  review rules saved: ${rulesFile({ repo })}`);
+  line(`Saved ${rules.length} review rule(s) to ${rulesFile({ repo })}: ${rules.map((r) => `${r.id} (${r.globs.length} path pattern${r.globs.length === 1 ? "" : "s"})`).join(", ")}`);
 }
 
 // `just review-rules`: the interview on its own, before a first run, from the repo you run it in.

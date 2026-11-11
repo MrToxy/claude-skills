@@ -352,6 +352,15 @@ export function runTools({ run, by, conflicts, preflight, rules }: {
       return text("Approved. Return answered and end your turn.");
     },
   );
+  const note = tool(
+    "note",
+    "Tell the operator, in one line, something you found: a sensitive area, a candidate rule and its files, a gap. They watch these while you read.",
+    { text: z.string() },
+    async ({ text: said }) => {
+      line(`  ● ${said}`);
+      return text("Shown.");
+    },
+  );
   const proposeRules = tool(
     "propose_rules",
     "Show the operator the review rules. Returns approved, or what to change: revise the rules and call this again.",
@@ -426,7 +435,7 @@ export function runTools({ run, by, conflicts, preflight, rules }: {
     implement: [ask, proposeAcceptance, replan, decide, decisions, decisionsAll],
     fix: [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])],
     preflight: [ask, proposeDesign, decisions, decisionsAll],
-    "review-rules": [ask, proposeRules],
+    "review-rules": [ask, note, proposeRules],
   }[by];
   return { factory: createSdkMcpServer({ name: "factory", version: "1.0.0", tools }) };
 }
