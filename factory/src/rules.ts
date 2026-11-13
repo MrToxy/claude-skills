@@ -71,4 +71,9 @@ async function main(): Promise<void> {
   idle();
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  main().catch((error) => {
+    idle();
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
