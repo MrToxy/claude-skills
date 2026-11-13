@@ -7,8 +7,8 @@ import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/cla
 // it and write it only through the factory tools; demo/ and evidence/ are the demo and evidence agents' workspaces.
 const WORKSPACES = ["demo/", "evidence/"];
 // What the script and the page write while an agent runs and never read back as a result: logs (resume.log: a
-// resume started from the page), page messages.
-const UNCHECKED = [...WORKSPACES, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/", "trace/", "clock.json"];
+// resume started from the page; review-rules-interview/: `just review-rules`, run outside a factory run), page messages.
+const UNCHECKED = [...WORKSPACES, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/", "trace/", "clock.json", "review-rules-interview/"];
 
 // Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run, the run's own and any
 // other, such as the plan's decisions store in the main checkout.
