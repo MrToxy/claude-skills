@@ -18,6 +18,8 @@ pgrep -x dockerd >/dev/null || (dockerd >/var/log/dockerd.log 2>&1 &)
 as_node() { runuser -u node -- env HOME=/home/node "$@"; }
 
 rsync -a --delete --exclude node_modules --exclude .git /host/factory/ /opt/factory/
+# Skills whose SKILL.md is an agent's prompt (vm.ts SKILLS), beside the factory as on the host.
+for skill in /host/skills/*/; do [[ -d "$skill" ]] && rsync -a --delete "$skill" "/opt/$(basename "$skill")/"; done
 mkdir -p /home/node/.claude /home/node/.codex
 rsync -a /host/home/claude/ /home/node/.claude/
 [[ -f /host/home/codex/config.toml ]] && cp /host/home/codex/config.toml /home/node/.codex/
@@ -32,18 +34,21 @@ if [[ ! -d "$work" ]]; then
   [[ -n "$ORIGIN" ]] && as_node git -C "$work" remote set-url origin "$ORIGIN"
   as_node git -C "$work" remote set-url --push origin /host/out/repo.git
   as_node git -C "$work" remote add out /host/out/repo.git
-  echo /.factory >>"$work/.git/info/exclude"
+  printf '%s\n' /.factory /.claude/review-rules.yml /REVIEW.md >>"$work/.git/info/exclude"
 fi
 if [[ -n "$BASE" ]] && ! as_node git -C "$work" rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   as_node git -C "$work" branch -q "$BASE" "origin/$BASE"
 fi
-# The harness, the review rules and the plan stores live in the host checkout's git-excluded .factory/: the harness and rules are copied, the
-# plan stores are the host's own (decisions carry across runs).
-mkdir -p "$work/.factory"
+# The harness and the plan stores live in the host checkout's git-excluded .factory/: the harness is copied, the plan
+# stores are the host's own (decisions carry across runs). The review rules and REVIEW.md, untracked in the host
+# checkout, are copied; a tracked one is already in the clone.
+mkdir -p "$work/.factory" "$work/.claude"
 [[ -d /host/repo/.factory/harness ]] && rsync -a --delete /host/repo/.factory/harness/ "$work/.factory/harness/"
-[[ -f /host/repo/.factory/review-rules.yml ]] && cp /host/repo/.factory/review-rules.yml "$work/.factory/review-rules.yml"
+for f in .claude/review-rules.yml REVIEW.md; do
+  [[ -f "/host/repo/$f" && ! -e "$work/$f" ]] && cp "/host/repo/$f" "$work/$f"
+done
 ln -sfn /host/plans "$work/.factory/plans"
-chown -R node:node "$work/.factory"
+chown -R node:node "$work/.factory" "$work/.claude"
 
 cd /opt/factory
 as_node pnpm install --frozen-lockfile --silent

@@ -434,6 +434,13 @@ function safeJson(line: string): unknown {
 
 const AGENTS_DIR = join(dirname(dirname(fileURLToPath(import.meta.url))), "agents");
 
+// A skill beside the factory in this skills repo (<skills>/<name>/SKILL.md), its body without the frontmatter: the
+// prompt an agent shares with the skill a person runs by hand. Read by path, so it works before the skill is installed.
+export function skillBody({ name }: { name: string }): string {
+  const [, , ...body] = readFileSync(join(dirname(dirname(AGENTS_DIR)), name, "SKILL.md"), "utf8").split(/^---\s*$/m);
+  return body.join("---").trim();
+}
+
 // agents/*.md, then per-run overrides of an agent's models: "implement=opus:high", "review=opus:high,codex:high".
 // `models: <agent>` shares that agent's models, overrides included (confirm runs on review's models).
 export function loadAgents({ overrides }: { overrides: string[] }): Agents {

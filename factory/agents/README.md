@@ -2,6 +2,8 @@
 
 One file per agent: its frontmatter says who it is, its body is its prompt. One agent, one prompt, one purpose.
 The stage that runs it (`src/flow.ts`) fills each `{{var}}` in the body; a var it does not fill is an error.
+An agent a person can also run by hand keeps its prompt in a skill beside the factory (`review-rules.md`: `{{skill}}` is
+`../review-rules/SKILL.md`), plus how the skill's steps map to factory tools.
 
 | Field | Meaning |
 |---|---|

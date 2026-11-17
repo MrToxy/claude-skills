@@ -11,7 +11,7 @@ type ReviewMapEntry = Classification["reviewMap"][number];
 // Structural triggers the code checks without a rule file; they cite these ids.
 const BUILTIN: Rule[] = [
   { id: "dependencies", why: "dependency or lockfile change", globs: ["**/package.json", "**/*lock*", "**/*.lock", "**/go.sum", "**/Gemfile.lock"] },
-  { id: "env-config", why: "environment or deploy config change", globs: ["**/.env*", "**/*.config.*", "**/config/**", "**/Dockerfile", "**/docker-compose*", "**/buildspec.yml", "**/template.yaml", "**/.github/**", "**/capacitor.config.*"] },
+  { id: "env-config", why: "environment or deploy config change", globs: ["**/.env*", "**/*.config.*", "**/config/**", "**/Dockerfile", "**/docker-compose*", "**/buildspec.yml", "**/template.yaml", "**/.github/**", "**/capacitor.config.*", "**/netlify.toml", "**/vercel.json", "**/env.d.ts"] },
   { id: "size", why: "400+ changed lines", globs: [] },
 ];
 const SIZE_LIMIT = 400;

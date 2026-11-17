@@ -71,6 +71,9 @@ export const Rules = z.array(z.object({ id: z.string().min(1), why: z.string().m
 export type Rules = z.infer<typeof Rules>;
 export const ReviewRules = z.object({ source: z.enum(["file", "interview"]), rules: Rules });
 export type ReviewRules = z.infer<typeof ReviewRules>;
+// Where they live in a repo, from its root: the rules, and the prose for reviewers that imports them.
+export const RULES_PATH = ".claude/review-rules.yml";
+export const REVIEW_PATH = "REVIEW.md";
 
 export const Classification = z.object({
   risk: z.enum(["HIGH", "LOW"]),

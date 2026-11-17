@@ -126,7 +126,7 @@ extract phase ── not found / ambiguous → exit, no worktree
 worktree <repo>.worktrees/<slug>, branch factory/<slug>
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
-review-rules      review-rules.json        `<repo>/.factory/review-rules.yml` read once (unreadable or misshapen → fails); absent → the review-rules agent reads the repo, asks you (even on --yes), propose_rules until you approve; saved there (a VM run sends it back through its outbox)
+review-rules      review-rules.json        `.claude/review-rules.yml` read once, from base if committed there, else the main checkout (unreadable or misshapen → fails); absent → the review-rules agent (the `review-rules` skill) reads the repo, asks you (even on --yes), propose_rules (rules + REVIEW.md) until you approve; both saved git-excluded in the main checkout (a VM run sends them back through its outbox)
 conventions       conventions.json         rules frozen in .factory/conventions/ with base's violations; rebuilt when inputs changed (SETUP.md § 2)
 preflight         preflight.json           every answered + asked question is recorded, every criterion has a test (screenshot/video ones may go without); asks blocking questions as it reads (ask tool), then a design note (approach, non-goals, criteria with tests + evidence, done) through propose_design until you approve; the note's criteria replace phase.json's
 implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
@@ -181,7 +181,7 @@ Not handled yet:
 - `src/flow.ts` — the stages, in order; `src/artifacts.ts` — what each one leaves.
 - Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
 - `~/.factory/repos/<owner>/<repo>/conventions/` — the factory's convention rules for that repo (ast-grep + `semantic.md`); `just conventions [base] [--force]` from the repo builds them. See [`SETUP.md`](SETUP.md) § 2.
-- Target repo `.factory/review-rules.yml` (main checkout, git-excluded) — `[{ id, why, globs }]`; flags must cite these ids.
+- Target repo `.claude/review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids. `REVIEW.md` — prose for reviewers, imports the rules. Untracked (git-excluded) in the main checkout until committed; committed → read from base.
 
 ## Evals
 

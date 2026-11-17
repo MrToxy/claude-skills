@@ -9,7 +9,7 @@ evals/cases/<id>/            # id: <repo-short>-<pr>; gitignored: cases hold pri
   case.yml
   input.md                   # plan or prompt the factory gets, written like a real plan phase
   hidden/<repo-relative path> # acceptance tests from the shipped commit, never shown to the agent
-  review-rules.yml           # committed as .review-rules.yml on top of ref; that commit is the factory's --base
+  review-rules.yml           # copied untracked (git-excluded) to .claude/review-rules.yml in the checkout
   expected.yml
 ```
 

@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { startBastion } from "./bastion.ts";
-import { rulesFile } from "./rules.ts";
+import { REVIEW_PATH, RULES_PATH } from "./artifacts.ts";
+import { moveLegacyRules } from "./rules.ts";
 import { exec, git, sh } from "./shell.ts";
 import { RUNS, UI_PORT } from "./state.ts";
 
@@ -16,6 +17,9 @@ import { RUNS, UI_PORT } from "./state.ts";
 // land when the factory exits. A VM is removed only after a no-pr run; `just resume <vm>` starts any other again.
 const HERE = dirname(dirname(new URL(import.meta.url).pathname));
 const IMAGE_DIR = join(HERE, "vm");
+// Skills beside the factory whose SKILL.md is an agent's prompt (agents.ts skillBody); enter.sh copies each next to
+// /opt/factory, so the same relative path finds it.
+const SKILLS = ["review-rules"];
 
 // Keychain items the launcher reads; the value goes to microsandbox, never into the VM.
 const SECRETS = [{ env: "CLAUDE_CODE_OAUTH_TOKEN", item: "factory-claude", hosts: "api.anthropic.com" }];
@@ -121,6 +125,8 @@ async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
 }): Promise<void> {
   mkdirSync(join(outbox, "runs"), { recursive: true });
   ignoreFactoryDir(repo);
+  // The VM reads the host checkout read-only: rules from before the move to .claude/ are moved here.
+  moveLegacyRules({ repo });
   if (!existsSync(join(outbox, "repo.git"))) git({ args: ["init", "-q", "--bare", join(outbox, "repo.git")], cwd: repo });
   const plans = join(repo, ".factory", "plans");
   mkdirSync(plans, { recursive: true });
@@ -131,7 +137,8 @@ async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
   const common = resolve(repo, git({ args: ["rev-parse", "--git-common-dir"], cwd: repo }));
   const mounts = [
     ...(common === join(repo, ".git") ? [] : [`${common}:${common}:ro,${node}`]),
-    `${repo}:/host/repo:ro,${node}`, `${HERE}:/host/factory:ro,${node}`, `${home}:/host/home:ro,${node}`,
+    `${repo}:/host/repo:ro,${node}`, `${HERE}:/host/factory:ro,${node}`,
+    ...SKILLS.map((skill) => `${join(dirname(HERE), skill)}:/host/skills/${skill}:ro,${node}`), `${home}:/host/home:ro,${node}`,
     `${outbox}:/host/out:${node}`, `${plans}:/host/plans:${node}`, ...(plan ? [`${plan}:${plan}:${node}`] : []),
   ];
   const secrets = [...SECRETS, CODEX].filter((s) => env[s.env]).flatMap((s) => ["--secret", `${s.env}@${s.hosts}`]);
@@ -224,9 +231,14 @@ async function ensureUi(): Promise<void> {
 // for `just resume <vm>`: an opened PR's too, for the comments and CI that come after.
 function deliver({ name, repo, outbox, code }: { name: string; repo: string; outbox: string; code: number }): number {
   sh({ cmd: `git fetch -q ${JSON.stringify(join(outbox, "repo.git"))} '+refs/heads/factory/*:refs/heads/factory/*'`, cwd: repo });
-  // Rules the run's interview wrote (src/rules.ts); one already on the host, written since, is kept.
-  const rules = join(outbox, "review-rules.yml");
-  if (existsSync(rules) && !existsSync(rulesFile({ repo }))) copyFileSync(rules, rulesFile({ repo }));
+  // Rules and REVIEW.md the run's interview wrote (src/rules.ts); ones already on the host, written since, are kept.
+  for (const path of [RULES_PATH, REVIEW_PATH]) {
+    const sent = join(outbox, basename(path));
+    if (!existsSync(sent) || existsSync(join(repo, path))) continue;
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    copyFileSync(sent, join(repo, path));
+    gitExclude({ dir: repo, pattern: `/${path}` });
+  }
   const results = existsSync(join(outbox, "runs"))
     ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug, "result.json")).filter(existsSync)
     : [];
@@ -246,9 +258,14 @@ function deliver({ name, repo, outbox, code }: { name: string; repo: string; out
 
 // .factory/ is run state (worktrees) or VM outboxes and plan stores (the checkout), never part of a branch.
 export function ignoreFactoryDir(dir: string): void {
-  const exclude = resolve(dir, git({ args: ["rev-parse", "--git-path", "info/exclude"], cwd: dir }));
   // No trailing slash: in a VM run .factory is a symlink, which a directory-only pattern does not match.
-  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").split("\n").includes("/.factory")) appendFileSync(exclude, "\n/.factory\n");
+  gitExclude({ dir, pattern: "/.factory" });
+}
+
+// A pattern in the repo's info/exclude, shared by every worktree of it: kept out of git without a .gitignore line.
+export function gitExclude({ dir, pattern }: { dir: string; pattern: string }): void {
+  const exclude = resolve(dir, git({ args: ["rev-parse", "--git-path", "info/exclude"], cwd: dir }));
+  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").split("\n").includes(pattern)) appendFileSync(exclude, `\n${pattern}\n`);
 }
 
 export function stamp(): string {

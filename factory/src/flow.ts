@@ -91,13 +91,13 @@ function determineProjectCommands({ run, agents }: Ctx): Promise<ProjectCommands
   });
 }
 
-// The repo's review rules, read once here so nothing the phase does can loosen them; the first run on a repo
-// interviews me for them. → review-rules.json, <repo>/.factory/review-rules.yml
+// The repo's review rules, read once here from base or the main checkout so nothing the phase does can loosen them;
+// the first run on a repo interviews me for them. → review-rules.json, <repo>/.claude/review-rules.yml + REVIEW.md
 function reviewRules({ run, agents }: Ctx): Promise<ReviewRulesRun> {
   return stage({
     run, name: "review-rules", schema: ReviewRules,
     fn: async () => {
-      const onFile = loadRules({ repo: run.repo });
+      const onFile = loadRules({ repo: run.repo, base: run.base });
       return onFile ? { source: "file" as const, rules: onFile } : { source: "interview" as const, rules: await interviewRules({ run, agents }) };
     },
   });

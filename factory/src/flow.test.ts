@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -60,14 +60,20 @@ describe("askUnprovenUi", () => {
 });
 
 describe("loadRules", () => {
-  // A main checkout whose .factory/review-rules.yml holds `text`, or no such file when `text` is undefined.
-  function repo({ text }: { text?: string }): { repo: string } {
+  const RULE = "- id: auth\n  why: decides who is signed in\n  globs: [src/auth/**]\n";
+  const AUTH = [{ id: "auth", why: "decides who is signed in", globs: ["src/auth/**"] }];
+
+  // A main checkout with one commit, `base`; its untracked .claude/review-rules.yml holds `text`, none when undefined.
+  function repo({ text }: { text?: string }): { repo: string; base: string; git: (...args: string[]) => string } {
     const dir = mkdtempSync(join(tmpdir(), "factory-rules-"));
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
     if (text !== undefined) {
-      mkdirSync(join(dir, ".factory"));
-      writeFileSync(join(dir, ".factory", "review-rules.yml"), text);
+      mkdirSync(join(dir, ".claude"));
+      writeFileSync(join(dir, ".claude", "review-rules.yml"), text);
     }
-    return { repo: dir };
+    return { repo: dir, base: git("rev-parse", "HEAD"), git };
   }
 
   it("says the repo has no rules yet when the file is missing", () => {
@@ -78,9 +84,38 @@ describe("loadRules", () => {
     assert.deepEqual(loadRules(repo({ text: "" })), []);
   });
 
-  it("reads each rule's id, why and globs", () => {
-    const rules = loadRules(repo({ text: "- id: auth\n  why: decides who is signed in\n  globs: [src/auth/**]\n" }));
-    assert.deepEqual(rules, [{ id: "auth", why: "decides who is signed in", globs: ["src/auth/**"] }]);
+  it("reads each rule's id, why and globs from the main checkout while the file is untracked", () => {
+    assert.deepEqual(loadRules(repo({ text: RULE })), AUTH);
+  });
+
+  it("reads base's copy once the file is committed there, not the main checkout's edits", () => {
+    const r = repo({ text: RULE });
+    r.git("add", ".claude/review-rules.yml");
+    r.git("commit", "-q", "-m", "rules");
+    const base = r.git("rev-parse", "HEAD");
+    writeFileSync(join(r.repo, ".claude", "review-rules.yml"), "");
+    assert.deepEqual(loadRules({ repo: r.repo, base }), AUTH);
+  });
+
+  it("ignores a copy committed after base, as on the run's branch", () => {
+    const r = repo({ text: RULE });
+    r.git("checkout", "-q", "-b", "run");
+    writeFileSync(join(r.repo, ".claude", "review-rules.yml"), "");
+    r.git("add", ".claude/review-rules.yml");
+    r.git("commit", "-q", "-m", "loosen");
+    r.git("checkout", "-q", "-");
+    mkdirSync(join(r.repo, ".claude"), { recursive: true });
+    writeFileSync(join(r.repo, ".claude", "review-rules.yml"), RULE);
+    assert.deepEqual(loadRules({ repo: r.repo, base: r.base }), AUTH);
+  });
+
+  it("moves rules from .factory/review-rules.yml to .claude/ the first time, git-excluded", () => {
+    const r = repo({});
+    mkdirSync(join(r.repo, ".factory"));
+    writeFileSync(join(r.repo, ".factory", "review-rules.yml"), RULE);
+    assert.deepEqual(loadRules(r), AUTH);
+    assert.equal(existsSync(join(r.repo, ".factory", "review-rules.yml")), false);
+    assert.equal(r.git("status", "--porcelain", "--untracked-files=all"), "");
   });
 
   it("stops on a rule without globs instead of running with no rules", () => {

@@ -8,7 +8,7 @@ removes one guarantee, and the table says which.
 |---|---|---|
 | 1. Gates | `justfile`: `setup`, `typecheck`, `lint`, `test`; optional `format`, `build` | an agent drafts recipes on every run; a check red at `base` is not enforced |
 | 2. Conventions | `CLAUDE.md` / `AGENTS.md`, `.claude/conventions.md`, `CONTEXT.md`, `docs/adr/` | conventions are inferred from code only (≥3 examples, ≥75% agreement) plus your global `~/.claude/CLAUDE.md` |
-| 3. Risk rules | `<repo>/.factory/review-rules.yml` | the first run interviews you for them (`just review-rules` does it ahead of time) |
+| 3. Risk rules | `.claude/review-rules.yml` + `REVIEW.md` | the first run interviews you for them (`just review-rules` does it ahead of time) |
 | 4. Context for questions | ADRs, PRDs, READMEs | preflight asks you what the docs would have answered |
 | 5. Access | `gh` login, Codex login, Claude login | the run fails at the first stage that needs it |
 
@@ -193,16 +193,20 @@ A run rebuilds when any input changed since the last build (hashes), then freeze
 don't count). Only violations missing from the baseline are reported. `just conventions` builds them by hand,
 `--force` rebuilds; run it from the repo before its first factory run to see what you get.
 
-## 3. Risk rules: `<repo>/.factory/review-rules.yml`
+## 3. Risk rules: `.claude/review-rules.yml` + `REVIEW.md`
 
 Decides HIGH vs LOW. HIGH puts a review map at the top of the PR naming the lines to read first; both
 reviewers (Claude + Codex) review every change either way.
 
-The file lives in the main checkout's git-excluded `.factory/`: never committed, the same for every worktree,
-out of reach of the run's agents. The first run on a repo without it interviews you (reads the repo, asks
-which flows lose a client, money or data if broken, shows the rules until you approve), even with `--yes`.
-`just review-rules` runs the same interview before a first run; `--force` redoes it. Edit the file by hand
-any time.
+Two files at the paths a team would commit them to: `.claude/review-rules.yml` holds the rules below;
+`REVIEW.md` is prose for any reviewer (what to watch for per area, what the interview found) and imports
+the rules with the line `@.claude/review-rules.yml`. Until the team commits them they stay untracked,
+git-excluded, in the main checkout, the same for every worktree. Once committed, a run reads base's copy,
+never its own branch's. The first run on a repo without rules interviews you (reads the repo, asks which
+flows lose a client, money or data if broken, shows both drafts until you approve), even with `--yes`.
+The interview is the `review-rules` skill (`../review-rules/SKILL.md`); `just review-rules` runs it before a
+first run, `--force` redoes it, and `/review-rules` runs it by hand in Claude Code. Edit either file any time.
+Rules from before the move (`.factory/review-rules.yml`) move to `.claude/` on first load.
 
 ```yaml
 - id: tenant-isolation
@@ -224,10 +228,12 @@ any time.
 
 - `id` is what flags cite; the classifier drops a flag whose id isn't in this file.
 - `why` is what the models read to find changes outside the globs, e.g. a tenant filter removed
-  in a file that no glob matches. Write it as the harm, not the folder.
-- `globs` are the code-first check: any changed file matching them → HIGH, no model needed.
+  in a file that no glob matches. Write it as the harm, not the folder; findings go to `REVIEW.md`.
+- `globs` are the code-first check: any changed file matching them → HIGH, no model needed. Test files
+  stay out.
 - Built in, no rule needed: `dependencies` (package.json, lockfiles), `env-config` (`.env*`,
-  `*.config.*`, Dockerfile, CI, Capacitor config), `size` (400+ changed lines).
+  `*.config.*`, Dockerfile, CI, Capacitor config, `netlify.toml`, `vercel.json`, `env.d.ts`), `size`
+  (400+ changed lines).
 - A run reads the rules once, before implement (`review-rules.json`); nothing the phase does changes them.
 - Tune it: when a PR review comment lands on code the run marked LOW, add the rule that would
   have caught it, then run `just eval-classify` so the golden set doesn't regress.
@@ -257,7 +263,7 @@ From the target repo, on `main`:
 ```sh
 just --summary                        # setup typecheck lint test (+ format build)
 just setup && for r in format typecheck lint build test; do just --show $r >/dev/null 2>&1 && { just $r || echo "RED: $r"; }; done
-grep -- "- id:" .factory/review-rules.yml
+grep -- "- id:" .claude/review-rules.yml
 ls CLAUDE.md AGENTS.md .claude/conventions.md CONTEXT.md docs/adr 2>/dev/null
 gh auth status && codex login status
 ```

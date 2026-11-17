@@ -5,7 +5,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Classification } from "../src/classify.ts";
+import { RULES_PATH } from "../src/artifacts.ts";
 import { rulesFile } from "../src/rules.ts";
+import { gitExclude } from "../src/vm.ts";
 import {
   type Case,
   checkout,
@@ -84,12 +86,13 @@ const evalCase = ({ c, outDir }: { c: Case; outDir: string }): Score[] => {
   ];
 };
 
-// The factory reads the review rules from the checkout's .factory/review-rules.yml; without it the run would
-// stop to interview, which no one answers in an eval.
+// The factory reads the review rules from the checkout's .claude/review-rules.yml (git-excluded, as a real repo's);
+// without it the run would stop to interview, which no one answers in an eval.
 const runFactory = ({ c, outDir }: { c: Case; outDir: string }): Ran | { error: string } => {
   const dir = checkout({ c, sha: c.ref });
-  mkdirSync(join(dir, ".factory"), { recursive: true });
+  mkdirSync(dirname(rulesFile({ repo: dir })), { recursive: true });
   copyFileSync(join(c.dir, "review-rules.yml"), rulesFile({ repo: dir }));
+  gitExclude({ dir, pattern: `/${RULES_PATH}` });
   const base = c.ref;
   // --no-pr already skips the push; a dead push URL makes it impossible for an eval to reach the real repo.
   git({ args: ["remote", "set-url", "--push", "origin", "no-push://evals"], cwd: dir });

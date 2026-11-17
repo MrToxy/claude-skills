@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { busy } from "./ledger.ts";
 
@@ -46,6 +46,14 @@ export function exec({ file, args, cwd, input, env }: { file: string; args: stri
 
 export function git({ args, cwd }: { args: string[]; cwd: string }): string {
   return exec({ file: "git", args, cwd });
+}
+
+// A repo setup file (review rules, conventions, verify) at `path` from the repo root: base's copy once it is
+// committed there, else the main checkout's untracked one, else null. Never the run's branch: a change can't
+// rewrite the checks it is held to.
+export function setupFile({ repo, base, path }: { repo: string; base: string; path: string }): string | null {
+  if (sh({ cmd: `git cat-file -e ${JSON.stringify(`${base}:${path}`)}`, cwd: repo }).code === 0) return git({ args: ["show", `${base}:${path}`], cwd: repo });
+  return existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf8") : null;
 }
 
 export function head({ cwd }: { cwd: string }): string {

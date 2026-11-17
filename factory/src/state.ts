@@ -7,7 +7,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { stringify as toYaml } from "yaml";
 import { z } from "zod";
 import { steer } from "./agents.ts";
-import { Design, Rules } from "./artifacts.ts";
+import { Design, REVIEW_PATH, Rules, RULES_PATH } from "./artifacts.ts";
 import { owned } from "./guard.ts";
 import { attach, busy, event, idle, line, scope, waiting } from "./ledger.ts";
 import { head } from "./shell.ts";
@@ -359,7 +359,7 @@ export const questionSchema = z.object(questionShape);
 // decisions_all. fix: decide, decisions, decisions_all, and conflict when it is given somewhere to put them.
 // preflight: ask, propose_design, decisions, decisions_all; `preflight` gets the questions asked and the approved design.
 export function runTools({ run, by, conflicts, preflight, rules }: {
-  run: Run; by: "implement" | "fix" | "preflight" | "review-rules"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design }; rules?: { approved?: Rules };
+  run: Run; by: "implement" | "fix" | "preflight" | "review-rules"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design }; rules?: { approved?: { rules: Rules; review: string } };
 }) {
   const ask = tool(
     "ask",
@@ -393,13 +393,14 @@ export function runTools({ run, by, conflicts, preflight, rules }: {
   );
   const proposeRules = tool(
     "propose_rules",
-    "Show the operator the review rules. Returns approved, or what to change: revise the rules and call this again.",
-    { rules: Rules },
-    async ({ rules: drafted }) => {
-      const reply = await propose({ run, title: "Review rules for this repo: approve, or say what to change", body: toYaml(drafted) });
-      record({ run, decision: { question: "Approve the review rules?", checked: [], default: "approve", blocking: true, answer: reply || "approved", by: "me" } });
-      if (reply) return text(`Not approved. The operator says: ${reply}\nRevise the rules and call propose_rules again.`);
-      if (rules) rules.approved = drafted;
+    `Show the operator the review rules (${RULES_PATH}) and REVIEW.md together. Returns approved, or what to change: revise and call this again.`,
+    { rules: Rules, review: z.string().describe(`The full ${REVIEW_PATH}: per area, what reviewers watch for and what you found`) },
+    async ({ rules: drafted, review: prose }) => {
+      const review = prose.includes(`@${RULES_PATH}`) ? prose : `${prose.trimEnd()}\n\n@${RULES_PATH}\n`;
+      const reply = await propose({ run, title: "Review rules and REVIEW.md for this repo: approve, or say what to change", body: `${REVIEW_PATH}:\n\n${review}\n\n${RULES_PATH}:\n\n${toYaml(drafted)}` });
+      record({ run, decision: { question: "Approve the review rules and REVIEW.md?", checked: [], default: "approve", blocking: true, answer: reply || "approved", by: "me" } });
+      if (reply) return text(`Not approved. The operator says: ${reply}\nRevise and call propose_rules again.`);
+      if (rules) rules.approved = { rules: drafted, review };
       return text("Approved. End your turn.");
     },
   );
