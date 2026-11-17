@@ -9,7 +9,7 @@ that did it; each step's commit ticks its own box. Decisions behind it: the seco
 Per repo, untracked today (git-excluded), at the paths a team would commit them to. Once committed, the factory
 reads them from base, never from the run's branch. They live once in the main checkout; worktrees get symlinks.
 
-- [ ] 1. Review rules
+- [x] 1. Review rules — 199ddbd
      - `.claude/review-rules.yml` = rules `{id, why, globs}` the code matches; `REVIEW.md` = prose for any reviewer,
        points to it with `@.claude/review-rules.yml`. Both drafted by the interview, approved by me.
      - The interview prompt moves into a `review-rules` skill; the factory loads its SKILL.md by path.
