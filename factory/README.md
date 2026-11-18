@@ -181,7 +181,7 @@ Not handled yet:
 - `src/flow.ts` — the stages, in order; `src/artifacts.ts` — what each one leaves.
 - Target repo `justfile` — the gate contract: `setup`, `typecheck`, `lint`, `test`, optional `format`, `build`. See [`SETUP.md`](SETUP.md).
 - `~/.factory/repos/<owner>/<repo>/conventions/` — the factory's convention rules for that repo (ast-grep + `semantic.md`); `just conventions [base] [--force]` from the repo builds them. See [`SETUP.md`](SETUP.md) § 2.
-- Target repo `.claude/review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids. `REVIEW.md` — prose for reviewers, imports the rules. Untracked (git-excluded) in the main checkout until committed; committed → read from base.
+- Target repo `.claude/review-rules.yml` — `[{ id, why, globs }]`; flags must cite these ids. `REVIEW.md` — prose for reviewers, imports the rules. Untracked (git-excluded) in the main checkout until committed; committed → read from base. No agent edits either, in its worktree or the main checkout: Write/Edit denied, a Bash write found by a before/after digest stops the run (`src/guard.ts` PROTECTED).
 
 ## Evals
 

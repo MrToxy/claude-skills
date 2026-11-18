@@ -1,18 +1,24 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
+import { REVIEW_PATH, RULES_PATH } from "./artifacts.ts";
 
 // .factory/ is the script's: the stage results a resumed run trusts, the decisions, the run's settings. Agents read
 // it and write it only through the factory tools; demo/ and evidence/ are the demo and evidence agents' workspaces.
 const WORKSPACES = ["demo/", "evidence/"];
 // What the script and the page write while an agent runs and never read back as a result: logs (resume.log: a
 // resume started from the page; review-rules-interview/: `just review-rules`, run outside a factory run), page messages.
+// The repo's checks, set by a person and read by the factory, from the repo root: no agent edits them, in its own
+// checkout or in the main checkout every worktree shares (where they live while untracked).
+const PROTECTED = [RULES_PATH, REVIEW_PATH];
 const UNCHECKED = [...WORKSPACES, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/", "trace/", "clock.json", "review-rules-interview/"];
 
 // Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run, the run's own and any
-// other, such as the plan's decisions store in the main checkout.
+// other, such as the plan's decisions store in the main checkout; so are the PROTECTED files.
 export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
+  const guarded = protectedFiles({ cwd });
   return {
     matcher: "Write|Edit|MultiEdit|NotebookEdit",
     hooks: [
@@ -22,15 +28,11 @@ export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
         const path = file_path ?? notebook_path;
         if (path === undefined) return {};
         const file = resolve(cwd, path);
+        const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
+        if (guarded.has(real(file))) return deny(`${basename(file)} is one of the repo's checks (${PROTECTED.join(", ")}): a person edits it, never an agent. Read it.`);
         const inside = runPath({ cwd, file });
         if (inside === null ? !file.split(sep).includes(".factory") : WORKSPACES.some((w) => inside.startsWith(w))) return {};
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse" as const,
-            permissionDecision: "deny" as const,
-            permissionDecisionReason: ".factory/ is the factory's run state. Read it; record decisions with the factory tools.",
-          },
-        };
+        return deny(".factory/ is the factory's run state. Read it; record decisions with the factory tools.");
       },
     ],
   };
@@ -55,8 +57,9 @@ export function limitWrites({ cwd, allow, why }: { cwd: string; allow: (p: { pat
   };
 }
 
-// Every agent, Bash and Codex included: after the call, .factory/ must hold only what the script wrote. The plan's
-// decisions store is left out: another phase's run may append to it at any time.
+// Every agent, Bash and Codex included: after the call, .factory/ must hold only what the script wrote, and the
+// PROTECTED files must be as they were. The plan's decisions store is left out: another phase's run may append to it
+// at any time.
 // The script calls `owned` after each write it makes while an agent may be running.
 const written = new Map<string, string>();
 
@@ -76,6 +79,7 @@ export function snapshot({ cwd }: { cwd: string }): Map<string, string> {
     }
   };
   if (existsSync(join(cwd, ".factory"))) walk(join(cwd, ".factory"));
+  for (const file of protectedFiles({ cwd })) if (existsSync(file)) files.set(file, digest({ file }));
   return files;
 }
 
@@ -84,8 +88,28 @@ export function checkWrites({ cwd, before, label }: { cwd: string; before: Map<s
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
     (file) => before.get(file) !== after.get(file) && (!after.has(file) || written.get(file) !== after.get(file)),
   );
+  const checks = changed.filter((file) => runPath({ cwd, file }) === null);
+  if (checks.length) throw new Error(`${label} changed the repo's checks, which only a person edits: ${checks.join(", ")}`);
   if (changed.length)
     throw new Error(`${label} changed the factory's run state, which agents only read: ${changed.map((file) => relative(cwd, file)).join(", ")}`);
+}
+
+// The PROTECTED files an agent working in `cwd` could reach, as real paths: in its checkout and in the repo's main
+// checkout. Outside a git repo, only under cwd.
+function protectedFiles({ cwd }: { cwd: string }): Set<string> {
+  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, encoding: "utf8" });
+  const [top, common] = r.status === 0 ? r.stdout.trim().split("\n") : [cwd, ""];
+  const roots = new Set([real(top), ...(basename(common) === ".git" ? [real(dirname(common))] : [])]);
+  return new Set([...roots].flatMap((root) => PROTECTED.map((path) => join(root, path))));
+}
+
+// The path with symlinks resolved (/tmp is /private/tmp on macOS), for a file that may not exist yet.
+function real(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return join(real(dirname(file)), basename(file));
+  }
 }
 
 // The path inside <cwd>/.factory/, or null when the file is elsewhere.

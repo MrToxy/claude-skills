@@ -67,7 +67,12 @@ export type Simplified = z.infer<typeof Simplified>;
 
 // classify.json
 // The repo's review rules: paths whose change needs a person, and why. → review-rules.json, with where they came from.
-export const Rules = z.array(z.object({ id: z.string().min(1), why: z.string().min(1), globs: z.array(z.string().min(1)).min(1) }));
+// globs: gitignore-style, from the repo root; a `!glob` takes files back out (`!**/*.test.*` keeps a folder's tests out).
+export const Rules = z.array(z.object({
+  id: z.string().min(1),
+  why: z.string().min(1),
+  globs: z.array(z.string().min(1)).refine((globs) => globs.some((g) => !g.startsWith("!")), "needs at least one glob that is not a !exclusion"),
+}));
 export type Rules = z.infer<typeof Rules>;
 export const ReviewRules = z.object({ source: z.enum(["file", "interview"]), rules: Rules });
 export type ReviewRules = z.infer<typeof ReviewRules>;

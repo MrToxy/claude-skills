@@ -2,7 +2,8 @@
 // `ref` and pass at `shipped`, and every review rule must match a file in the repo.
 // Usage: tsx evals/check.ts [case]
 import { mkdirSync } from "node:fs";
-import { join, matchesGlob } from "node:path";
+import { join } from "node:path";
+import { covers } from "../src/classify.ts";
 import { CACHE_DIR, type Case, checkout, git, loadCases, printTable, readRules, runHiddenTests } from "./lib.ts";
 
 const LOG_DIR = join(CACHE_DIR, "logs");
@@ -43,7 +44,7 @@ const deadRules = (c: Case): string[] => {
   const files = git({ args: ["ls-tree", "-r", "--name-only", c.shipped], cwd: dir }).split("\n");
 
   return readRules(c)
-    .filter((rule) => !files.some((file) => rule.globs.some((glob) => matchesGlob(file, glob))))
+    .filter((rule) => !files.some((file) => covers({ globs: rule.globs, file })))
     .map((rule) => rule.id);
 };
 

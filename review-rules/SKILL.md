@@ -20,7 +20,7 @@ You draft two files, at the repository root:
 - `.claude/review-rules.yml`: a YAML list of rules, each `{ id, why, globs }`:
   - id: short kebab-case name (auth, payments, lead-capture).
   - why: one sentence on what breaks for the business or its users when this code is wrong, e.g. "contact forms send a visitor's name and phone to the CRM; a broken send loses a client's request". Only what breaks: no findings, no file names, no advice.
-  - globs: the repo paths, from the repository root, that do that job. Cover every file that does it, not one example. Leave test files out (`*.test.*`, `*.spec.*`, `tests/`, `__tests__/`): a test change is not the risk.
+  - globs: the repo paths, from the repository root, that do that job. Cover every file that does it and every file added there later: prefer the folder (`src/auth/**`) to a list of today's files. A glob starting with `!` takes files back out; end every rule whose folders hold tests with `!**/*.test.*`, `!**/*.spec.*`, `!**/__tests__/**` (and the repo's other test patterns): a test change is not the risk.
 - `REVIEW.md`: prose for any reviewer, person or agent. One short section per area: what to watch for there, which files, and what you found while reading (a gap, a missing test, an inconsistency). Findings go here, never into a rule's `why`. It contains the line `@.claude/review-rules.yml`, so a reader that follows `@` imports gets the rules too. If `REVIEW.md` already exists, keep what it says and add to it.
 
 Dependencies, env/build config (`.env*`, `*.config.*`, Dockerfile, CI, `netlify.toml`, `vercel.json`, `env.d.ts`) and very large changes are flagged without a rule; leave them out.

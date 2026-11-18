@@ -55,11 +55,17 @@ function flagByCode({ files, rules }: { files: DiffFile[]; rules: Rule[] }): Fla
   const flags: Flag[] = [];
   for (const file of files)
     for (const rule of [...rules, ...BUILTIN])
-      if (rule.globs.some((glob) => matchesGlob(file.path, glob)))
+      if (covers({ globs: rule.globs, file: file.path }))
         flags.push({ rule: rule.id, file: file.path, lines: span(file), by: "code" });
   const total = files.reduce((sum, f) => sum + f.changed, 0);
   if (total >= SIZE_LIMIT) flags.push({ rule: "size", file: "*", lines: [0, 0], by: "code" });
   return flags;
+}
+
+// A file a rule's globs cover: a glob matches it and no `!glob` takes it back out.
+export function covers({ globs, file }: { globs: string[]; file: string }): boolean {
+  const excluded = globs.filter((g) => g.startsWith("!")).map((g) => g.slice(1));
+  return globs.some((g) => !g.startsWith("!") && matchesGlob(file, g)) && !excluded.some((g) => matchesGlob(file, g));
 }
 
 function span(file: DiffFile): [number, number] {

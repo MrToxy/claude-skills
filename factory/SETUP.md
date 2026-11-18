@@ -229,8 +229,8 @@ Rules from before the move (`.factory/review-rules.yml`) move to `.claude/` on f
 - `id` is what flags cite; the classifier drops a flag whose id isn't in this file.
 - `why` is what the models read to find changes outside the globs, e.g. a tenant filter removed
   in a file that no glob matches. Write it as the harm, not the folder; findings go to `REVIEW.md`.
-- `globs` are the code-first check: any changed file matching them → HIGH, no model needed. Test files
-  stay out.
+- `globs` are the code-first check: any changed file matching them → HIGH, no model needed. A `!glob`
+  takes files back out: `[src/auth/**, "!**/*.test.*"]` covers the folder without its tests.
 - Built in, no rule needed: `dependencies` (package.json, lockfiles), `env-config` (`.env*`,
   `*.config.*`, Dockerfile, CI, Capacitor config, `netlify.toml`, `vercel.json`, `env.d.ts`), `size`
   (400+ changed lines).
