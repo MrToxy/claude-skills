@@ -5,9 +5,8 @@ description: >-
   into Tautology, Excuse, Stale or Decision Record, and takes that category's action.
   Tautologies and stale comments are deleted. Excuses are deleted, and the user picks
   whether to fix the hack now or file a GitHub issue for later. Decision records move
-  into Proposed ADRs under docs/adr/. Use when asked to "delete comments", "clean up
-  comments", "audit the comments", "remove useless comments", "move comments into
-  ADRs", "comment cleanup", or /delete-comments [path|glob].
+  into Proposed ADRs under docs/adr/. Manual only: /delete-comments [path|glob].
+disable-model-invocation: true
 metadata:
   author: joaopetinga
   version: "1.0.0"
