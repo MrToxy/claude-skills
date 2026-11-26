@@ -5,14 +5,16 @@ description: >-
   proves it with a failing test plus a causation check (and an agent-browser
   repro for UX/UI bugs), maps how the affected
   code and every external system it talks to actually behave, finds the root
-  cause, and proposes a fix with a per-call-site impact analysis. Iterates the
-  proposal until it harms no other feature, asking the user after 3 failed
-  attempts. Waits for approval before fixing. Manual only: invoke as /fix-bug
-  with a ticket, issue link, or bug description.
+  cause, and proposes the smallest-surface fix with a per-call-site impact
+  analysis. Iterates the proposal until it harms no other feature, asking the
+  user after 3 failed attempts. An independent agent (Codex via /consult)
+  grades the proposal and, after /simplify, the code. Waits for approval before
+  fixing. Manual only: invoke as /fix-bug with a ticket, issue link, or bug
+  description.
 disable-model-invocation: true
 metadata:
   author: joaopetinga
-  version: "1.0.0"
+  version: "1.1.0"
   tags: [debugging, root-cause, tdd, impact-analysis]
 ---
 
@@ -97,25 +99,32 @@ instead of defending it.
 
 ## Phase 5 — Propose, analyse impact, iterate
 
-1. Draft the smallest fix that removes the cause. Reuse existing concepts first.
-   The report's suggested fix is one candidate, not the default.
-2. Run the impact analysis in `references/impact-analysis.md`. Produce the
+1. Draft at least 2 candidate fixes at different points on the code path. The
+   report's suggested fix is one candidate, not the default. Reuse existing
+   concepts first.
+2. Pick the candidate with the smallest surface that still removes the cause.
+   Surface = units changed plus call sites whose behaviour changes. A smaller
+   diff that only patches the symptom loses (Phase 4.2).
+3. Run the impact analysis in `references/impact-analysis.md`. Produce the
    per-call-site table: today vs after the fix, for every consumer, tenant or
    variant, plus data already damaged by the bug.
-3. If any row is worse after the fix, that is a failed attempt. Revise the fix
-   and redo step 2.
-4. Stop after 3 failed attempts. Present each attempt and the regression it
+4. If any row is worse after the fix, that is a failed attempt. Revise the fix
+   and redo step 3.
+5. Stop after 3 failed attempts. Present each attempt and the regression it
    caused, then ask the user to choose: accept a named trade-off, narrow the
    scope, or supply missing domain facts.
-5. Present the surviving proposal:
+6. Grade the proposal with an independent agent per `references/grading.md`.
+7. Present the surviving proposal:
    - the red test and causation evidence
    - the root cause in 2–3 lines
+   - the candidates considered and why this one has the smallest surface
    - the fix as a diff sketch or file list
    - the impact table
+   - the grader's verdict, and any FAIL you rejected with the evidence
    - repair needed for data the bug already damaged
    - anything deliberately out of scope (offer to open an issue)
    - open questions last, each with context, options and a recommendation
-6. Wait for explicit approval. Do not edit production code before it.
+8. Wait for explicit approval. Do not edit production code before it.
 
 ## Phase 6 — Fix (after approval)
 
@@ -127,14 +136,17 @@ instead of defending it.
    and green with it.
 4. Run the full suite and diff the failures against the Phase 2 baseline. Run
    typecheck, lint and formatter on touched files; fix what they report.
-5. UX/UI bugs: repeat the Phase 2 browser steps with `agent-browser` on the
+5. Run `/simplify` on the fix. Keep only edits to lines the fix already
+   changed; discard anything that widens the surface. Then redo steps 3–4.
+6. Grade the code with an independent agent per `references/grading.md`.
+7. UX/UI bugs: repeat the Phase 2 browser steps with `agent-browser` on the
    fixed build and save the screenshot as the browser green. Also check the
    screens the impact table flagged, not only the reported one.
-6. Commit by logical unit, following the repo's commit rules.
-7. Repair scripts and other one-offs: ask whether they belong in the repo or
+8. Commit by logical unit, following the repo's commit rules.
+9. Repair scripts and other one-offs: ask whether they belong in the repo or
    stay local before committing them.
-8. Report what landed, what is outstanding (repair runs, deploys), and links to
-   any PR or follow-up issue.
+10. Report what landed, what is outstanding (repair runs, deploys), and links
+    to any PR or follow-up issue.
 
 ## Rules
 
