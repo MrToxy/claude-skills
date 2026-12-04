@@ -2,6 +2,28 @@
 
 Newest first. Each version: date, what changed, why.
 
+## 1.7.0 — 4 Dec 2026
+
+Why: two or three agents must build on the harness at once, isolated, capped by the machine (João, 4 Dec).
+- New "Parallel use: slots and leases": 2–3 slots, atomic leases with TTL, everything slot-aware, one
+  source refreshed into each slot, proof on whichever slot is free. A harness without it is not ready.
+- `FEATURES.md`'s `Isolation` line is required ("or none" removed).
+- Found by e-sign's first proof: two smoke checks hardcoded slot 0's ports.
+
+## 1.6.0 — 4 Dec 2026
+
+Why: the 3-attempt limit was an instruction the model could ignore; make it deterministic (João, 4 Dec).
+- `scripts/prove.mjs` (Node, no dependencies): one call = one full run from `$H/harness.json` (acquire,
+  cwd, env checks, proof checks with the stack down, start + ready, proof checks with the stack up, always
+  stop + release). The attempt count lives in `$H/.local-stack/<id>.json`; after the baseline plus 3 fix
+  attempts it refuses that id. Exit 0 READY, 1 red with attempts left, 3 limit reached, 4 environment
+  failure (uses no attempt), 2 usage error.
+- New per-harness `harness.json`, written by `build` and `inventory`; FEATURES.md's contract lines stay the
+  human-readable copy.
+- Tested on a fake harness (red to the limit and refused after, green, environment failure, stack stopped
+  and lease released every run) and on e-sign's harness.
+- Considered: a Claude Workflow (needs opt-in per run, one session, Claude only) and `/goal` (no hard cap).
+
 ## 1.5.0 — 4 Dec 2026
 
 Why: the loop must never run forever (João, 4 Dec).

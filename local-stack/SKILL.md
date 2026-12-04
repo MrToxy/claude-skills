@@ -12,7 +12,7 @@ model: sonnet
 effort: medium
 metadata:
   author: joaopetinga
-  version: "1.5.0"
+  version: "1.7.0"
 ---
 
 # local-stack
@@ -24,23 +24,66 @@ the caller: `READY` or `NOT READY`, the table or what it built, the last green r
 
 ## Goal: green, then ready
 
-The harness is ready only when a full run is green: on an exclusive copy (`Isolation`), the stack starts
-(`Start`) and every `Proof` command passes, with every needed feature covered. Nothing uses it before that.
-`check`, `gap`, `build` and `inventory` all end in this loop:
+The harness is ready only when a full run is green, with every needed feature covered. Nothing uses it
+before that. `check`, `gap`, `build` and `inventory` all end in this loop. The runs, the attempt count and
+the limit belong to a script, never to you:
 
-1. Run it: take the copy, start the stack, run every proof command; keep each command's exit code and
-   output.
-2. All green → `READY`, with the commands and their results. Release the copy.
-3. Red → a fix attempt: find the cause of every red check in the harness, fix it, then repeat the full
-   run (step 1). **At most 3 fix attempts.** If the full run after the 3rd is still red, stop: report
-   `NOT READY` with each red check, its last output and what each attempt changed. Count the attempts in
-   the report ("attempt 2 of 3") so the limit is visible. An attempt that repeats an earlier fix is wasted:
-   each one tries something new.
-4. An environment failure (container runtime down, disk full, port taken by something outside the
-   harness, sign-in, network) is not looped on: stop at once and report it `NOT READY` with the command,
-   its output and the one action the user needs to take.
+```
+node <this skill's folder>/scripts/prove.mjs $H --run <id> [--env KEY=VALUE]...
+```
 
-Never make a check green by weakening it, skipping it, or removing it from `Proof`.
+One call is one full run from `$H/harness.json` (below): acquire the exclusive copy, environment checks,
+proof checks with the stack down, start the stack and wait until ready, proof checks with the stack up,
+then always stop the stack and release. It prints one JSON line (verdict, report path, red steps) and
+keeps every step's exit code and output in `$H/.local-stack/<id>.json`. Use one `<id>` per job (the
+plan's slug, or `gap-<need>`).
+
+Exit code → what you do:
+- `0` `READY`: report it with the report path. Done.
+- `1` red, attempts left: read the red steps' output in the report, find the cause in the harness, fix it,
+  call the script again with the same `<id>`. Each fix tries something new.
+- `3` attempt limit reached (the baseline run plus 3 fix attempts): stop. Report `NOT READY` with each red
+  check, its last output and what each attempt changed. The script refuses that `<id>` from now on.
+- `4` environment failure (an `env` or `acquire` command failed: container runtime, disk, ports, sign-in):
+  stop at once. Report `NOT READY` with the failed command's output and the one action the user needs to
+  take. It uses no attempt.
+- `2` usage or `harness.json` error: fix the file, call again.
+
+Never make a check green by weakening it, skipping it, or removing it from `harness.json`.
+
+### `$H/harness.json`
+
+```jsonc
+{
+  "acquire": ["<prints export K=V lines, joined to the env of every later command>"],  // optional
+  "cwd": "<prints the directory the rest runs in>",                                    // optional
+  "env": ["<environment check: any failure is an environment failure>"],
+  "start": { "cmd": "<brings the stack up, stays running>", "ready": "<exits 0 once it answers>", "timeoutS": 300 },
+  "proof": ["<check, stack down>", { "cmd": "<check>", "stack": "up", "timeoutS": 60 }],
+  "release": "<always runs at the end>",
+  "maxAttempts": 3
+}
+```
+
+Every command gets `HARNESS_DIR` and any `--env` value. `FEATURES.md`'s `Start`, `Isolation` and `Proof`
+lines describe the same commands for people; change both together.
+
+## Parallel use: slots and leases
+
+Two or three agents build and walk at once, each on its own copy of the stack. A harness without this is
+not ready: `check` reports it as the first gap and `build` builds it first.
+- **Slots:** a fixed count, 2 by default, 3 only when the machine holds three full stacks (each slot is one
+  whole stack). A slot owns its checkout, its ports (base + a per-slot offset), its containers and data,
+  its mocks and its browser sessions. Only read-only services may be shared, and the docs name them.
+- **Leases:** one script with `claim` (first free slot, or a named one; `--wait <minutes>`), `release`,
+  `status` and `renew`. A claim is atomic (a lock around it), prints the lease as `export K=V` lines, and
+  expires after a TTL unless renewed. An expired lease is taken over only when its stack is down. Every
+  script that starts, seeds or walks refuses to run without the lease.
+- **Slot-aware everywhere:** every script, mock and smoke check reads its slot from the lease env. A
+  hardcoded port, path or container name is an isolation bug: fix it as a red check.
+- **One source:** the harness is edited in one place; a slot's copy refreshes from it when leased.
+- **Proof on any slot:** `harness.json`'s `acquire` claims whichever slot is free, never a fixed one, and
+  brings that slot's copy up to date.
 
 ## Find the harness
 
@@ -63,8 +106,8 @@ one line per feature:
 
 Location: <absolute path>; edit here only (copies refresh from it: <how>, or none)
 Start: <command that brings the stack up, and where to run it>
-Isolation: <how to get an exclusive copy (lease, slot, port offset), or none>
-Proof: <smoke-check commands>
+Isolation: <slot count, claim/release commands, what a slot owns, what is shared read-only>
+Proof: <smoke-check commands; the runnable list is harness.json>
 Rules: <secrets never read, wrappers (docker, cloud), what needs the owner (real providers, shared
   infra), whether the harness is versioned>
 
@@ -105,7 +148,7 @@ the harness's other docs only at the section a line names. Follow its `Rules` li
 3. Give it a smoke check like the harness's existing ones: seconds to run, no full stack where possible.
 4. Document it in the same change: its line in `FEATURES.md` (right group), and its section in the
    harness's docs (how to run it, what it answers, its limits).
-5. Add its smoke check to `Proof`, then run "Goal: green, then ready" with the new flags.
+5. Add its smoke check to `harness.json` `proof` and the `Proof` line, then run "Goal: green, then ready".
 6. Only on `READY`: report the choice to the caller (or the project's decisions file, if one is named) and
    mark the gap covered.
 
@@ -131,7 +174,7 @@ For a project with no harness, or a plan that needs a new part of one:
 1. Read the sources in order. Write the needs list: each outside service → a mock (or the vendor's
    official emulator) and the seam it routes through; each data store and queue → a container or an
    emulator; seed data; the flows the walks drive → walk tools.
-2. Write the contract lines; return any the sources do not settle to the caller as questions (location, whether it is
+2. Write the contract lines and `harness.json`; return any the sources do not settle to the caller as questions (location, whether it is
    versioned, what needs the owner).
 3. Build each need with `gap`, starting with what the first working version needs.
 4. `FEATURES.md` grows one line per feature as each lands.
@@ -142,7 +185,8 @@ For a project with no harness, or a plan that needs a new part of one:
 Build or refresh `FEATURES.md` for a harness that exists:
 1. Read the sources in order, then the harness's own docs, its file list, and the header comment of every
    script the docs do not mention.
-2. Write the contract lines from them; return any they do not settle to the caller as questions.
+2. Write the contract lines and `harness.json` from them; return any they do not settle to the caller as
+   questions.
 3. One line per reusable feature; one-off scripts listed by name under "reference only"; a broken script
    or smoke check marked broken with the reason.
 4. Add a pointer to `FEATURES.md` at the top of the harness's main doc.
