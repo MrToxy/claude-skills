@@ -2,6 +2,13 @@
 
 Newest first. Each version: date, what changed, why.
 
+## 1.3.0 — 4 Dec 2026
+
+Why: harness work does not need Opus; a faster, cheaper model is enough (João, 4 Dec).
+- Runs as a forked `general-purpose` subagent on Sonnet at medium effort (`context: fork`, `model`,
+  `effort`), whatever model the caller runs. A fork cannot ask the user, so open questions go back to the
+  caller in its report.
+
 ## 1.2.0 — 4 Dec 2026
 
 Why: one source for every ecosystem instead of a command per package manager (João, 4 Dec). Syft

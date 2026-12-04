@@ -6,14 +6,21 @@ description: >-
   the gaps, and builds or refreshes that feature list. Use before implementing a plan, when a lane, walk or
   verifier finds the harness lacking, or when asked to extend or inventory the local stack.
 argument-hint: check <plan> [PHASE=<phase or list>] | gap "<what is missing>" | build | inventory [HARNESS=<dir>]
+context: fork
+agent: general-purpose
+model: sonnet
+effort: medium
 metadata:
   author: joaopetinga
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # local-stack
 
 Changes per version: `CHANGELOG.md` beside this file.
+
+Runs as its own Sonnet subagent (`context: fork`): it cannot ask the user. It ends with a short report to
+the caller: the table or what it built, the proof run, and open questions.
 
 ## Find the harness
 
@@ -21,7 +28,7 @@ In order, the first that answers:
 1. `HARNESS=<dir>` in the arguments.
 2. A line `Local harness: <dir>` in the project's `CLAUDE.md` or `AGENTS.md`.
 3. A `FEATURES.md` in a `local-stack/`, `harness/` or `dev/` folder of the current repo.
-4. None: a harness exists without a list → `inventory`; no harness at all → `build`. Ask the user where it
+4. None: a harness exists without a list → `inventory`; no harness at all → `build`. Return to the caller asking where it
    lives (or should live) if no folder settles it.
 
 `$H` below is that folder.
@@ -104,7 +111,7 @@ For a project with no harness, or a plan that needs a new part of one:
 1. Read the sources in order. Write the needs list: each outside service → a mock (or the vendor's
    official emulator) and the seam it routes through; each data store and queue → a container or an
    emulator; seed data; the flows the walks drive → walk tools.
-2. Write the contract lines; ask the user for any the sources do not settle (location, whether it is
+2. Write the contract lines; return any the sources do not settle to the caller as questions (location, whether it is
    versioned, what needs the owner).
 3. Build each need with `gap`, starting with what the first working version needs.
 4. `FEATURES.md` grows one line per feature as each lands.
@@ -114,7 +121,7 @@ For a project with no harness, or a plan that needs a new part of one:
 Build or refresh `FEATURES.md` for a harness that exists:
 1. Read the sources in order, then the harness's own docs, its file list, and the header comment of every
    script the docs do not mention.
-2. Write the contract lines from them; ask the user for any they do not settle.
+2. Write the contract lines from them; return any they do not settle to the caller as questions.
 3. One line per reusable feature; one-off scripts listed by name under "reference only"; a broken script
    or smoke check marked broken with the reason.
 4. Add a pointer to `FEATURES.md` at the top of the harness's main doc.
