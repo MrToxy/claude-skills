@@ -12,7 +12,7 @@ model: sonnet
 effort: medium
 metadata:
   author: joaopetinga
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # local-stack
@@ -31,9 +31,11 @@ The harness is ready only when a full run is green: on an exclusive copy (`Isola
 1. Run it: take the copy, start the stack, run every proof command; keep each command's exit code and
    output.
 2. All green → `READY`, with the commands and their results. Release the copy.
-3. A red check → find the cause in the harness, fix it, and run the failing check again, then the full
-   run. Per failing check: 1st failure retry with the error as input; 2nd failure change the approach;
-   3rd failure stop that check and report it `NOT READY` with what was tried.
+3. Red → a fix attempt: find the cause of every red check in the harness, fix it, then repeat the full
+   run (step 1). **At most 3 fix attempts.** If the full run after the 3rd is still red, stop: report
+   `NOT READY` with each red check, its last output and what each attempt changed. Count the attempts in
+   the report ("attempt 2 of 3") so the limit is visible. An attempt that repeats an earlier fix is wasted:
+   each one tries something new.
 4. An environment failure (container runtime down, disk full, port taken by something outside the
    harness, sign-in, network) is not looped on: stop at once and report it `NOT READY` with the command,
    its output and the one action the user needs to take.

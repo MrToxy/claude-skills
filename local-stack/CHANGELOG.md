@@ -2,6 +2,15 @@
 
 Newest first. Each version: date, what changed, why.
 
+## 1.5.0 — 4 Dec 2026
+
+Why: the loop must never run forever (João, 4 Dec).
+- At most 3 fix attempts in total, each a fix of every red check plus a full rerun; still red after the
+  3rd → `NOT READY` with each red check, its output and what each attempt changed. Replaces the per-check
+  escalation, which had no total bound across many checks.
+- Not `/goal`: it is a session command a forked skill cannot set, a small model judges it from the
+  transcript, and it has no hard attempt cap.
+
 ## 1.4.0 — 4 Dec 2026
 
 Why: the harness is usable only once it runs green (João, 4 Dec).
