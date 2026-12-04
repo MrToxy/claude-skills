@@ -2,6 +2,14 @@
 
 Newest first. Each version: date, what changed, why.
 
+## 1.2.0 — 4 Dec 2026
+
+Why: one source for every ecosystem instead of a command per package manager (João, 4 Dec). Syft
+(`syft dir:<repo>`) and ast-grep usage queries were considered; neither is installed, so not now.
+- Source 1 is the dependency manifests read directly (`package.json`, `pyproject.toml`, `go.mod`,
+  `Cargo.toml`, …): direct dependencies, no tool.
+- Source 4 (code) also looks for outside hosts called over plain HTTP, which no manifest shows.
+
 ## 1.1.0 — 4 Dec 2026
 
 Why: João (4 Dec): to build a harness, read the package tree from the project's package manager, then

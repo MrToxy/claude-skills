@@ -8,7 +8,7 @@ description: >-
 argument-hint: check <plan> [PHASE=<phase or list>] | gap "<what is missing>" | build | inventory [HARNESS=<dir>]
 metadata:
   author: joaopetinga
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # local-stack
@@ -87,16 +87,16 @@ A gap is never left as "not proven" evidence: it is closed, or reported to the c
 ## Sources, cheapest first
 
 `build` and `inventory` read in this order, and stop at a source once the question is settled:
-1. **Package tree**, from the package manager the lockfile names:
-   `pnpm-lock.yaml` → `pnpm list -r --depth 0 --json`; `package-lock.json` → `npm ls --depth 0 --json`;
-   `yarn.lock` → `yarn list --depth 0`; `uv.lock` → `uv tree --depth 1`; `poetry.lock` → `poetry show --tree`;
-   `go.mod` → `go list -m all`; `Cargo.lock` → `cargo tree --depth 1`. From it: the outside services
-   (vendor SDKs), data stores and queues (drivers, clients), and the test tooling already present
-   (container runners, request mocking, emulators).
+1. **Dependency manifests**, read directly (no tool, direct dependencies only), in every workspace
+   package: `package.json`, `pyproject.toml` / `requirements*.txt`, `go.mod`, `Cargo.toml`, `Gemfile`,
+   `composer.json`, `pom.xml` / `build.gradle*`. From them: the outside services (vendor SDKs), data stores
+   and queues (drivers, clients), and the test tooling already present (container runners, request
+   mocking, emulators). A vendor called over plain HTTP has no SDK to show here; step 4 finds it.
 2. **`README.md`**: how the project runs locally today, its services, env vars, scripts.
 3. **`CLAUDE.md` / `AGENTS.md`**: project rules, dev commands, what agents must not touch.
 4. **The code**, last and targeted, only for what 1–3 leave open: where each vendor client is built (the
-   seam a mock routes through), the env vars it reads, which webhooks come in, which jobs and queues run.
+   seam a mock routes through), outside hosts called with plain HTTP, the env var names it reads (never
+   values), which webhooks come in, which jobs and queues run.
 
 ## build
 
