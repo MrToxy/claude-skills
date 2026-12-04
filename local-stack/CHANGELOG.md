@@ -1,0 +1,18 @@
+# local-stack changelog
+
+Newest first. Each version: date, what changed, why.
+
+## 1.0.0 — 4 Dec 2026
+
+Why: agents learned a project's local harness by reading its full docs on every plan (e-sign's README is
+553 lines of setup, guides and past phases). João (4 Dec): a cheap feature list so an agent knows what
+exists and whether a plan needs something new; checking and building the harness as its own skill, usable
+in any project.
+- `FEATURES.md` per harness: a contract header (location, start, isolation, proof, rules) and one line per
+  feature.
+- `check`: plan needs per phase → covered (FEATURES line) or gap.
+- `gap`: extend before adding, mocks from vendor docs, synthetic fixtures, smoke check, FEATURES line and
+  docs section, proof on an exclusive copy.
+- `inventory`: build or refresh FEATURES.md from the docs and scripts.
+- Replaces e-sign's project skill `esign-local-stack` (same day); e-sign's specifics moved into its
+  harness's FEATURES.md contract lines.
