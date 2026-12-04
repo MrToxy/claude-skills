@@ -5,10 +5,10 @@ description: >-
   agent runs features and walks on): checks what a plan needs against the harness's FEATURES.md, closes
   the gaps, and builds or refreshes that feature list. Use before implementing a plan, when a lane, walk or
   verifier finds the harness lacking, or when asked to extend or inventory the local stack.
-argument-hint: check <plan> [PHASE=<phase or list>] | gap "<what is missing>" | inventory [HARNESS=<dir>]
+argument-hint: check <plan> [PHASE=<phase or list>] | gap "<what is missing>" | build | inventory [HARNESS=<dir>]
 metadata:
   author: joaopetinga
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # local-stack
@@ -21,7 +21,8 @@ In order, the first that answers:
 1. `HARNESS=<dir>` in the arguments.
 2. A line `Local harness: <dir>` in the project's `CLAUDE.md` or `AGENTS.md`.
 3. A `FEATURES.md` in a `local-stack/`, `harness/` or `dev/` folder of the current repo.
-4. None: run `inventory` to create one, asking the user where the harness lives if no folder holds it.
+4. None: a harness exists without a list → `inventory`; no harness at all → `build`. Ask the user where it
+   lives (or should live) if no folder settles it.
 
 `$H` below is that folder.
 
@@ -83,11 +84,37 @@ the harness's other docs only at the section a line names. Follow its `Rules` li
 
 A gap is never left as "not proven" evidence: it is closed, or reported to the caller as a blocker.
 
+## Sources, cheapest first
+
+`build` and `inventory` read in this order, and stop at a source once the question is settled:
+1. **Package tree**, from the package manager the lockfile names:
+   `pnpm-lock.yaml` → `pnpm list -r --depth 0 --json`; `package-lock.json` → `npm ls --depth 0 --json`;
+   `yarn.lock` → `yarn list --depth 0`; `uv.lock` → `uv tree --depth 1`; `poetry.lock` → `poetry show --tree`;
+   `go.mod` → `go list -m all`; `Cargo.lock` → `cargo tree --depth 1`. From it: the outside services
+   (vendor SDKs), data stores and queues (drivers, clients), and the test tooling already present
+   (container runners, request mocking, emulators).
+2. **`README.md`**: how the project runs locally today, its services, env vars, scripts.
+3. **`CLAUDE.md` / `AGENTS.md`**: project rules, dev commands, what agents must not touch.
+4. **The code**, last and targeted, only for what 1–3 leave open: where each vendor client is built (the
+   seam a mock routes through), the env vars it reads, which webhooks come in, which jobs and queues run.
+
+## build
+
+For a project with no harness, or a plan that needs a new part of one:
+1. Read the sources in order. Write the needs list: each outside service → a mock (or the vendor's
+   official emulator) and the seam it routes through; each data store and queue → a container or an
+   emulator; seed data; the flows the walks drive → walk tools.
+2. Write the contract lines; ask the user for any the sources do not settle (location, whether it is
+   versioned, what needs the owner).
+3. Build each need with `gap`, starting with what the first working version needs.
+4. `FEATURES.md` grows one line per feature as each lands.
+
 ## inventory
 
-Build or refresh `FEATURES.md` from what exists:
-1. Read the harness's docs, its file list, and the header comment of every script the docs do not mention.
-2. Write the contract lines from the docs; ask the user for any the docs do not settle.
+Build or refresh `FEATURES.md` for a harness that exists:
+1. Read the sources in order, then the harness's own docs, its file list, and the header comment of every
+   script the docs do not mention.
+2. Write the contract lines from them; ask the user for any they do not settle.
 3. One line per reusable feature; one-off scripts listed by name under "reference only"; a broken script
    or smoke check marked broken with the reason.
 4. Add a pointer to `FEATURES.md` at the top of the harness's main doc.

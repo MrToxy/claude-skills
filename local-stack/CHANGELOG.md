@@ -2,6 +2,16 @@
 
 Newest first. Each version: date, what changed, why.
 
+## 1.1.0 — 4 Dec 2026
+
+Why: João (4 Dec): to build a harness, read the package tree from the project's package manager, then
+README.md, then CLAUDE.md / AGENTS.md, and the code last.
+- "Sources, cheapest first": package tree per lockfile (pnpm, npm, yarn, uv, poetry, go, cargo) → README →
+  CLAUDE/AGENTS → targeted code reading; stop once a question is settled.
+- New `build` mode for a project with no harness: needs list from the sources, contract lines, each need
+  built with `gap`.
+- `inventory` reads the same sources first, then the harness's own docs and scripts.
+
 ## 1.0.0 — 4 Dec 2026
 
 Why: agents learned a project's local harness by reading its full docs on every plan (e-sign's README is
