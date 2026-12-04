@@ -2,6 +2,16 @@
 
 Newest first. Each version: date, what changed, why.
 
+## 1.4.0 — 4 Dec 2026
+
+Why: the harness is usable only once it runs green (João, 4 Dec).
+- "Goal: green, then ready": on an exclusive copy, start the stack and run every proof command, looping on
+  red checks until all pass. Report `READY` or `NOT READY`.
+- Attempts per failing check: retry, then change approach, then stop and report. Environment failures stop
+  at once with the one action the user needs to take. A check is never weakened, skipped or dropped.
+- `check`, `gap`, `build` and `inventory` all end in the loop; a plan's working version starts only on
+  `READY`.
+
 ## 1.3.0 — 4 Dec 2026
 
 Why: harness work does not need Opus; a faster, cheaper model is enough (João, 4 Dec).
