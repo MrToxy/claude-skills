@@ -144,7 +144,8 @@ Build or refresh `FEATURES.md` for a harness that exists:
 3. One line per reusable feature; one-off scripts listed by name under "reference only"; a broken script
    or smoke check marked broken with the reason.
 4. Add a pointer to `FEATURES.md` at the top of the harness's main doc.
-5. Run "Goal: green, then ready"; a check that was already red is marked broken on its line, never hidden.
+5. Run "Goal: green, then ready". A red proof check goes through the loop. A script the harness no longer
+   needs that cannot run is marked broken on its line and was never a proof check.
 
 ## Keep it honest
 
