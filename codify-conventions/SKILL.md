@@ -4,14 +4,15 @@ description: >-
   Turns a repo's conventions into permanent rules, so the coding agent gets feedback while it
   writes instead of after review. Takes conventions from two places: the conventions-reviewer's
   map (declared rules, glossary, patterns inferred from code) and human PR review comments
-  that repeat (≥2 comments on open or merged PRs, the same PR included, each one led to a change). Lint-able ones become
+  that repeat (≥2 comments on ≥2 open or merged PRs, each one led to a change), or the conventions a
+  caller hands it. Lint-able ones become
   linter rules, checked against the default branch; the rest go to `.claude/conventions.md`.
   Installs a hook that lints every file the agent edits. Opens one PR for a human to approve.
   Use when asked to "codify conventions", "turn review comments into lint rules", "make the
   reviewer's patterns permanent", or /codify-conventions.
 metadata:
   author: joaopetinga
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Codify conventions
@@ -21,8 +22,11 @@ reviewer knows is fixed after. Move every convention that can move.
 
 ## Inputs (all optional)
 
-`{ repo?, prs? }`. `repo`: path inside the repo, default cwd. `prs`: how many open or merged PRs to
-read comments from, default 50.
+`{ repo?, prs?, conventions? }`. `repo`: path inside the repo, default cwd. `prs`: how many open or
+merged PRs to read comments from, default 50. `conventions`: a list the caller already decided on, each
+`{ rule, sources }` (sources: comment links or `path:line`). Given `conventions`, skip "Collect
+candidates": each one is a candidate as given, with no recurrence threshold; mark it `lint` or `semantic`
+as below and go to the candidate table.
 
 ## 1. Collect candidates
 
@@ -32,8 +36,8 @@ Take every declared rule, domain term and pattern with `enforce: "lint"`. Skip `
 
 **From PR comments.** Run `scripts/human-review-comments.sh <owner/repo> <prs>`, with
 `GH_TOKEN=$(gh auth token --user <login>)` when the active gh account can't read the repo. Group the
-comments that ask for the same change, whatever the wording. A group with ≥2 comments is a
-candidate, even when both are on one PR. Drop a group the map or a lint config already covers. Mark each candidate
+comments that ask for the same change, whatever the wording. A group with ≥2 comments on ≥2
+PRs is a candidate. Drop a group the map or a lint config already covers. Mark each candidate
 `lint` or `semantic` with the **Enforcement** test in `~/.claude/agents/conventions-reviewer.md` (Phase 1);
 when unsure, `semantic`.
 
