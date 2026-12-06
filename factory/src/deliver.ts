@@ -49,7 +49,7 @@ export async function captureEvidence({ run, agents, start, stack }: { run: Run;
 }
 
 function runStep({ run, command, lines = 40, env }: { run: Run; command: string; lines?: number; env?: Record<string, string> }): { code: number; out: string } {
-  const r = sh({ cmd: command, cwd: run.worktree, timeoutMs: STEP_TIMEOUT_MS, env });
+  const r = sh({ cmd: command, cwd: run.worktree, timeoutMs: STEP_TIMEOUT_MS, env, shell: "bash" });
   line(`  ${r.code === 0 ? "✓" : "✗"} ${command.slice(0, 120)}`);
   return { code: r.timedOut ? 124 : r.code, out: tail({ text: r.timedOut ? `${r.out}\n(timed out after ${STEP_TIMEOUT_MS / 60_000} min)` : r.out, lines }) };
 }
