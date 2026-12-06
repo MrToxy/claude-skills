@@ -27,8 +27,10 @@ phase and its design note:
   you, the factory runs one more proof of its own and trusts only that.
 - Write only in the harness and the recipes folder; the implement stage builds the phase. Never change product code
   to make the harness work: a need the code can't meet without a change is a gap to report.
-- Before you return, every service, mock or fix you built has its recipe in the skill's `recipes/` (added or
-  updated, without this repo's names, ports or data): the next repo starts from it.
+- Every service, mock or fix you built gets its recipe in the skill's `recipes/` (added or updated, without this
+  repo's names, ports or data): the next repo starts from it. Only a piece no other repo could reuse goes without
+  one, with the reason. The factory fails the stage when a built need has neither.
 - Where the skill says to return a question to the caller, ask it with the ask tool. One-line findings: the note tool.
-- Return `harness` (the harness folder, absolute, or null) and `needs`: one per need, `covered`, `built`, or `gap`
-  when it is still missing after the attempt limit.
+- Return `harness` (the harness folder, absolute, or null); `needs`: one per need, `covered`, `built`, or `gap`
+  when it is still missing after the attempt limit; `recipes`: one per `built` need, its text as in `needs`, with
+  `recipes/<file>.md` you wrote or updated, or null and why nothing in it is reusable.

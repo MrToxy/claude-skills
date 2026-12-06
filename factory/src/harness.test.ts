@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { proveHarness } from "./harness.ts";
+import { proveHarness, unrecorded } from "./harness.ts";
 
 function harness(config: object): string {
   const dir = mkdtempSync(join(tmpdir(), "factory-harness-"));
@@ -37,5 +37,35 @@ describe("proveHarness", () => {
     writeFileSync(join(worktree, "phase-feature.ts"), "");
     const proof = await proveHarness({ dir: harness({ proof: ['test -f "$CODE_DIR/phase-feature.ts"'] }), id: "t", code: worktree });
     assert.equal(proof.code, 0, proof.red.join("\n"));
+  });
+});
+
+describe("unrecorded", () => {
+  const built = { need: "payments mock declines 4000000000000002", status: "built" as const, feature: "mocks/payments.mjs" };
+  const covered = { need: "service on the slot's ports", status: "covered" as const, feature: "start.sh" };
+
+  it("passes a built need whose recipe this stage wrote", () => {
+    const recipes = [{ need: built.need, recipe: "recipes/vendor-mock.md", why: "failure modes by test card" }];
+    assert.deepEqual(unrecorded({ needs: [built, covered], recipes, changed: ["recipes/vendor-mock.md"] }), []);
+  });
+
+  it("passes a built need with no recipe and a reason", () => {
+    const recipes = [{ need: built.need, recipe: null, why: "a seed only this repo's tenants use" }];
+    assert.deepEqual(unrecorded({ needs: [built], recipes, changed: [] }), []);
+  });
+
+  it("flags a built need with no entry, while covered needs need none", () => {
+    assert.match(unrecorded({ needs: [built, covered], recipes: [], changed: [] }).join(), /declines 4000000000000002: no recipe entry/);
+    assert.equal(unrecorded({ needs: [built, covered], recipes: [], changed: [] }).length, 1);
+  });
+
+  it("flags a named recipe the stage never wrote", () => {
+    const recipes = [{ need: built.need, recipe: "recipes/vendor-mock.md", why: "" }];
+    assert.match(unrecorded({ needs: [built], recipes, changed: [] })[0], /was not written by this stage/);
+  });
+
+  it("flags no recipe with no reason", () => {
+    const recipes = [{ need: built.need, recipe: null, why: " " }];
+    assert.match(unrecorded({ needs: [built], recipes, changed: [] })[0], /no recipe and no reason/);
   });
 });

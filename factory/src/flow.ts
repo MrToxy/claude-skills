@@ -10,7 +10,7 @@ import { interviewRules, loadRules } from "./rules.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
 import { buildDemo, captureEvidence, openPr, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
-import { prepareHarness, withHarness } from "./harness.ts";
+import { prepareHarness, unrecorded, withHarness } from "./harness.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound, verifyDone } from "./review.ts";
@@ -150,10 +150,12 @@ function localStack({ run, agents }: Ctx): Promise<LocalStack> {
   return stage({
     run, name: "local-stack", schema: LocalStack,
     fn: () => prepareHarness({ run, agents }),
-    checks: ({ harness, needs, proof }) => {
+    checks: ({ harness, needs, recipes, proof, changed }) => {
       const gaps = needs.filter((n) => n.status === "gap");
+      const missing = unrecorded({ needs, recipes, changed });
       return [
         { check: "no gap left", ok: gaps.length === 0, note: gaps.map((g) => `${g.need}: ${g.feature}`).join("; ") || `${needs.length} need(s)` },
+        { check: "every built need has its recipe or a reason", ok: missing.length === 0, note: missing.join("; ") || recipes.map((r) => r.recipe ?? `none (${r.why})`).join(", ") || "nothing built" },
         ...(harness
           ? [{ check: "harness READY", ok: proof?.code === 0, note: `${proof?.verdict}${proof?.red.length ? `; ${proof.red.join("; ")}` : ""}; report ${proof?.report}` }]
           : []),

@@ -26,6 +26,7 @@ export type Stack = { up: true; cwd: string; env: Record<string, string> } | { u
 const found = z.object({
   harness: z.string().nullable().describe("The harness folder, absolute; null when the phase needs nothing running"),
   needs: LocalStack.shape.needs,
+  recipes: LocalStack.shape.recipes,
 });
 
 // What the phase needs running, against the harness: the agent finds or builds what is missing and loops on the
@@ -60,11 +61,22 @@ export async function prepareHarness({ run, agents }: { run: Run; agents: Agents
     ...changedFiles({ before: before.harness, after: digests({ dir: home }) }).map((f) => join(VERIFY_PATH, f)),
     ...changedFiles({ before: before.recipes, after: digests({ dir: RECIPES }) }).map((f) => join("recipes", f)),
   ];
-  if (!data.harness) return { harness: null, needs: data.needs, proof: null, changed };
+  if (!data.harness) return { harness: null, needs: data.needs, recipes: data.recipes, proof: null, changed };
   const dir = resolve(run.worktree, data.harness);
   const proof = await proveHarness({ dir, id: `factory-${run.slug}-${stamp()}`, code: run.worktree });
   if (proof.code === 0) sendBack({ run, dir: home, changed });
-  return { harness: dir, needs: data.needs, proof, changed };
+  return { harness: dir, needs: data.needs, recipes: data.recipes, proof, changed };
+}
+
+// The built needs with no account of their recipe: none named, a named one this stage did not write, or no reason
+// given for having none.
+export function unrecorded({ needs, recipes, changed }: Pick<LocalStack, "needs" | "recipes" | "changed">): string[] {
+  return needs.filter((n) => n.status === "built").flatMap((n) => {
+    const entry = recipes.find((r) => r.need === n.need);
+    if (!entry) return [`${n.need}: no recipe entry`];
+    if (entry.recipe === null) return entry.why.trim() ? [] : [`${n.need}: no recipe and no reason`];
+    return changed.includes(entry.recipe) ? [] : [`${n.need}: ${entry.recipe} was not written by this stage`];
+  });
 }
 
 // One full run of the harness by the script itself, under an id no agent used, on the worktree's code (CODE_DIR).

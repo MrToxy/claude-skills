@@ -163,6 +163,11 @@ export const LocalStack = z.object({
     feature: z.string().describe("The FEATURES.md line that covers it, or what is missing"),
   })),
   proof: z.object({ code: z.number(), verdict: z.string(), report: z.string(), red: z.array(z.string()) }).nullable(),
+  recipes: z.array(z.object({
+    need: z.string().describe("A built need, its text as in needs"),
+    recipe: z.string().nullable().describe("The recipe you added or updated for it, as recipes/<file>.md; null when no other repo could reuse it"),
+    why: z.string().describe("What the recipe now holds; or, with no recipe, why nothing here is reusable"),
+  })).default([]),
   changed: z.array(z.string()).describe("Harness and recipe files this stage added or changed"),
 });
 export type LocalStack = z.infer<typeof LocalStack>;
