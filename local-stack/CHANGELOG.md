@@ -2,6 +2,21 @@
 
 Newest first. Each version: date, what changed, why.
 
+## 1.8.0 — 6 Dec 2026
+
+Why: the factory uses the same harness as a person or esign-implement, slots must not cost a full stack each,
+and what one repo learns about a service should not be relearned by the next (João, 6 Dec).
+- `scripts/slots.mjs`: dynamic leases for every harness. A slot is created on claim (lowest free number up to
+  `slots.max`, after a free memory and disk check) and destroyed on release; TTL with renew; leases in the
+  repo's git common dir. The harness only says what `create` and `destroy` mean, in `harness.json` `slots`.
+- Slots share servers (one Postgres with a database per slot cloned from a template, per-slot prefixes,
+  copy-on-write code and dependencies) and keep data, ports and processes private.
+- `prove.mjs` claims a slot when `harness.json` has `slots`, and gives it back. New `--up`: the stack up for a
+  caller (one JSON line with its env), held until stdin closes; the factory's evidence stage uses it.
+- Default home for a new harness: `.claude/skills/verify/`, a project skill usable with or without a factory.
+- `recipes/<service>.md`: read first by `build` and `gap`, updated when something new is learned.
+- Tests: `node --test local-stack/scripts/scripts.test.mjs`.
+
 ## 1.7.0 — 4 Dec 2026
 
 Why: two or three agents must build on the harness at once, isolated, capped by the machine (João, 4 Dec).

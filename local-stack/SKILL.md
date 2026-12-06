@@ -12,7 +12,7 @@ model: sonnet
 effort: medium
 metadata:
   author: joaopetinga
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # local-stack
@@ -32,9 +32,9 @@ the limit belong to a script, never to you:
 node <this skill's folder>/scripts/prove.mjs $H --run <id> [--env KEY=VALUE]...
 ```
 
-One call is one full run from `$H/harness.json` (below): acquire the exclusive copy, environment checks,
+One call is one full run from `$H/harness.json` (below): claim a slot, acquire, environment checks,
 proof checks with the stack down, start the stack and wait until ready, proof checks with the stack up,
-then always stop the stack and release. It prints one JSON line (verdict, report path, red steps) and
+then always stop the stack, release and give the slot back. It prints one JSON line (verdict, report path, red steps) and
 keeps every step's exit code and output in `$H/.local-stack/<id>.json`. Use one `<id>` per job (the
 plan's slug, or `gap-<need>`).
 
@@ -55,6 +55,11 @@ Never make a check green by weakening it, skipping it, or removing it from `harn
 
 ```jsonc
 {
+  "slots": {                                                                           // "Parallel use" below
+    "max": 2, "needs": { "memoryGB": 4, "diskGB": 10 }, "portStep": 100, "ttlMin": 180, "waitMin": 30,
+    "create": "<makes slot $SLOT from the shared servers; may print export K=V lines>",
+    "destroy": "<removes slot $SLOT's data>"
+  },
   "acquire": ["<prints export K=V lines, joined to the env of every later command>"],  // optional
   "cwd": "<prints the directory the rest runs in>",                                    // optional
   "env": ["<environment check: any failure is an environment failure>"],
@@ -65,36 +70,61 @@ Never make a check green by weakening it, skipping it, or removing it from `harn
 }
 ```
 
-Every command gets `HARNESS_DIR` and any `--env` value. `FEATURES.md`'s `Start`, `Isolation` and `Proof`
-lines describe the same commands for people; change both together.
+Every command gets `HARNESS_DIR` and any `--env` value, plus `SLOT`, `SLOT_LEASE`, `SLOT_PORT_OFFSET` and what
+`create` exported. `FEATURES.md`'s `Start`, `Isolation` and `Proof` lines describe the same commands for people;
+change both together.
+
+### The stack up for someone else
+
+`node <this skill's folder>/scripts/prove.mjs $H --up` brings the stack up the same way (slot, acquire, env
+checks, start, ready; no proof check, no attempt counted), prints one JSON line `{"up":true,"cwd":…,"env":{…}}`,
+and holds it until stdin closes or Ctrl-C, then stops it and gives the slot back. A person, a walk or the
+factory's evidence stage uses the stack this way; nothing else starts it by hand.
 
 ## Parallel use: slots and leases
 
-Two or three agents build and walk at once, each on its own copy of the stack. A harness without this is
-not ready: `check` reports it as the first gap and `build` builds it first.
-- **Slots:** a fixed count, 2 by default, 3 only when the machine holds three full stacks (each slot is one
-  whole stack). A slot owns its checkout, its ports (base + a per-slot offset), its containers and data,
-  its mocks and its browser sessions. Only read-only services may be shared, and the docs name them.
-- **Leases:** one script with `claim` (first free slot, or a named one; `--wait <minutes>`), `release`,
-  `status` and `renew`. A claim is atomic (a lock around it), prints the lease as `export K=V` lines, and
-  expires after a TTL unless renewed. An expired lease is taken over only when its stack is down. Every
-  script that starts, seeds or walks refuses to run without the lease.
-- **Slot-aware everywhere:** every script, mock and smoke check reads its slot from the lease env. A
-  hardcoded port, path or container name is an isolation bug: fix it as a red check.
-- **One source:** the harness is edited in one place; a slot's copy refreshes from it when leased.
-- **Proof on any slot:** `harness.json`'s `acquire` claims whichever slot is free, never a fixed one, and
-  brings that slot's copy up to date.
+Two or three agents build and walk at once, each on its own slot: one private copy of the running stack,
+created when claimed and destroyed when released. `scripts/slots.mjs` owns the leases for every harness:
+```
+node <this skill's folder>/scripts/slots.mjs $H claim --owner <who> [--note <why>] [--wait <min>]   # prints export lines
+node <this skill's folder>/scripts/slots.mjs $H renew | release | status
+```
+- **Dynamic, capped:** claim takes the lowest free number below `slots.max` (2 by default, 3 only when the
+  machine holds three), refuses when `slots.needs` memory or disk is not free, runs `create`, and prints
+  `SLOT`, `SLOT_LEASE`, `SLOT_PORT_OFFSET` (= `SLOT` × `portStep`). Release runs `destroy`. A lease expires
+  after `ttlMin` unless renewed (`--up` renews it); an expired one is destroyed and taken over. Leases live in
+  the repo's git common dir, so every worktree sees the same ones.
+- **Shared servers, private data:** one container engine and its images, one server per kind, each slot
+  its own part of it: a Postgres database cloned from a seeded template (`createdb app_s$SLOT -T app_template`),
+  an index or bucket prefix in OpenSearch or ministack, a queue name suffix. Code as git worktrees (shared
+  objects), dependencies as copy-on-write clones (`cp -c` on APFS, `cp --reflink=auto` on Linux). Per slot:
+  ports (base + `SLOT_PORT_OFFSET`), names, app processes, mocks, browser sessions. `create` makes these,
+  `destroy` removes them; servers are started by `env` or `acquire` when down, and never stopped by a slot.
+- **Slot-aware everywhere:** every script, mock and smoke check reads `SLOT` and `SLOT_PORT_OFFSET` from the
+  env. A hardcoded port, database, prefix or container name is an isolation bug: fix it as a red check.
+- **One source:** the harness is edited in one place; slots are made from it, never edited.
+
+A harness without `slots` (or a lease script of its own) is not ready: `check` reports it as the first gap
+and `build` builds it first. A harness with its own lease script (e-sign's `slots.sh`) stays valid; move it to `slots` when it next needs
+a change there.
 
 ## Find the harness
 
 In order, the first that answers:
 1. `HARNESS=<dir>` in the arguments.
 2. A line `Local harness: <dir>` in the project's `CLAUDE.md` or `AGENTS.md`.
-3. A `FEATURES.md` in a `local-stack/`, `harness/` or `dev/` folder of the current repo.
-4. None: a harness exists without a list → `inventory`; no harness at all → `build`. Return to the caller asking where it
+3. `.claude/skills/verify/` in the current repo: the default home (below).
+4. A `FEATURES.md` in a `local-stack/`, `harness/` or `dev/` folder of the current repo.
+5. None: a harness exists without a list → `inventory`; no harness at all → `build`. Return to the caller asking where it
    lives (or should live) if no folder settles it.
 
 `$H` below is that folder.
+
+A new harness goes in `.claude/skills/verify/`, a project skill every session in the repo can load, with or
+without a factory: `SKILL.md` (frontmatter `name: verify`, a description saying it starts, seeds and checks the
+app locally; body: how to bring the stack up with `prove.mjs --up`, how to reach the app, log in and walk it,
+then "read FEATURES.md"), `FEATURES.md`, `harness.json`, and the mocks, seeds and scripts. Until the repo
+commits it, it is git-excluded (`.claude/skills/verify/` in `.git/info/exclude`).
 
 ## The feature list: `$H/FEATURES.md`
 
@@ -140,7 +170,8 @@ the harness's other docs only at the section a line names. Follow its `Rules` li
 
 ## gap "<need>"
 
-1. Prefer extending an existing feature over a new file. One-off scripts are copied from, never extended.
+1. Prefer extending an existing feature over a new file; read the matching recipe first. One-off scripts are
+   copied from, never extended.
 2. Build it in `$H`:
    - A mock follows the vendor's documentation, never a live call. It refuses what the real service
      would refuse, and has control routes for the failure modes the criteria need.
@@ -153,6 +184,15 @@ the harness's other docs only at the section a line names. Follow its `Rules` li
    mark the gap covered.
 
 A gap is never left as "not proven" evidence: it is closed, or reported to the caller as a blocker.
+
+## Recipes: what one repo learned, for the next
+
+`<this skill's folder>/recipes/<service>.md`, one per service or pattern (`postgres.md`, `ministack.md`,
+`opensearch.md`, `vendor-mock.md`): what it stands in for, how to run it shared with a part per slot, its
+`env`/`create`/`destroy` commands, its readiness and smoke checks, gotchas met. `build` and `gap` read the
+matching recipe before anything else and start from it. Learning something a recipe lacks (a new service, a
+fix to a step, a gotcha) updates or adds the recipe in the same change, repo-specific parts left out: names,
+ports and data belong in the repo's harness.
 
 ## Sources, cheapest first
 
@@ -171,7 +211,7 @@ A gap is never left as "not proven" evidence: it is closed, or reported to the c
 ## build
 
 For a project with no harness, or a plan that needs a new part of one:
-1. Read the sources in order. Write the needs list: each outside service → a mock (or the vendor's
+1. Read the matching recipes, then the sources in order. Write the needs list: each outside service → a mock (or the vendor's
    official emulator) and the seam it routes through; each data store and queue → a container or an
    emulator; seed data; the flows the walks drive → walk tools.
 2. Write the contract lines and `harness.json`; return any the sources do not settle to the caller as questions (location, whether it is

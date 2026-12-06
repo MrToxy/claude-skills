@@ -1,20 +1,38 @@
 #!/usr/bin/env node
-// One full harness run, with a hard limit on fix attempts.
+// One full harness run, with a hard limit on fix attempts; or, with --up, the stack up for a caller.
 //   node prove.mjs <harness dir> --run <id> [--env KEY=VALUE]... [--max-attempts N]
-// Reads <harness dir>/harness.json; every command gets HARNESS_DIR in its env. Steps, in order: acquire (each command's `export K=V` / `K=V` lines
-// join the env), cwd, env checks, proof checks with the stack down, start + ready, proof checks with the
-// stack up, then always stop and release. Writes <harness dir>/.local-stack/<id>.json (attempts + report).
+//   node prove.mjs <harness dir> --up [--run <id>] [--env KEY=VALUE]...
+// Reads <harness dir>/harness.json; every command gets HARNESS_DIR in its env. Steps, in order: a slot (slots.mjs
+// claim, when harness.json has `slots`), acquire (each command's `export K=V` / `K=V` lines join the env), cwd, env
+// checks, proof checks with the stack down, start + ready, proof checks with the stack up, then always stop, release
+// and give the slot back. Writes <harness dir>/.local-stack/<id>.json (attempts + report).
 // Exit: 0 READY · 1 red, attempts left · 3 attempt limit reached, NOT READY · 4 environment failure ·
 // 2 usage or harness.json error. Run 1 is the baseline; runs 2..N+1 are fix attempts 1..N. An environment
 // failure counts as no attempt.
+// --up runs no proof check and counts no attempt: slot, acquire, cwd, env checks, start + ready, then one JSON line
+// {"up":true,"cwd":…,"env":{…}} (env = what the slot and acquire exported), and it holds the stack until stdin closes,
+// SIGTERM or SIGINT; then it stops, releases and exits 0. Not up: {"up":false,"red":[…]}, exit 4 for an environment
+// failure, 1 when the stack did not come up. The stack dying while held: exit 1.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const TAIL = 4000;
+const SLOTS = join(dirname(fileURLToPath(import.meta.url)), 'slots.mjs');
 
 const args = parseArgs(process.argv.slice(2));
 const harness = JSON.parse(readFileSync(join(args.dir, 'harness.json'), 'utf8'));
+const owner = `prove:${args.run ?? `up-${process.pid}`}`;
+const env = { ...process.env, HARNESS_DIR: args.dir, ...args.env };
+const exported = {};
+const steps = [];
+let cwd = args.dir;
+let stack = null;
+let slot = false;
+
+if (args.up) await holdUp();
+
 const maxAttempts = args.maxAttempts ?? harness.maxAttempts ?? 3;
 const stateDir = join(args.dir, '.local-stack');
 const statePath = join(stateDir, `${args.run}.json`);
@@ -26,10 +44,6 @@ if (counted() > maxAttempts) {
   finish({ code: 3, message: `attempt limit reached (${maxAttempts} fix attempts): NOT READY` });
 }
 
-const env = { ...process.env, HARNESS_DIR: args.dir, ...args.env };
-const steps = [];
-let cwd = args.dir;
-let stack = null;
 const verdict = await fullRun();
 state.runs.push({ at: new Date().toISOString(), verdict, steps });
 save();
@@ -42,18 +56,8 @@ finish({ code: 1, message: `red (${label}); ${maxAttempts - fixAttempt} fix atte
 
 async function fullRun() {
   try {
-    for (const cmd of list(harness.acquire)) {
-      const step = run({ kind: 'acquire', cmd });
-      if (step.code !== 0) return 'ENVIRONMENT';
-      Object.assign(env, exportsOf(step.stdout));
-    }
-    if (harness.cwd) {
-      const step = run({ kind: 'cwd', cmd: harness.cwd });
-      const dir = step.stdout.trim();
-      if (step.code !== 0 || !dir) return 'ENVIRONMENT';
-      cwd = resolve(args.dir, dir);
-    }
-    for (const cmd of list(harness.env)) if (run({ kind: 'env', cmd }).code !== 0) return 'ENVIRONMENT';
+    const prepared = prepare();
+    if (prepared !== 'OK') return prepared;
     let green = proofs('down');
     if (harness.start) {
       stack = startStack();
@@ -62,9 +66,85 @@ async function fullRun() {
     }
     return green ? 'READY' : 'RED';
   } finally {
-    await stopStack();
-    for (const cmd of list(harness.release)) run({ kind: 'release', cmd });
+    await tearDown();
   }
+}
+
+async function holdUp() {
+  let code = 0;
+  try {
+    if (prepare() !== 'OK') code = 4;
+    else if (harness.start) {
+      stack = startStack();
+      if (!(await waitReady())) code = 1;
+    }
+    if (code === 0) {
+      console.log(JSON.stringify({ up: true, cwd, env: exported }));
+      code = await hold();
+    } else console.log(JSON.stringify({ up: false, red: redSteps(steps) }));
+  } finally {
+    await tearDown();
+  }
+  process.exit(code);
+}
+
+// Until stdin closes or a SIGTERM/SIGINT; the slot's lease renewed meanwhile. 1 when the stack exits by itself.
+function hold() {
+  return new Promise((done) => {
+    const every = ((harness.slots?.ttlMin ?? 180) * 60_000) / 3;
+    const renew = slot ? setInterval(() => run({ kind: 'renew', cmd: `node ${q(SLOTS)} ${q(args.dir)} renew` }), every) : null;
+    let ended = false;
+    const end = (code) => {
+      if (ended) return;
+      ended = true;
+      clearInterval(renew);
+      done(code);
+    };
+    process.stdin.on('end', () => end(0));
+    process.stdin.resume();
+    process.on('SIGTERM', () => end(0));
+    process.on('SIGINT', () => end(0));
+    stack?.child.on('exit', (c) => {
+      if (!ended) console.error(`the stack exited (${c}) while held:\n${stack.out.stderr || stack.out.stdout}`);
+      end(1);
+    });
+  });
+}
+
+// The slot, acquire, cwd and env checks: everything before the stack starts. Any failure is the environment's.
+function prepare() {
+  if (harness.slots) {
+    const wait = harness.slots.waitMin ?? 30;
+    const step = run({ kind: 'slot', cmd: `node ${q(SLOTS)} ${q(args.dir)} claim --owner ${q(owner)} --wait ${wait}`, timeoutS: wait * 60 + 600 });
+    if (step.code !== 0) return 'ENVIRONMENT';
+    slot = true;
+    addExports(step.stdout);
+  }
+  for (const cmd of list(harness.acquire)) {
+    const step = run({ kind: 'acquire', cmd });
+    if (step.code !== 0) return 'ENVIRONMENT';
+    addExports(step.stdout);
+  }
+  if (harness.cwd) {
+    const step = run({ kind: 'cwd', cmd: harness.cwd });
+    const dir = step.stdout.trim();
+    if (step.code !== 0 || !dir) return 'ENVIRONMENT';
+    cwd = resolve(args.dir, dir);
+  }
+  for (const cmd of list(harness.env)) if (run({ kind: 'env', cmd }).code !== 0) return 'ENVIRONMENT';
+  return 'OK';
+}
+
+async function tearDown() {
+  await stopStack();
+  for (const cmd of list(harness.release)) run({ kind: 'release', cmd });
+  if (slot) run({ kind: 'release', cmd: `node ${q(SLOTS)} ${q(args.dir)} release` });
+}
+
+function addExports(text) {
+  const vars = exportsOf(text);
+  Object.assign(env, vars);
+  Object.assign(exported, vars);
 }
 
 // Every proof check runs even after a red one, so one run reports them all.
@@ -142,6 +222,14 @@ function exportsOf(text) {
   return vars;
 }
 
+function redSteps(all) {
+  return all.filter((s) => s.code !== 0 && s.kind !== 'release' && s.kind !== 'renew' && !(s.kind === 'start' && s.stopped));
+}
+
+function q(text) {
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
 function list(value) {
   if (value == null) return [];
   return Array.isArray(value) ? value : [value];
@@ -154,8 +242,8 @@ function save() {
 
 function finish({ code, message }) {
   const last = state.runs.at(-1);
-  const red = (last?.steps ?? []).filter((s) => s.code !== 0 && s.kind !== 'release' && !(s.kind === 'start' && s.stopped));
-  console.log(JSON.stringify({ verdict: message, report: statePath, red: red.map(({ kind, cmd, code }) => ({ kind, cmd, code })) }));
+  const red = redSteps(last?.steps ?? []).map(({ kind, cmd, code }) => ({ kind, cmd, code }));
+  console.log(JSON.stringify({ verdict: message, report: statePath, red }));
   process.exit(code);
 }
 
@@ -168,15 +256,16 @@ function parseArgs(argv) {
       const [k, ...v] = argv[++i].split('=');
       out.env[k] = v.join('=');
     } else if (a === '--max-attempts') out.maxAttempts = Number(argv[++i]);
+    else if (a === '--up') out.up = true;
     else if (!out.dir) out.dir = resolve(a);
     else usage(`unexpected argument ${a}`);
   }
-  if (!out.dir || !out.run) usage('harness dir and --run <id> are required');
-  if (!/^[\w.-]+$/.test(out.run)) usage('--run <id>: letters, digits, dot, dash, underscore');
+  if (!out.dir || (!out.run && !out.up)) usage('harness dir and --run <id> (or --up) are required');
+  if (out.run && !/^[\w.-]+$/.test(out.run)) usage('--run <id>: letters, digits, dot, dash, underscore');
   return out;
 }
 
 function usage(message) {
-  console.error(`${message}\nusage: node prove.mjs <harness dir> --run <id> [--env KEY=VALUE]... [--max-attempts N]`);
+  console.error(`${message}\nusage: node prove.mjs <harness dir> --run <id> [--env KEY=VALUE]... [--max-attempts N] | --up [--run <id>] [--env KEY=VALUE]...`);
   process.exit(2);
 }
