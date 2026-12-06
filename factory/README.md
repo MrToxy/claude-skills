@@ -258,7 +258,15 @@ Built autonomously; each is João's to confirm or reverse.
   Unmet through the fix round (toy, 2026-11-07): verify-done 1 flagged Done → fix → gates → evidence 2 → verify-done 2
   clean. The Done it flagged was "one commit"; the fix agent squashed the factory's commits with `git reset --soft`.
   Done now excludes how work is committed. The UI-without-screenshot question: `src/flow.test.ts` only, since
-  preflight picked a screenshot criterion on its own in the live run. Not yet: a run with a harness.
+  preflight picked a screenshot criterion on its own in the live run.
+
+- Local harness (2026-12-06): toy checkout repo with an untracked verify skill whose payments mock lacked the failure
+  mode each phase needed (`--yes --no-pr`, VM). Twice the `local-stack` stage built the missing mock mode (402
+  decline, then 429 rate limit), proved READY, and the files landed in the Mac's verify skill. Evidence held the stack
+  on slot 0 and every walkthrough ran in its env against the new mock. A resume skipped the stage with the harness
+  intact. The guard stopped a run whose implement agent edited the harness with `sed`. A rerun with nothing missing:
+  every need covered, nothing unmet. Not yet: a recipe written (the agent wrote none in two runs), NOT READY live
+  (unit-tested only), a repo with containers.
 
 ## Eval results (2026-10-27, default `agents.yml`)
 
