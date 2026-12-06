@@ -265,8 +265,9 @@ Built autonomously; each is João's to confirm or reverse.
   decline, then 429 rate limit), proved READY, and the files landed in the Mac's verify skill. Evidence held the stack
   on slot 0 and every walkthrough ran in its env against the new mock. A resume skipped the stage with the harness
   intact. The guard stopped a run whose implement agent edited the harness with `sed`. A rerun with nothing missing:
-  every need covered, nothing unmet. Not yet: a recipe written (the agent wrote none in two runs), NOT READY live
-  (unit-tested only), a repo with containers.
+  every need covered, nothing unmet. Once the stage made each built need name its recipe or a reason, the next
+  run wrote `local-stack/recipes/vendor-mock.md` and sent it back. Not yet: NOT READY live (unit-tested only), a repo
+  with containers.
 
 ## Eval results (2026-10-27, default `agents.yml`)
 
