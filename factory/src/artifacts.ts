@@ -79,6 +79,9 @@ export type ReviewRules = z.infer<typeof ReviewRules>;
 // Where they live in a repo, from its root: the rules, and the prose for reviewers that imports them.
 export const RULES_PATH = ".claude/review-rules.yml";
 export const REVIEW_PATH = "REVIEW.md";
+// The repo's local harness: a project skill (SKILL.md, FEATURES.md, harness.json, mocks, seeds) that starts, seeds
+// and checks the app, usable with or without the factory. Only the local-stack agent edits it (src/guard.ts).
+export const VERIFY_PATH = ".claude/skills/verify";
 
 export const Classification = z.object({
   risk: z.enum(["HIGH", "LOW"]),
@@ -149,6 +152,20 @@ export const Evidence = z.object({
   items: z.array(walked.extend({ steps: z.array(step.extend(ran)).default([]), tests: z.array(namedTest.extend(ran)).default([]) })),
 });
 export type Evidence = z.infer<typeof Evidence>;
+
+// local-stack.json: the harness the phase runs on, what the phase needs from it, and the script's proof run.
+// harness null: the phase needs nothing running (every criterion is proven by a test).
+export const LocalStack = z.object({
+  harness: z.string().nullable(),
+  needs: z.array(z.object({
+    need: z.string(),
+    status: z.enum(["covered", "built", "gap"]).describe("covered: a FEATURES.md line had it; built: you added it; gap: still missing"),
+    feature: z.string().describe("The FEATURES.md line that covers it, or what is missing"),
+  })),
+  proof: z.object({ code: z.number(), verdict: z.string(), report: z.string(), red: z.array(z.string()) }).nullable(),
+  changed: z.array(z.string()).describe("Harness and recipe files this stage added or changed"),
+});
+export type LocalStack = z.infer<typeof LocalStack>;
 
 // demo.json
 export const Demo = z.object({ command: z.string(), howToTest: z.array(z.string()), starts: z.boolean(), output: z.string() });

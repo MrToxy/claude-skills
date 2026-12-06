@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:
 import { join, matchesGlob } from "node:path";
 import type { Agents, Stage } from "./agents.ts";
 import {
-  Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, PlanUpdate, Pr, Preflight, Review, ReviewRules, Simplified,
+  Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, LocalStack, PlanUpdate, Pr, Preflight, Review, ReviewRules, Simplified,
   type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult, type ReviewRules as ReviewRulesRun,
 } from "./artifacts.ts";
 import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
@@ -10,7 +10,7 @@ import { interviewRules, loadRules } from "./rules.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
 import { buildDemo, captureEvidence, openPr, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
-import { withHarness } from "./harness.ts";
+import { prepareHarness, withHarness } from "./harness.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound, verifyDone } from "./review.ts";
@@ -33,6 +33,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "review-rules", agents: ["review-rules"], artifact: "review-rules.json" },
   { stage: "conventions", agents: ["conventions-build"], artifact: "conventions.json" },
   { stage: "preflight", agents: ["preflight"], artifact: "preflight.json" },
+  { stage: "local-stack", agents: ["local-stack"], artifact: "local-stack.json" },
   { stage: "implement", agents: ["implement"], artifact: "implement.json" },
   { stage: "gates.implement", agents: ["fix-gate"], artifact: "gates.implement.json" },
   { stage: "simplify", agents: ["simplify-net", "simplify"], artifact: "simplify.json" },
@@ -53,6 +54,7 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   const { rules } = await reviewRules(c);
   await conventions(c);
   await preparePhase(c);
+  await localStack(c);
   const { start, replan } = await implement({ ...c, commands });
   if (replan) return stopForReplan({ run: c.run, replan });
   await gates({ ...c, commands, after: "implement" });
@@ -137,6 +139,24 @@ function preparePhase({ run, agents }: Ctx): Promise<Preflight> {
       return [
         { check: "every question recorded", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` },
         { check: "every criterion without a screenshot or video has a test", ok: untested.length === 0, note: untested.join("; ") || `${design.acceptance.length} criteria` },
+      ];
+    },
+  });
+}
+
+// What the phase needs running, checked against the repo's harness and built where missing, then proven by the
+// script: NOT READY stops the run before any code is written. → local-stack.json
+function localStack({ run, agents }: Ctx): Promise<LocalStack> {
+  return stage({
+    run, name: "local-stack", schema: LocalStack,
+    fn: () => prepareHarness({ run, agents }),
+    checks: ({ harness, needs, proof }) => {
+      const gaps = needs.filter((n) => n.status === "gap");
+      return [
+        { check: "no gap left", ok: gaps.length === 0, note: gaps.map((g) => `${g.need}: ${g.feature}`).join("; ") || `${needs.length} need(s)` },
+        ...(harness
+          ? [{ check: "harness READY", ok: proof?.code === 0, note: `${proof?.verdict}${proof?.red.length ? `; ${proof.red.join("; ")}` : ""}; report ${proof?.report}` }]
+          : []),
       ];
     },
   });
@@ -281,7 +301,7 @@ async function check({ run, agents, start, round }: Ctx & { start: string; round
     run, name: "evidence", round, schema: Evidence,
     fn: async () => {
       await askUnprovenUi({ run, start });
-      return withHarness({ run, fn: (up) => captureEvidence({ run, agents, start, up }) });
+      return withHarness({ run, fn: (stack) => captureEvidence({ run, agents, start, stack }) });
     },
     checks: ({ items }) => {
       const held = items.filter((e) => e.steps.length && e.steps.every((s) => s.code === 0));

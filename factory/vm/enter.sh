@@ -39,14 +39,17 @@ fi
 if [[ -n "$BASE" ]] && ! as_node git -C "$work" rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   as_node git -C "$work" branch -q "$BASE" "origin/$BASE"
 fi
-# The harness and the plan stores live in the host checkout's git-excluded .factory/: the harness is copied, the plan
-# stores are the host's own (decisions carry across runs). The review rules and REVIEW.md, untracked in the host
-# checkout, are copied; a tracked one is already in the clone.
-mkdir -p "$work/.factory" "$work/.claude"
-[[ -d /host/repo/.factory/harness ]] && rsync -a --delete /host/repo/.factory/harness/ "$work/.factory/harness/"
+# The plan stores live in the host checkout's git-excluded .factory/ and are the host's own (decisions carry across
+# runs). The review rules, REVIEW.md and the harness (the verify skill), untracked in the host checkout, are copied
+# once; a tracked one is already in the clone, and on resume the VM's copy (what the run built on) is kept.
+mkdir -p "$work/.factory" "$work/.claude/skills"
 for f in .claude/review-rules.yml REVIEW.md; do
   [[ -f "/host/repo/$f" && ! -e "$work/$f" ]] && cp "/host/repo/$f" "$work/$f"
 done
+if [[ -d /host/repo/.claude/skills/verify && ! -e "$work/.claude/skills/verify" ]]; then
+  rsync -a --exclude '.*' --exclude node_modules /host/repo/.claude/skills/verify/ "$work/.claude/skills/verify/"
+  grep -qx '/.claude/skills/verify' "$work/.git/info/exclude" || echo '/.claude/skills/verify' >>"$work/.git/info/exclude"
+fi
 ln -sfn /host/plans "$work/.factory/plans"
 chown -R node:node "$work/.factory" "$work/.claude"
 

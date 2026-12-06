@@ -359,7 +359,7 @@ export const questionSchema = z.object(questionShape);
 // decisions_all. fix: decide, decisions, decisions_all, and conflict when it is given somewhere to put them.
 // preflight: ask, propose_design, decisions, decisions_all; `preflight` gets the questions asked and the approved design.
 export function runTools({ run, by, conflicts, preflight, rules }: {
-  run: Run; by: "implement" | "fix" | "preflight" | "review-rules"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design }; rules?: { approved?: { rules: Rules; review: string } };
+  run: Run; by: "implement" | "fix" | "preflight" | "review-rules" | "local-stack"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design }; rules?: { approved?: { rules: Rules; review: string } };
 }) {
   const ask = tool(
     "ask",
@@ -443,7 +443,7 @@ export function runTools({ run, by, conflicts, preflight, rules }: {
     async ({ supersedes, ...choice }) => {
       const refused = supersedes && refuseSupersede({ run, id: supersedes });
       if (refused) return text(refused);
-      return text(record({ run, decision: { ...choice, ...(supersedes ? { supersedes } : {}), checked: [], default: choice.answer, blocking: false, by: by === "review-rules" ? "agent" : by } })); // review-rules has no decide tool
+      return text(record({ run, decision: { ...choice, ...(supersedes ? { supersedes } : {}), checked: [], default: choice.answer, blocking: false, by: by === "review-rules" || by === "local-stack" ? "agent" : by } })); // neither has a decide tool
     },
   );
   const decisions = tool(
@@ -467,6 +467,7 @@ export function runTools({ run, by, conflicts, preflight, rules }: {
     fix: [decide, decisions, decisionsAll, ...(conflicts ? [conflict] : [])],
     preflight: [ask, proposeDesign, decisions, decisionsAll],
     "review-rules": [ask, note, proposeRules],
+    "local-stack": [ask, note],
   }[by];
   return { factory: createSdkMcpServer({ name: "factory", version: "1.0.0", tools }) };
 }

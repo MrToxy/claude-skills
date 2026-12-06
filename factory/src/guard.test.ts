@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -20,9 +20,21 @@ function repo(): { main: string; worktree: string } {
   return { main, worktree };
 }
 
+// The same, with an untracked harness in the main checkout that the worktree links to (harness.ts linkHarness).
+function repoWithHarness(): { main: string; worktree: string; harness: string } {
+  const { main, worktree } = repo();
+  const harness = join(main, ".claude", "skills", "verify");
+  mkdirSync(join(harness, "mocks"), { recursive: true });
+  writeFileSync(join(harness, "harness.json"), "{}\n");
+  writeFileSync(join(harness, "mocks", "pay.ts"), "export const declines = true;\n");
+  mkdirSync(join(worktree, ".claude", "skills"), { recursive: true });
+  symlinkSync(harness, join(worktree, ".claude", "skills", "verify"));
+  return { main, worktree, harness };
+}
+
 // What writeGuard decides for an agent in `cwd` writing `file`: the deny reason, or null when allowed.
-async function denied({ cwd, file }: { cwd: string; file: string }): Promise<string | null> {
-  const hook = writeGuard({ cwd }).hooks[0] as HookCallback;
+async function denied({ cwd, file, editsHarness }: { cwd: string; file: string; editsHarness?: boolean }): Promise<string | null> {
+  const hook = writeGuard({ cwd, editsHarness }).hooks[0] as HookCallback;
   const out = (await hook({ tool_name: "Write", tool_input: { file_path: file } } as never, undefined, { signal: new AbortController().signal })) as {
     hookSpecificOutput?: { permissionDecisionReason?: string };
   };
@@ -38,6 +50,16 @@ describe("writeGuard", () => {
   it("denies creating REVIEW.md in the agent's own checkout", async () => {
     const { worktree } = repo();
     assert.match((await denied({ cwd: worktree, file: "REVIEW.md" })) ?? "", /a person edits it/);
+  });
+
+  it("denies an agent editing a mock of the harness its worktree links to", async () => {
+    const { worktree } = repoWithHarness();
+    assert.match((await denied({ cwd: worktree, file: ".claude/skills/verify/mocks/pay.ts" })) ?? "", /only the local-stack stage builds it/);
+  });
+
+  it("lets the local-stack agent build the harness", async () => {
+    const { worktree } = repoWithHarness();
+    assert.equal(await denied({ cwd: worktree, file: ".claude/skills/verify/mocks/pay.ts", editsHarness: true }), null);
   });
 
   it("lets an agent write the code it is working on", async () => {
@@ -66,5 +88,29 @@ describe("checkWrites", () => {
     const before = snapshot({ cwd: worktree });
     writeFileSync(join(worktree, "app.ts"), "export {};\n");
     checkWrites({ cwd: worktree, before, label: "fix" });
+  });
+
+  it("stops the run when an agent weakened a harness mock through Bash", () => {
+    const { worktree, harness } = repoWithHarness();
+    const before = snapshot({ cwd: worktree });
+    writeFileSync(join(harness, "mocks", "pay.ts"), "export const declines = false;\n");
+    assert.throws(() => checkWrites({ cwd: worktree, before, label: "fix" }), /changed the repo's checks.*pay\.ts/);
+  });
+
+  it("ignores what the running stack writes into the harness: new files and its own state", () => {
+    const { worktree, harness } = repoWithHarness();
+    mkdirSync(join(harness, ".local-stack"));
+    writeFileSync(join(harness, ".local-stack", "leases.json"), "[]\n");
+    const before = snapshot({ cwd: worktree });
+    writeFileSync(join(harness, "stack.log"), "up\n");
+    writeFileSync(join(harness, ".local-stack", "leases.json"), "[{}]\n");
+    checkWrites({ cwd: worktree, before, label: "evidence" });
+  });
+
+  it("lets the local-stack agent change the harness", () => {
+    const { worktree, harness } = repoWithHarness();
+    const before = snapshot({ cwd: worktree, editsHarness: true });
+    writeFileSync(join(harness, "mocks", "pay.ts"), "export const declines = 'sometimes';\n");
+    checkWrites({ cwd: worktree, before, label: "local-stack", editsHarness: true });
   });
 });

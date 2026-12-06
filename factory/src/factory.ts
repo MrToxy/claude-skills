@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { loadAgents, resumeSessions, stopAgents } from "./agents.ts";
 import { buildPhase, progress, type Outcome } from "./flow.ts";
 import { idle, line, waited } from "./ledger.ts";
+import { linkHarness } from "./harness.ts";
 import { extractPhase } from "./phase.ts";
 import { git, head } from "./shell.ts";
 import { createRun, openRun, readJsonl, watchSteering, writeJson, type Run } from "./state.ts";
@@ -70,6 +71,7 @@ async function startRun({ values, positionals, budget }: {
   const worktree = join(dirname(repo), `${basename(repo)}.worktrees`, slug);
   git({ args: ["worktree", "add", "-b", branch, worktree, values.base], cwd: repo });
   ignoreFactoryDir(worktree);
+  linkHarness({ repo, worktree });
   // In the VM the run's state lives on the host from its first write (the outbox's runs/<slug>/), for the Mac's page.
   if (process.env.FACTORY_STATE) {
     mkdirSync(join(process.env.FACTORY_STATE, slug), { recursive: true });

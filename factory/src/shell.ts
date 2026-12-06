@@ -6,8 +6,8 @@ import { busy } from "./ledger.ts";
 export type Run = { code: number; out: string; timedOut?: boolean };
 
 // A shell command whose exit code is the verdict (gates, setup, demo checks).
-export function sh({ cmd, cwd, timeoutMs }: { cmd: string; cwd: string; timeoutMs?: number }): Run {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs });
+export function sh({ cmd, cwd, timeoutMs, env }: { cmd: string; cwd: string; timeoutMs?: number; env?: Record<string, string> }): Run {
+  const r = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs, env: env && { ...process.env, ...env } });
   return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`, timedOut: r.status === null && r.signal !== null };
 }
 

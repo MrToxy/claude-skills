@@ -6,34 +6,36 @@ import { runAgent, type Agents } from "./agents.ts";
 import { Walkthrough, type Classification, type Demo, type Evidence, type Review } from "./artifacts.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
-import { browserSession, harnessText } from "./harness.ts";
-import { gh, git, sh, tail, type Run as Ran } from "./shell.ts";
+import { browserSession, harnessText, type Stack } from "./harness.ts";
+import { gh, git, sh, tail } from "./shell.ts";
 import { approve, decisionsText, designText, readDesign, readPhase, record, type Run } from "./state.ts";
 
 const STEP_TIMEOUT_MS = 5 * 60_000;
 
 // The proof the design note asks for, from the final code. The agent uses the change as its consumer would and
 // writes that down as commands; the script clears what the agent captured and runs the commands itself, so a step
-// held only when its command exited 0 here, and every file under .factory/evidence/ comes from that run.
-export async function captureEvidence({ run, agents, start, up }: { run: Run; agents: Agents; start: string; up?: Ran }): Promise<Evidence> {
+// held only when its command exited 0 here, and every file under .factory/evidence/ comes from that run. With the
+// stack up, every step runs with its slot's env.
+export async function captureEvidence({ run, agents, start, stack }: { run: Run; agents: Agents; start: string; stack?: Stack }): Promise<Evidence> {
   const browser = browserSession(run);
   const { data } = await runAgent({
     role: agents.evidence,
     label: "evidence",
     cwd: run.worktree,
     schema: Walkthrough,
-    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, up }), browser },
+    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, stack }), browser },
   });
   const dir = join(run.dir, "evidence");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+  const env = stack?.up ? stack.env : undefined;
   // Each criterion's walkthrough starts where the agent's exploration left the browser; its first step opens a URL.
   return {
     items: data.items.map((item) => {
       let red = false;
       const steps = item.steps.map((s) => {
         if (red) return { ...s, code: -1, out: "not run: an earlier step failed" };
-        const r = runStep({ run, command: s.command });
+        const r = runStep({ run, command: s.command, env });
         // Exit 0 without its capture: the command wrote it elsewhere (agent-browser resolves a relative path from its daemon's directory).
         const lost = r.code === 0 && s.capture !== null && !existsSync(join(run.worktree, s.capture));
         const result = lost ? { code: 1, out: `${r.out}\nexited 0 but ${s.capture} does not exist` } : r;
@@ -41,13 +43,13 @@ export async function captureEvidence({ run, agents, start, up }: { run: Run; ag
         return { ...s, ...result };
       });
       // A test's output is kept longer: verify-done looks for the test's name in it.
-      return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command, lines: 400 }) })) };
+      return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command, lines: 400, env }) })) };
     }),
   };
 }
 
-function runStep({ run, command, lines = 40 }: { run: Run; command: string; lines?: number }): { code: number; out: string } {
-  const r = sh({ cmd: command, cwd: run.worktree, timeoutMs: STEP_TIMEOUT_MS });
+function runStep({ run, command, lines = 40, env }: { run: Run; command: string; lines?: number; env?: Record<string, string> }): { code: number; out: string } {
+  const r = sh({ cmd: command, cwd: run.worktree, timeoutMs: STEP_TIMEOUT_MS, env });
   line(`  ${r.code === 0 ? "✓" : "✗"} ${command.slice(0, 120)}`);
   return { code: r.timedOut ? 124 : r.code, out: tail({ text: r.timedOut ? `${r.out}\n(timed out after ${STEP_TIMEOUT_MS / 60_000} min)` : r.out, lines }) };
 }

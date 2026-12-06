@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { startBastion } from "./bastion.ts";
-import { REVIEW_PATH, RULES_PATH } from "./artifacts.ts";
+import { REVIEW_PATH, RULES_PATH, VERIFY_PATH } from "./artifacts.ts";
 import { moveLegacyRules } from "./rules.ts";
 import { exec, git, sh } from "./shell.ts";
 import { RUNS, UI_PORT } from "./state.ts";
@@ -19,7 +19,7 @@ const HERE = dirname(dirname(new URL(import.meta.url).pathname));
 const IMAGE_DIR = join(HERE, "vm");
 // Skills beside the factory whose SKILL.md is an agent's prompt (agents.ts skillBody); enter.sh copies each next to
 // /opt/factory, so the same relative path finds it.
-const SKILLS = ["review-rules"];
+const SKILLS = ["review-rules", "local-stack"];
 
 // Keychain items the launcher reads; the value goes to microsandbox, never into the VM.
 const SECRETS = [{ env: "CLAUDE_CODE_OAUTH_TOKEN", item: "factory-claude", hosts: "api.anthropic.com" }];
@@ -239,6 +239,14 @@ function deliver({ name, repo, outbox, code }: { name: string; repo: string; out
     copyFileSync(sent, join(repo, path));
     gitExclude({ dir: repo, pattern: `/${path}` });
   }
+  // The harness and recipes the local-stack stage built and proved (src/harness.ts sendBack): the harness into the
+  // repo's git-excluded verify skill, the recipes into the local-stack skill beside the factory.
+  if (existsSync(join(outbox, "verify"))) {
+    cpSync(join(outbox, "verify"), join(repo, VERIFY_PATH), { recursive: true });
+    gitExclude({ dir: repo, pattern: `/${VERIFY_PATH}` });
+    console.log(`harness: copied to ${join(repo, VERIFY_PATH)}`);
+  }
+  if (existsSync(join(outbox, "recipes"))) cpSync(join(outbox, "recipes"), join(dirname(HERE), "local-stack", "recipes"), { recursive: true });
   const results = existsSync(join(outbox, "runs"))
     ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug, "result.json")).filter(existsSync)
     : [];

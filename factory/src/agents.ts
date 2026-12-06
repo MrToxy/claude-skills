@@ -14,7 +14,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
 export type Stage =
   | "extract" | "preflight" | "bootstrap" | "review-rules" | "implement" | "fix-gate" | "fix" | "simplify" | "classify"
-  | "simplify-net" | "review" | "prove" | "confirm" | "tiebreak" | "conventions" | "conventions-build" | "verify" | "look" | "evidence" | "demo" | "pr" | "plan";
+  | "simplify-net" | "review" | "prove" | "confirm" | "tiebreak" | "conventions" | "conventions-build" | "verify" | "look" | "evidence" | "demo" | "pr" | "plan" | "local-stack";
 // One agent: agents/<name>.md, its frontmatter plus its body as the prompt.
 export type Role = {
   name: string;
@@ -37,6 +37,7 @@ export type AgentCall<T> = {
   mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
   hooks?: Options["hooks"]; // SDK callbacks run even with disableAllHooks
   resume?: string; // a Claude session to continue, e.g. the last attempt at the same red gate
+  editsHarness?: boolean; // the local-stack stage: may write the repo's harness (src/guard.ts PROTECTED_DIRS)
 };
 export type AgentResult<T> = { text: string; data: T; sessionId: string | null };
 // Tokens across every model the call used; cost is the SDK's API-price estimate, null for Codex (no price reported).
@@ -59,7 +60,7 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
   if (stopped) throw new Error(stopped);
   const spec = call.spec ?? call.role.models[0];
   const prompt = render({ role: call.role, vars: call.vars ?? {} });
-  const before = snapshot({ cwd: call.cwd });
+  const before = snapshot({ cwd: call.cwd, editsHarness: call.editsHarness });
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const t0 = Date.now();
   const summary = { type: "agent", id, label: call.label, agent: call.role.name, model: spec.model, effort: spec.effort, ...scope };
@@ -73,7 +74,7 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
           ...call, spec, prompt, traceId: id,
           hooks: {
             ...call.hooks,
-            PreToolUse: [writeGuard({ cwd: call.cwd }), ...(call.hooks?.PreToolUse ?? [])],
+            PreToolUse: [writeGuard({ cwd: call.cwd, editsHarness: call.editsHarness }), ...(call.hooks?.PreToolUse ?? [])],
             PostToolUse: [lintHook({ cwd: call.cwd }), ...(call.hooks?.PostToolUse ?? [])],
           },
         });
@@ -83,7 +84,7 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
   }
   event({ ...summary, status: "done", ms: Date.now() - t0, usage: result.usage });
   trace(id, { type: "end", text: result.text, usage: result.usage });
-  checkWrites({ cwd: call.cwd, before, label: call.label });
+  checkWrites({ cwd: call.cwd, before, label: call.label, editsHarness: call.editsHarness });
   if (!call.schema) return { ...result, data: undefined as T };
   // An agent definition can answer in prose around the JSON instead of through structured output.
   const parsed = call.schema.safeParse(result.data ?? lastJson(result.text));

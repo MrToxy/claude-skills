@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { HookCallbackMatcher, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
-import { REVIEW_PATH, RULES_PATH } from "./artifacts.ts";
+import { REVIEW_PATH, RULES_PATH, VERIFY_PATH } from "./artifacts.ts";
 
 // .factory/ is the script's: the stage results a resumed run trusts, the decisions, the run's settings. Agents read
 // it and write it only through the factory tools; demo/ and evidence/ are the demo and evidence agents' workspaces.
@@ -13,12 +13,18 @@ const WORKSPACES = ["demo/", "evidence/"];
 // The repo's checks, set by a person and read by the factory, from the repo root: no agent edits them, in its own
 // checkout or in the main checkout every worktree shares (where they live while untracked).
 const PROTECTED = [RULES_PATH, REVIEW_PATH];
+// The repo's local harness: what evidence runs on. Only the local-stack stage (editsHarness) builds it; a weakened mock
+// in any other agent's hands would let evidence pass falsely. Files the running stack writes for itself (dot-named,
+// node_modules) are not compared, nor are new files: only what was there is held to how it was.
+const PROTECTED_DIRS = [VERIFY_PATH];
 const UNCHECKED = [...WORKSPACES, "events.jsonl", "log.jsonl", "resume.log", "pending/", "answers/", "steer/", "trace/", "clock.json", "review-rules-interview/"];
 
 // Claude agents: Edit, Write and NotebookEdit under .factory/ are denied before they run, the run's own and any
-// other, such as the plan's decisions store in the main checkout; so are the PROTECTED files.
-export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
+// other, such as the plan's decisions store in the main checkout; so are the PROTECTED files and, unless the agent
+// builds the harness, the PROTECTED_DIRS.
+export function writeGuard({ cwd, editsHarness = false }: { cwd: string; editsHarness?: boolean }): HookCallbackMatcher {
   const guarded = protectedFiles({ cwd });
+  const dirs = editsHarness ? [] : protectedDirs({ cwd });
   return {
     matcher: "Write|Edit|MultiEdit|NotebookEdit",
     hooks: [
@@ -30,6 +36,7 @@ export function writeGuard({ cwd }: { cwd: string }): HookCallbackMatcher {
         const file = resolve(cwd, path);
         const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
         if (guarded.has(real(file))) return deny(`${basename(file)} is one of the repo's checks (${PROTECTED.join(", ")}): a person edits it, never an agent. Read it.`);
+        if (dirs.some((dir) => real(file).startsWith(`${dir}${sep}`))) return deny(`${VERIFY_PATH} is the repo's local harness: only the local-stack stage builds it. Read it and use it.`);
         const inside = runPath({ cwd, file });
         if (inside === null ? !file.split(sep).includes(".factory") : WORKSPACES.some((w) => inside.startsWith(w))) return {};
         return deny(".factory/ is the factory's run state. Read it; record decisions with the factory tools.");
@@ -67,7 +74,7 @@ export function owned({ file }: { file: string }): void {
   written.set(file, digest({ file }));
 }
 
-export function snapshot({ cwd }: { cwd: string }): Map<string, string> {
+export function snapshot({ cwd, editsHarness = false }: { cwd: string; editsHarness?: boolean }): Map<string, string> {
   const files = new Map<string, string>();
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
@@ -80,13 +87,27 @@ export function snapshot({ cwd }: { cwd: string }): Map<string, string> {
   };
   if (existsSync(join(cwd, ".factory"))) walk(join(cwd, ".factory"));
   for (const file of protectedFiles({ cwd })) if (existsSync(file)) files.set(file, digest({ file }));
+  if (!editsHarness) for (const dir of protectedDirs({ cwd })) for (const file of harnessFiles({ dir })) files.set(file, digest({ file }));
   return files;
 }
 
-export function checkWrites({ cwd, before, label }: { cwd: string; before: Map<string, string>; label: string }): void {
-  const after = snapshot({ cwd });
+// A harness's own files, without what its running stack writes for itself.
+export function harnessFiles({ dir }: { dir: string }): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((name) => !name.startsWith(".") && name !== "node_modules").flatMap((name) => {
+    const file = join(dir, name);
+    return statSync(file).isDirectory() ? harnessFiles({ dir: file }) : [file];
+  });
+}
+
+export function checkWrites({ cwd, before, label, editsHarness = false }: { cwd: string; before: Map<string, string>; label: string; editsHarness?: boolean }): void {
+  const after = snapshot({ cwd, editsHarness });
+  const dirs = protectedDirs({ cwd });
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
-    (file) => before.get(file) !== after.get(file) && (!after.has(file) || written.get(file) !== after.get(file)),
+    (file) =>
+      before.get(file) !== after.get(file) &&
+      (!after.has(file) || written.get(file) !== after.get(file)) &&
+      (before.has(file) || !dirs.some((dir) => file.startsWith(`${dir}${sep}`))),
   );
   const checks = changed.filter((file) => runPath({ cwd, file }) === null);
   if (checks.length) throw new Error(`${label} changed the repo's checks, which only a person edits: ${checks.join(", ")}`);
@@ -97,10 +118,18 @@ export function checkWrites({ cwd, before, label }: { cwd: string; before: Map<s
 // The PROTECTED files an agent working in `cwd` could reach, as real paths: in its checkout and in the repo's main
 // checkout. Outside a git repo, only under cwd.
 function protectedFiles({ cwd }: { cwd: string }): Set<string> {
+  return new Set(roots({ cwd }).flatMap((root) => PROTECTED.map((path) => join(root, path))));
+}
+
+// The PROTECTED_DIRS the same way, as real paths: a worktree's harness is a link to the main checkout's.
+function protectedDirs({ cwd }: { cwd: string }): string[] {
+  return [...new Set(roots({ cwd }).flatMap((root) => PROTECTED_DIRS.map((path) => real(join(root, path)))))];
+}
+
+function roots({ cwd }: { cwd: string }): string[] {
   const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, encoding: "utf8" });
   const [top, common] = r.status === 0 ? r.stdout.trim().split("\n") : [cwd, ""];
-  const roots = new Set([real(top), ...(basename(common) === ".git" ? [real(dirname(common))] : [])]);
-  return new Set([...roots].flatMap((root) => PROTECTED.map((path) => join(root, path))));
+  return [...new Set([real(top), ...(basename(common) === ".git" ? [real(dirname(common))] : [])])];
 }
 
 // The path with symlinks resolved (/tmp is /private/tmp on macOS), for a file that may not exist yet.

@@ -246,6 +246,9 @@ Preflight answers what the repo answers, and asks you only the rest, so these sa
 - `docs/prds/`: goals, non-goals, acceptance criteria.
 - `README.md` per package: how to run it. The demo stage uses this to build its one command.
 - `CLAUDE.md`: commands, gotchas, "never touch X".
+- `.claude/skills/verify/`: the local harness (mocks, seed data, how to start and walk the app), on the
+  `local-stack` skill's contract. None yet → the first phase that needs the app running builds it; or build it
+  ahead with `/local-stack build` from the repo. It stays untracked until you commit it.
 
 ## 5. Access
 

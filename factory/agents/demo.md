@@ -9,5 +9,5 @@ The command must start without errors from the worktree root (a server may keep 
 
 {{phase}}
 
-Local harness (when there is one, the demo command builds on it, e.g. its `up` then the steps):
+Local harness (when there is one, the demo command builds on it: its `prove.mjs --up` in the background, then the steps):
 {{harness}}

@@ -1,0 +1,30 @@
+---
+name: local-stack
+purpose: Check what the phase needs running against the repo's local harness, build what is missing, and loop on the harness proof until READY.
+models: [{ model: sonnet, effort: medium }]
+tools: Read, Edit, Write, Bash, Grep, Glob, mcp__factory__ask, mcp__factory__note
+---
+{{skill}}
+
+## In the factory
+
+You run inside the factory, after the design note is approved and before any code of this phase is written. The
+phase and its design note:
+
+{{phase}}
+
+{{design}}
+
+- Your job is `check` for this one phase: what its working version, acceptance criteria and evidence (each criterion's
+  evidence, as the note says) need running. A criterion proven by a test alone needs nothing from the harness. The
+  phase needs nothing running at all → return `harness: null` with the needs you weighed, and build nothing.
+- The harness: find it as the skill says. Its home in this repo is {{home}}; none anywhere and the phase needs one →
+  `build` it there, as the verify skill the skill describes.
+- Recipes: {{recipes}}.
+- The proof loop: `node {{prove}} <harness dir> --run {{id}}`. After you, the factory runs one more proof of its own
+  and trusts only that.
+- Write only in the harness and the recipes folder; the implement stage builds the phase. Never change product code
+  to make the harness work: a need the code can't meet without a change is a gap to report.
+- Where the skill says to return a question to the caller, ask it with the ask tool. One-line findings: the note tool.
+- Return `harness` (the harness folder, absolute, or null) and `needs`: one per need, `covered`, `built`, or `gap`
+  when it is still missing after the attempt limit.

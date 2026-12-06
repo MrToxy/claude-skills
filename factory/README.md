@@ -35,7 +35,7 @@ gates, the repo's harness, Docker and Chromium all run inside it, as the `node` 
   only `factory/<slug>`, fast-forward only, before each call. Tests: `just test`.
 - **Reads** (read-only): the repo (cloned inside), the factory, `~/.claude/{CLAUDE.md,agents,skills}` and
   `~/.codex/config.toml` copied per run (never settings.json, credentials or transcripts), the repo's
-  `.factory/harness/`. **Writes**: the plan file's directory, the repo's `.factory/plans/`, and the run's outbox
+  `.claude/skills/verify/` (the harness, untracked: copied once; tracked: in the clone). **Writes**: the plan file's directory, the repo's `.factory/plans/`, and the run's outbox
   `<repo>/.factory/vms/<vm>/` (factory branches, fetched into the repo when the run exits; `runs/<slug>/` = the
   worktree's `.factory/`).
 - **Network**: public internet; not the Mac's services or the LAN.
@@ -129,6 +129,7 @@ commands          commands.json            justfile exists, each required recipe
 review-rules      review-rules.json        `.claude/review-rules.yml` read once, from base if committed there, else the main checkout (unreadable or misshapen → fails); absent → the review-rules agent (the `review-rules` skill) reads the repo, asks you (even on --yes), propose_rules (rules + REVIEW.md) until you approve; both saved git-excluded in the main checkout (a VM run sends them back through its outbox)
 conventions       conventions.json         rules frozen in .factory/conventions/ with base's violations; rebuilt when inputs changed (SETUP.md § 2)
 preflight         preflight.json           every answered + asked question is recorded, every criterion has a test (screenshot/video ones may go without); asks blocking questions as it reads (ask tool), then a design note (approach, non-goals, criteria with tests + evidence, done) through propose_design until you approve; the note's criteria replace phase.json's
+local-stack       local-stack.json         no need left as a gap; the script's own `prove.mjs` run exits 0 (READY) when a harness is needed; the local-stack agent (the `local-stack` skill) finds or builds the repo's harness (`.claude/skills/verify/`) for what the phase needs running, adds recipes, loops on the skill's proof; changes outside the harness stop the run
 implement         implement.json           code changed, test files changed (replan: has a reason); ask / propose_acceptance / replan / decide tools
 gates.implement   gates.implement.json     format?, typecheck, lint (+ the factory's rules), build?, test — fix-gate agent until green (exit code decides); the same check still red resumes the last attempt's session
 simplify          simplify.json            no test file deleted; simplify-net plans changes + names or writes (`pin` files) the tests pinning each, green on the code as is; simplify edits only planned files, never tests; edits outside the plan undone; net lines added or a pin red → all undone; pins removed
@@ -226,7 +227,7 @@ Built autonomously; each is João's to confirm or reverse.
 - **Round cap reached** → the last round's findings are still fixed and gated, but that fix is not reviewed. Proofs still red after it → PR opens as draft with them listed on top.
 - **Demo**: files only under `.factory/demo/` (untracked); "starts" = exit 0 or still running after 45 s.
 - **PR body**: `/visual-pr` writes the description; the script prepends the attention block (HIGH review map, unmet criteria from verify-done, unresolved findings, evidence per criterion, demo command) and appends the decisions log.
-- **Local harness**: `<main checkout>/.factory/harness/` (git-excluded, so never committed, and the same for every worktree): `harness.sh up|down`, run from a worktree root, and `harness.md` on how to use what it starts. When present, the script runs `up` before evidence and `down` after (also on failure); preflight, evidence and demo get `harness.md`, evidence also what `up` printed or that it failed. Absent → agents start the app the README/justfile way.
+- **Local harness**: the repo's `.claude/skills/verify/`, a project skill on the `local-stack` skill's contract (`FEATURES.md`, `harness.json`), usable by hand too. Untracked (git-excluded) in the main checkout, each worktree links to it; tracked → read from the branch. The `local-stack` stage (after preflight) checks what the phase needs against it, builds the gaps, and the script runs `prove.mjs` once more itself: not READY → `failed` before any code, with the red steps and what they printed. Only that stage's agent may edit the harness (`src/guard.ts` PROTECTED_DIRS). Evidence holds the stack up with `prove.mjs --up` (one slot, its env passed to every step). In a VM, what the stage built goes out through the outbox once READY and lands in the main checkout's verify skill and the skill's `recipes/`, without a prompt.
 - **Sandbox**: none inside the run's VM (see [VM](#vm)); the VM is the boundary. The evidence browser session (`factory-<run>`) is still opened by the script before evidence; a Bash call with the sandbox off is still marked `⚠ sandbox off`, which in the VM means nothing.
 - **No operator MCP servers**: Claude agents get only the factory's own (`strictMcpConfig`, claude.ai connectors off). The operator's plugins and connectors put ~65k tokens of tool definitions into every turn (measured: 77k → 12k base context); no agent uses them. User settings, CLAUDE.md and skills still load.
 - **Context cap**: Claude agents compact at 150k tokens (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CONTEXT_WINDOW` in `src/agents.ts`) instead of near the model's 1M window; every turn resends the context, so a long session paid for its size on each call. review and fix get the design note (approach, files, non-goals) so they start from it instead of exploring.
@@ -248,7 +249,7 @@ Built autonomously; each is João's to confirm or reverse.
   `-R` refused, `git push origin HEAD:main` landed only in the outbox, a second `factory/*` ref locked every call.
   Codex in the VM on the subscription: classify, review and verify-done ran through `chatgpt-swap` (toy repo).
   Not yet: the progress page's Resume
-  button (it resumes inside the VM), a repo's `.factory/harness` in the VM (bisondesk's still reads core's
+  button (it resumes inside the VM), a repo's harness in the VM (bisondesk's still reads core's
   `.env.dev`, which never enters the VM), a plan file as input, questions answered through `msb exec --tty`
   (every run used `--yes`; stdin was only proven piped).
 
