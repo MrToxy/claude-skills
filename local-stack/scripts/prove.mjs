@@ -2,7 +2,7 @@
 // One full harness run, with a hard limit on fix attempts; or, with --up, the stack up for a caller.
 //   node prove.mjs <harness dir> --run <id> [--env KEY=VALUE]... [--max-attempts N]
 //   node prove.mjs <harness dir> --up [--run <id>] [--env KEY=VALUE]...
-// Reads <harness dir>/harness.json; every command gets HARNESS_DIR in its env. Steps, in order: a slot (slots.mjs
+// Reads <harness dir>/harness.json; every command gets HARNESS_DIR and CODE_DIR in its env. Steps, in order: a slot (slots.mjs
 // claim, when harness.json has `slots`), acquire (each command's `export K=V` / `K=V` lines join the env), cwd, env
 // checks, proof checks with the stack down, start + ready, proof checks with the stack up, then always stop, release
 // and give the slot back. Writes <harness dir>/.local-stack/<id>.json (attempts + report).
@@ -10,11 +10,11 @@
 // 2 usage or harness.json error. Run 1 is the baseline; runs 2..N+1 are fix attempts 1..N. An environment
 // failure counts as no attempt.
 // --up runs no proof check and counts no attempt: slot, acquire, cwd, env checks, start + ready, then one JSON line
-// {"up":true,"cwd":…,"env":{…}} (env = what the slot and acquire exported), and it holds the stack until stdin closes,
-// SIGTERM or SIGINT; then it stops, releases and exits 0. Not up: {"up":false,"red":[…]}, exit 4 for an environment
+// {"up":true,"cwd":…,"env":{…}} (env = what the slot and acquire exported), and it holds the stack until a stdin pipe
+// closes, SIGTERM or SIGINT; then it stops, releases and exits 0. Not up: {"up":false,"red":[…]}, exit 4 for an environment
 // failure, 1 when the stack did not come up. The stack dying while held: exit 1.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, fstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,7 +24,9 @@ const SLOTS = join(dirname(fileURLToPath(import.meta.url)), 'slots.mjs');
 const args = parseArgs(process.argv.slice(2));
 const harness = JSON.parse(readFileSync(join(args.dir, 'harness.json'), 'utf8'));
 const owner = `prove:${args.run ?? `up-${process.pid}`}`;
-const env = { ...process.env, HARNESS_DIR: args.dir, ...args.env };
+// CODE_DIR: the checkout whose code the stack runs. A caller building on a worktree (the factory) passes it with
+// --env; by default it is the repo the harness lives in.
+const env = { ...process.env, HARNESS_DIR: args.dir, CODE_DIR: repoRoot(), ...args.env };
 const exported = {};
 const steps = [];
 let cwd = args.dir;
@@ -100,8 +102,13 @@ function hold() {
       clearInterval(renew);
       done(code);
     };
-    process.stdin.on('end', () => end(0));
-    process.stdin.resume();
+    // A pipe's close (a FIFO, or the socket Node gives a spawned child) is the caller letting go. Any other stdin (a
+    // terminal, /dev/null) holds until a signal.
+    const stdin = fstatSync(0);
+    if (stdin.isFIFO() || stdin.isSocket()) {
+      process.stdin.on('end', () => end(0));
+      process.stdin.resume();
+    }
     process.on('SIGTERM', () => end(0));
     process.on('SIGINT', () => end(0));
     stack?.child.on('exit', (c) => {
@@ -109,6 +116,11 @@ function hold() {
       end(1);
     });
   });
+}
+
+function repoRoot() {
+  const r = spawnSync('git', ['-C', args.dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : args.dir;
 }
 
 // The slot, acquire, cwd and env checks: everything before the stack starts. Any failure is the environment's.

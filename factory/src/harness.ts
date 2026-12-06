@@ -47,28 +47,30 @@ export async function prepareHarness({ run, agents }: { run: Run; agents: Agents
       phase: phaseText(readPhase(run)),
       design: designText(readDesign(run)),
       home,
-      recipes: RECIPES,
-      prove: PROVE,
-      id: `factory-${run.slug}`,
+      skilldir: LOCAL_STACK,
+      worktree: run.worktree,
+      id: `factory-${run.slug}-agent-${stamp()}`,
     },
   });
   const outside = git({ args: ["status", "--porcelain", "--", ".", `:!${VERIFY_PATH}`], cwd: run.worktree });
   if (outside) throw new Error(`the local-stack agent changed files outside the harness: ${outside.split("\n").slice(0, 5).join(", ")}`);
+  // A harness built here from nothing is untracked: kept out of the phase's commits like the main checkout's.
+  if (existsSync(home) && !tracked({ run })) gitExclude({ dir: run.worktree, pattern: `/${VERIFY_PATH}` });
   const changed = [
     ...changedFiles({ before: before.harness, after: digests({ dir: home }) }).map((f) => join(VERIFY_PATH, f)),
     ...changedFiles({ before: before.recipes, after: digests({ dir: RECIPES }) }).map((f) => join("recipes", f)),
   ];
   if (!data.harness) return { harness: null, needs: data.needs, proof: null, changed };
   const dir = resolve(run.worktree, data.harness);
-  const proof = await proveHarness({ dir, id: `factory-${run.slug}-${stamp()}` });
+  const proof = await proveHarness({ dir, id: `factory-${run.slug}-${stamp()}`, code: run.worktree });
   if (proof.code === 0) sendBack({ run, dir: home, changed });
   return { harness: dir, needs: data.needs, proof, changed };
 }
 
-// One full run of the harness by the script itself, under an id no agent used.
-export async function proveHarness({ dir, id }: { dir: string; id: string }): Promise<NonNullable<LocalStack["proof"]>> {
+// One full run of the harness by the script itself, under an id no agent used, on the worktree's code (CODE_DIR).
+export async function proveHarness({ dir, id, code }: { dir: string; id: string; code: string }): Promise<NonNullable<LocalStack["proof"]>> {
   line("  … harness proof");
-  const r = await live({ file: "node", args: [PROVE, dir, "--run", id], cwd: dir, detail: "harness proof" });
+  const r = await live({ file: "node", args: [PROVE, dir, "--run", id, "--env", `CODE_DIR=${code}`], cwd: dir, detail: "harness proof" });
   const last = r.out.trim().split("\n").reverse().find((l) => l.startsWith("{"));
   const said = last ? (JSON.parse(last) as { verdict: string; report: string }) : { verdict: `prove.mjs exited ${r.code}: ${tail({ text: r.out, lines: 10 })}`, report: "" };
   line(`  ${r.code === 0 ? "✓" : "✗"} harness proof: ${said.verdict}`);
@@ -90,16 +92,18 @@ function redSteps({ report }: { report: string }): string[] {
 // the skill's own: already in place.
 function sendBack({ run, dir, changed }: { run: Run; dir: string; changed: string[] }): void {
   if (!changed.length) return;
-  if (git({ args: ["ls-files", "--", VERIFY_PATH], cwd: run.worktree })) {
-    commitAll({ cwd: run.worktree, message: `chore(verify): local harness for ${readPhase(run).title}` });
-    return;
-  }
+  const harness = tracked({ run });
+  if (harness) commitAll({ cwd: run.worktree, message: `chore(verify): local harness for ${readPhase(run).title}` });
   if (!process.env.FACTORY_STATE) return;
   const outbox = dirname(process.env.FACTORY_STATE);
   const own = (src: string) => !basename(src).startsWith(".") && basename(src) !== "node_modules";
-  if (existsSync(dir)) cpSync(dir, join(outbox, "verify"), { recursive: true, dereference: true, filter: (src) => src === dir || own(src) });
+  if (!harness && existsSync(dir)) cpSync(dir, join(outbox, "verify"), { recursive: true, dereference: true, filter: (src) => src === dir || own(src) });
   if (existsSync(RECIPES)) cpSync(RECIPES, join(outbox, "recipes"), { recursive: true });
   line(`  harness: ${changed.length} file(s) sent back to the Mac: ${changed.slice(0, 5).join(", ")}`);
+}
+
+function tracked({ run }: { run: Run }): boolean {
+  return Boolean(git({ args: ["ls-files", "--", VERIFY_PATH], cwd: run.worktree }));
 }
 
 // An untracked harness lives once, in the main checkout; a new worktree links to it, so runs and people share one.
@@ -132,7 +136,7 @@ export function harnessText({ run, stack }: { run: Run; stack?: Stack }): string
   if (!dir) return "No local harness: this phase needs nothing running. Start the app the way the repo's README or justfile does if you need it.";
   const read = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim() : `(no ${name})`);
   const state = !stack
-    ? `Bring the stack up only with \`node ${PROVE} ${dir} --up\`: it prints one JSON line (cwd, env) and holds the stack until its stdin closes.`
+    ? `Bring the stack up only with \`node ${PROVE} ${dir} --up --env CODE_DIR=${run.worktree}\`: it prints one JSON line (cwd, env) and holds the stack until its stdin closes.`
     : stack.up
       ? `The script brought the stack up for you and stops it after you: use it, never start, stop or reload it. It runs from ${stack.cwd}; this env is the slot's, and every command you write is run with it:\n${Object.entries(stack.env).map(([k, v]) => `${k}=${v}`).join("\n")}`
       : `The stack failed to come up: evidence that needs the running app can't be captured; save this output as that evidence and say so.\n${JSON.stringify(stack.red, null, 2).slice(0, 4000)}`;
@@ -149,7 +153,7 @@ export async function withHarness<T>({ run, fn }: { run: Run; fn: (stack?: Stack
     const dir = harnessDir(run);
     if (!dir) return await fn();
     line("  … harness up");
-    const held = await holdStack({ dir, owner: `factory-${run.slug.slice(-20)}` });
+    const held = await holdStack({ dir, owner: `factory-${run.slug.slice(-20)}`, code: run.worktree });
     line(`  ${held.stack.up ? "✓" : "✗"} harness up${held.stack.up ? ` (${Object.entries(held.stack.env).map(([k, v]) => `${k}=${v}`).join(" ").slice(0, 120)})` : ""}`);
     try {
       return await fn(held.stack);
@@ -164,9 +168,9 @@ export async function withHarness<T>({ run, fn }: { run: Run; fn: (stack?: Stack
 
 // prove.mjs --up: settles once it printed its line (or exited first); release closes its stdin, and it stops the
 // stack and gives the slot back.
-function holdStack({ dir, owner }: { dir: string; owner: string }): Promise<{ stack: Stack; release: () => Promise<void> }> {
+function holdStack({ dir, owner, code }: { dir: string; owner: string; code: string }): Promise<{ stack: Stack; release: () => Promise<void> }> {
   return new Promise((settle) => {
-    const child = spawn("node", [PROVE, dir, "--up", "--run", owner], { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("node", [PROVE, dir, "--up", "--run", owner, "--env", `CODE_DIR=${code}`], { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
     const exited = new Promise<void>((done) => child.on("exit", () => done()));
     const release = async () => {
       child.stdin.end();

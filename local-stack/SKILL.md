@@ -70,7 +70,8 @@ Never make a check green by weakening it, skipping it, or removing it from `harn
 }
 ```
 
-Every command gets `HARNESS_DIR` and any `--env` value, plus `SLOT`, `SLOT_LEASE`, `SLOT_PORT_OFFSET` and what
+Every command gets `HARNESS_DIR`, `CODE_DIR` (the checkout whose code the stack runs: the harness's repo by
+default; a caller building on a worktree passes `--env CODE_DIR=<worktree>`) and any `--env` value, plus `SLOT`, `SLOT_LEASE`, `SLOT_PORT_OFFSET` and what
 `create` exported. `FEATURES.md`'s `Start`, `Isolation` and `Proof` lines describe the same commands for people;
 change both together.
 
@@ -101,7 +102,7 @@ node <this skill's folder>/scripts/slots.mjs $H renew | release | status
   ports (base + `SLOT_PORT_OFFSET`), names, app processes, mocks, browser sessions. `create` makes these,
   `destroy` removes them; servers are started by `env` or `acquire` when down, and never stopped by a slot.
 - **Slot-aware everywhere:** every script, mock and smoke check reads `SLOT` and `SLOT_PORT_OFFSET` from the
-  env. A hardcoded port, database, prefix or container name is an isolation bug: fix it as a red check.
+  env, and finds the app's code at `CODE_DIR`. A hardcoded port, database, prefix or container name is an isolation bug: fix it as a red check.
 - **One source:** the harness is edited in one place; slots are made from it, never edited.
 
 A harness without `slots` (or a lease script of its own) is not ready: `check` reports it as the first gap

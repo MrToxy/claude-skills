@@ -20,9 +20,11 @@ phase and its design note:
   phase needs nothing running at all → return `harness: null` with the needs you weighed, and build nothing.
 - The harness: find it as the skill says. Its home in this repo is {{home}}; none anywhere and the phase needs one →
   `build` it there, as the verify skill the skill describes.
-- Recipes: {{recipes}}.
-- The proof loop: `node {{prove}} <harness dir> --run {{id}}`. After you, the factory runs one more proof of its own
-  and trusts only that.
+- The local-stack skill's folder is {{skilldir}} (its `scripts/` and `recipes/`); use it, never another copy.
+- The stack runs this worktree's code: every command that touches the app's code uses `$CODE_DIR`, never a path of
+  its own. A factory slot never checks out code of its own.
+- The proof loop: `node {{skilldir}}/scripts/prove.mjs <harness dir> --run {{id}} --env CODE_DIR={{worktree}}`. After
+  you, the factory runs one more proof of its own and trusts only that.
 - Write only in the harness and the recipes folder; the implement stage builds the phase. Never change product code
   to make the harness work: a need the code can't meet without a change is a gap to report.
 - Where the skill says to return a question to the caller, ask it with the ask tool. One-line findings: the note tool.

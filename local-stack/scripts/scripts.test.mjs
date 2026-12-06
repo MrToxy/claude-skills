@@ -1,7 +1,7 @@
 // node --test local-stack/scripts/  — slots.mjs and prove.mjs on throwaway harnesses (outside git, so leases sit in
 // <harness>/.local-stack/).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -130,8 +130,24 @@ test('prove with every slot leased is an environment failure', () => {
   assert.match(proved.out, /"kind":"slot"/);
 });
 
-function up({ dir }) {
-  const child = spawn('node', [join(HERE, 'prove.mjs'), dir, '--up'], { stdio: ['pipe', 'pipe', 'pipe'] });
+test('commands see CODE_DIR: the repo the harness lives in, or the checkout the caller names', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'local-stack-repo-'));
+  spawnSync('git', ['init', '-q', repo]);
+  const dir = join(repo, '.claude', 'skills', 'verify');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'harness.json'), JSON.stringify({ proof: ['test -f "$CODE_DIR/feature.ts"'] }));
+  const worktree = mkdtempSync(join(tmpdir(), 'local-stack-wt-'));
+  writeFileSync(join(worktree, 'feature.ts'), '');
+
+  const onRepo = prove({ dir, args: ['--run', 'repo'] });
+  const onWorktree = prove({ dir, args: ['--run', 'wt', '--env', `CODE_DIR=${worktree}`] });
+
+  assert.equal(onRepo.code, 1);
+  assert.equal(onWorktree.code, 0, onWorktree.out);
+});
+
+function up({ dir, stdin = 'pipe' }) {
+  const child = spawn('node', [join(HERE, 'prove.mjs'), dir, '--up'], { stdio: [stdin, 'pipe', 'pipe'] });
   const out = { text: '' };
   child.stdout.on('data', (d) => (out.text += d));
   const exited = new Promise((r) => child.on('exit', (code) => r(code)));
@@ -167,6 +183,23 @@ test('--up holds the stack until stdin closes, then stops it and releases the sl
   assert.deepEqual(line, { up: true, cwd: dir, env: { SLOT: '0', SLOT_LEASE: line.env.SLOT_LEASE, SLOT_PORT_OFFSET: '0', DB: 'app_slot0' } });
   assert.equal(heldLeases, 1);
   assert.equal(runningWhileHeld, true);
+  assert.equal(code, 0);
+  assert.equal(alive(pid), false);
+  assert.deepEqual(leases(dir), []);
+});
+
+test('--up with no stdin pipe holds the stack until a signal', async () => {
+  const dir = harnessWith(STACK);
+  const { child, exited, firstLine } = up({ dir, stdin: openSync('/dev/null', 'r') });
+
+  await firstLine;
+  await new Promise((r) => setTimeout(r, 500));
+  const pid = Number(readFileSync(join(dir, 'stack.pid'), 'utf8'));
+  const runningAfterEof = alive(pid);
+  child.kill('SIGTERM');
+  const code = await exited;
+
+  assert.equal(runningAfterEof, true);
   assert.equal(code, 0);
   assert.equal(alive(pid), false);
   assert.deepEqual(leases(dir), []);

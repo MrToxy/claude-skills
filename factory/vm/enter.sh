@@ -23,7 +23,7 @@ for skill in /host/skills/*/; do [[ -d "$skill" ]] && rsync -a --delete "$skill"
 mkdir -p /home/node/.claude /home/node/.codex
 rsync -a /host/home/claude/ /home/node/.claude/
 [[ -f /host/home/codex/config.toml ]] && cp /host/home/codex/config.toml /home/node/.codex/
-chown -R node:node /opt/factory /home/node
+chown -R node:node /opt /home/node
 install -m 755 /host/factory/vm/gh /usr/local/bin/gh
 as_node git config --global user.name "$GIT_NAME"
 as_node git config --global user.email "$GIT_EMAIL"
