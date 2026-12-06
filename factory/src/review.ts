@@ -300,7 +300,7 @@ function untested({ run, start, evidence }: { run: Run; start: string; evidence:
       ? [{ criterion: a.criterion, evidence: "the evidence walkthrough has no steps for it" }]
       : red ? [{ criterion: a.criterion, evidence: `walkthrough step "${red.say}" exited ${red.code}: \`${red.command}\`\n${tail({ text: red.out, lines: 10 })}` }] : [];
     const tests = a.tests.flatMap(({ file, name }) => {
-      const source = existsSync(join(run.worktree, file)) ? readFileSync(join(run.worktree, file), "utf8") : "";
+      const source = existsSync(join(run.worktree, file)) ? asWritten(readFileSync(join(run.worktree, file), "utf8")) : "";
       const why = !changed.has(file) || !source.includes(name)
         ? "it is not in this phase's diff"
         : testRan({ name, source, run: item?.tests.find((t) => t.file === file && t.name === name) });
@@ -308,6 +308,11 @@ function untested({ run, start, evidence }: { run: Run; start: string; evidence:
     });
     return [...walk, ...tests];
   });
+}
+
+// A test file's text with escaped quotes undone, so a name like "the API's answer" matches `'the API\'s answer'`.
+export function asWritten(source: string): string {
+  return source.replace(/\\(['"`])/g, "$1");
 }
 
 const SKIPPED = /\b(?:it|test|describe|context)\.(?:skip|todo)\b|\bx(?:it|test|describe)\b|\.skip\(|@pytest\.mark\.skip|@Disabled\b|\bt\.Skip\(/;

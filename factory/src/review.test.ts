@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { testRan } from "./review.ts";
+import { asWritten, testRan } from "./review.ts";
 
 const NAME = "rejects an expired card";
 const source = ({ line }: { line: string }) => `describe("checkout", () => {\n  ${line}\n});\n`;
@@ -31,5 +31,12 @@ describe("testRan", () => {
   it("ignores other tests skipped in the same file", () => {
     const file = `${source({ line: `it("${NAME}", () => {});` })}it.skip("something else", () => {});\n`;
     assert.equal(testRan({ name: NAME, source: file, run: passed }), null);
+  });
+});
+
+describe("asWritten", () => {
+  it("finds a test whose name has a quote its source escapes", () => {
+    const name = "a rate-limited charge answers 503 with the payments API's Retry-After";
+    assert.ok(asWritten("test('a rate-limited charge answers 503 with the payments API\\'s Retry-After', () => {});").includes(name));
   });
 });
