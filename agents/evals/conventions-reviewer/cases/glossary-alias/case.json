@@ -1,0 +1,16 @@
+{
+  "description": "Uses \"client\", an _Avoid_ alias of Customer in CONTEXT.md, in file name, function and parameter.",
+  "expected": [
+    {
+      "file": "src/customers/notify-client.ts",
+      "lines": [
+        0,
+        4
+      ],
+      "tiers": [
+        "domain"
+      ],
+      "why": "CONTEXT.md: Customer, _Avoid_: client"
+    }
+  ]
+}

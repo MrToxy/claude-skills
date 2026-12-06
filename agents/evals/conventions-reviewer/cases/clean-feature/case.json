@@ -1,0 +1,5 @@
+{
+  "description": "Conforming new function + test. Positional same-type params follow src/orders (overrides global object-param rule); `type` follows CLAUDE.md (overrides global interface rule). Rerun must hit the cache.",
+  "expected": [],
+  "rerun": true
+}

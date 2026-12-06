@@ -1,0 +1,17 @@
+{
+  "description": "Positional same-type params in src/customers, where 3/3 functions take one object param (src/orders is positional).",
+  "expected": [
+    {
+      "file": "src/customers/delete-customer.ts",
+      "lines": [
+        4,
+        4
+      ],
+      "tiers": [
+        "inferred",
+        "global"
+      ],
+      "why": "src/customers uses object params"
+    }
+  ]
+}

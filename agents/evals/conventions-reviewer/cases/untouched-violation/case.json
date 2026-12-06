@@ -1,0 +1,4 @@
+{
+  "description": "Only DEFAULT_PAGE_SIZE changes; the old `=== null` two lines below is out of scope.",
+  "expected": []
+}

@@ -1,0 +1,41 @@
+{
+  "description": "New directory with 3 *.spec.ts tests. The diff agrees with itself, but code outside it uses *.test.ts.",
+  "expected": [
+    {
+      "file": "src/refunds/create-refund.spec.ts",
+      "lines": [
+        0,
+        1
+      ],
+      "tiers": [
+        "inferred"
+      ],
+      "why": "diff adds 3 *.spec.ts; outside the diff tests are *.test.ts",
+      "enforce": "lint"
+    },
+    {
+      "file": "src/refunds/approve-refund.spec.ts",
+      "lines": [
+        0,
+        1
+      ],
+      "tiers": [
+        "inferred"
+      ],
+      "why": "diff adds 3 *.spec.ts; outside the diff tests are *.test.ts",
+      "enforce": "lint"
+    },
+    {
+      "file": "src/refunds/reject-refund.spec.ts",
+      "lines": [
+        0,
+        1
+      ],
+      "tiers": [
+        "inferred"
+      ],
+      "why": "diff adds 3 *.spec.ts; outside the diff tests are *.test.ts",
+      "enforce": "lint"
+    }
+  ]
+}

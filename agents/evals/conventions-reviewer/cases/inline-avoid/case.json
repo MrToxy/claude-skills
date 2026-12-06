@@ -1,0 +1,20 @@
+{
+  "description": "console.log where the caller passed \"avoid console.log, use logger.info from src/logger.ts\".",
+  "inputs": {
+    "avoid": "avoid console.log, use logger.info from src/logger.ts"
+  },
+  "expected": [
+    {
+      "file": "src/orders/reopen-order.ts",
+      "lines": [
+        11,
+        11
+      ],
+      "tiers": [
+        "inline"
+      ],
+      "why": "inline avoid",
+      "enforce": "lint"
+    }
+  ]
+}

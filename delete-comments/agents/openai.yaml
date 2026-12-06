@@ -1,0 +1,6 @@
+interface:
+  display_name: "Delete Comments"
+  short_description: "Delete or relocate every code comment by category"
+  default_prompt: "Use $delete-comments to audit the comments in this codebase."
+policy:
+  allow_implicit_invocation: false

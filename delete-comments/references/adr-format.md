@@ -1,0 +1,1 @@
+../../plan-with-docs/references/adr-format.md

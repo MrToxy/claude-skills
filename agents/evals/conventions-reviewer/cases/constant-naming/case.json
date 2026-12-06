@@ -1,0 +1,17 @@
+{
+  "description": "Module constant in camelCase where src/orders uses SCREAMING_SNAKE (3/3).",
+  "expected": [
+    {
+      "file": "src/orders/archive-order.ts",
+      "lines": [
+        5,
+        5
+      ],
+      "tiers": [
+        "inferred"
+      ],
+      "why": "constants are SCREAMING_SNAKE in src/orders",
+      "enforce": "lint"
+    }
+  ]
+}
