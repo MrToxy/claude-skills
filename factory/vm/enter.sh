@@ -44,7 +44,7 @@ fi
 # once; a tracked one is already in the clone, and on resume the VM's copy (what the run built on) is kept.
 mkdir -p "$work/.factory" "$work/.claude/skills"
 for f in .claude/review-rules.yml REVIEW.md; do
-  [[ -f "/host/repo/$f" && ! -e "$work/$f" ]] && cp "/host/repo/$f" "$work/$f"
+  [[ -f "/host/repo/$f" && ! -e "$work/$f" ]] && cp "/host/repo/$f" "$work/$f" && chown node:node "$work/$f"
 done
 if [[ -d /host/repo/.claude/skills/verify && ! -e "$work/.claude/skills/verify" ]]; then
   rsync -a --exclude '.*' --exclude node_modules /host/repo/.claude/skills/verify/ "$work/.claude/skills/verify/"
