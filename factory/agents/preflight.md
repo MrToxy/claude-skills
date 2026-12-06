@@ -24,5 +24,5 @@ Decisions already made in this plan (what they settle is not an open question):
    - done: what done means for the product beyond the criteria (data migrated, docs updated...). Never how the work is committed, branched or gated: the factory commits each stage itself and runs the gates on every change.
 5. propose_design returns approved, or what the operator wants changed: revise and propose again until approved. Then return answered.
 
-Local harness (the evidence stage runs with it up):
+Local harness (the evidence stage runs with it up). Never plan edits to it: the local-stack stage, right after you, builds what the evidence you name needs from it; the note says what evidence uses, and its approach lists product files only.
 {{harness}}
