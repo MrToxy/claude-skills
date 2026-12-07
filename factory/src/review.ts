@@ -11,24 +11,24 @@ import { just } from "./gates.ts";
 import { limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
-import { clearScaffolding, git, head, isProof, isTest, sh, tail, untracked } from "./shell.ts";
+import { changed, clearScaffolding, diff as diffOf, discard, git, heads, isProof, isTest, perRepo, sh, since, tail, untracked, type Heads } from "./shell.ts";
 import { answer, contractText, decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
 // A reviewer told to find problems also finds ones that aren't there, and a second model shares that bias, so a
 // review finding is fixed only when a new test shows it failing. One no test can show goes on only as must-fix,
 // past a second model; below must-fix it is dropped, with why, in review-<n>.json. Convention findings cite a rule: fix.
-export async function reviewRound({ run, agents, commands, risk, from, start }: { run: Run; agents: Agents; commands: Commands; risk: "HIGH" | "LOW"; from: string; start: string }): Promise<Review> {
+export async function reviewRound({ run, agents, commands, risk, from, start }: { run: Run; agents: Agents; commands: Commands; risk: "HIGH" | "LOW"; from: Heads; start: Heads }): Promise<Review> {
   // Every review model on every change: independent reviewers, and prove filters what one of them imagines.
   const reviewers = agents.review.models;
-  const reviewed = { from, head: head({ cwd: run.worktree }) };
-  const delta = git({ args: ["diff", from, reviewed.head], cwd: run.worktree });
+  const reviewed = { from, head: heads({ run }) };
+  const delta = diffOf({ run, from, to: reviewed.head });
   // Later rounds review only the fix; the criteria are judged again by verify-done at the end.
   const [reviews, conventions, unmet] = await Promise.all([
     Promise.all(reviewers.map((spec) => review({ run, agents, spec, diff: delta }))),
     checkConventions({ run, agents, start: from }),
     // No evidence exists yet, so missing proof is expected here: only what shows a criterion broken goes to fix.
-    from === start ? verify({ run, agents, start }).then((u) => u.filter((x) => x.verdict === "fail")) : [],
+    JSON.stringify(from) === JSON.stringify(start) ? verify({ run, agents, start }).then((u) => u.filter((x) => x.verdict === "fail")) : [],
   ]);
   const { agreed, single } = group(reviews);
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
@@ -56,8 +56,8 @@ const proofs = z.object({
   proofs: z.array(z.object({
     index: z.number(),
     outcome: z.enum(["proof", "untestable", "not-reproduced"]),
-    file: z.string().nullable().describe("proof: the new test file, from the repository root"),
-    command: z.string().nullable().describe("proof: runs only that file, from the repository root"),
+    file: z.string().nullable().describe("proof: the new test file, from the workspace root (<repo>/<path>)"),
+    command: z.string().nullable().describe("proof: runs only that file, from the workspace root"),
     why: z.string().describe("untestable or not-reproduced: why; proof: what the failure shows"),
   })),
 });
@@ -67,11 +67,12 @@ const PROOF_TIMEOUT_MS = 5 * 60_000;
 // The prove agent writes a test per finding; the script runs each on the reviewed code and believes only the exit
 // code: red → proven, the test stays for the fix; green, or no usable test → dropped, the file deleted. Proofs must
 // pass typecheck and lint as they are: later agents can't edit them, so one that breaks a gate would stop the run.
+// Bash can edit what the hook can't see: product code and existing tests are put back as reviewed.
 async function prove({ run, agents, commands, findings }: { run: Run; agents: Agents; commands: Commands; findings: Finding[] }): Promise<{ proven: Finding[]; untestable: Finding[]; unreproduced: Finding[] }> {
   if (!findings.length) return { proven: [], untestable: [], unreproduced: [] };
-  const cwd = run.worktree;
-  clearScaffolding({ cwd, is: isProof });
-  const before = new Set(untracked({ cwd }));
+  const cwd = run.workspace;
+  clearScaffolding({ run, is: isProof });
+  const before = new Set(untracked({ run }));
   const { data } = await runAgent({
     role: agents.prove,
     label: "prove",
@@ -84,8 +85,8 @@ async function prove({ run, agents, commands, findings }: { run: Run; agents: Ag
       findings: findings.map((f, i) => `[${i}] ${f.file}:${f.line} (${f.severity}) ${f.issue_identity}: ${f.rationale}`).join("\n"),
     },
   });
-  git({ args: ["checkout", "--", "."], cwd }); // Bash can edit what the hook can't see: product code and existing tests stay as reviewed
-  const created = new Set(untracked({ cwd }).filter((f) => !before.has(f)));
+  discard({ run });
+  const created = new Set(untracked({ run }).filter((f) => !before.has(f)));
   const out = { proven: [] as Finding[], untestable: [] as Finding[], unreproduced: [] as Finding[] };
   const keepFiles = new Set<string>();
   findings.forEach((f, i) => {
@@ -105,16 +106,16 @@ async function prove({ run, agents, commands, findings }: { run: Run; agents: Ag
     out.proven.push({ ...f, proof: { file, command } });
   });
   for (const file of created) if (!keepFiles.has(file)) rmSync(join(cwd, file), { force: true });
-  for (const check of (["typecheck", "lint"] as const).filter((c) => commands.required.includes(c))) {
-    if (!out.proven.length) break;
-    const r = await just({ run, justfile: commands.justfile, recipe: check });
+  for (const repo of run.repos) for (const check of (["typecheck", "lint"] as const).filter((c) => commands[repo.name].required.includes(c))) {
+    if (!out.proven.some((f) => f.proof!.file.startsWith(`${repo.name}/`))) break;
+    const r = await just({ cwd: join(cwd, repo.name), justfile: commands[repo.name].justfile, recipe: check });
     if (r.code === 0) continue;
     // Base and the reviewed code were green, so the proofs broke it: the ones the output names, else all.
     const named = out.proven.filter((f) => r.out.includes(basename(f.proof!.file)));
     const broken = new Set((named.length ? named : out.proven).map(key));
     for (const f of out.proven.filter((f) => broken.has(key(f)))) {
       rmSync(join(cwd, f.proof!.file), { force: true });
-      out.unreproduced.push({ ...f, proof: undefined, dropped: `not reproduced: its test breaks \`just ${check}\`` });
+      out.unreproduced.push({ ...f, proof: undefined, dropped: `not reproduced: its test breaks \`just ${check}\` in ${repo.name}` });
     }
     out.proven = out.proven.filter((f) => !broken.has(key(f)));
   }
@@ -129,7 +130,7 @@ async function review({ run, agents, spec, diff }: { run: Run; agents: Agents; s
     role: agents.review,
     spec,
     label: `review:${spec.model}`,
-    cwd: run.worktree,
+    cwd: run.workspace,
     schema: z.object({ findings: z.array(finding) }),
     vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), decisions: decisionsText({ run }), diff },
   });
@@ -171,7 +172,7 @@ async function crossCheck({ run, agents, findings, diff }: { run: Run; agents: A
         role: agents.confirm,
         spec,
         label: `confirm:${spec.model}`,
-        cwd: run.worktree,
+        cwd: run.workspace,
         schema: verdicts,
         vars: {
           decisions: decisionsText({ run }),
@@ -200,7 +201,7 @@ async function tiebreak({ run, agents, findings, diff, label = "tiebreak" }: { r
   const { data } = await runAgent({
     role: agents.tiebreak,
     label,
-    cwd: run.worktree,
+    cwd: run.workspace,
     schema: verdicts,
     vars: {
       decisions: decisionsText({ run }),
@@ -234,21 +235,28 @@ const bashGuard: HookCallback = async (input) => {
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: r.stderr.trim() || `bash guard exit ${r.status}` } };
 };
 
-// The conventions-reviewer agent (~/.claude/agents) on the lines changed since `start`. Its findings cite a rule, so they go straight to fix.
-async function checkConventions({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<Finding[]> {
+// The conventions-reviewer agent (~/.claude/agents) on the lines changed since `start`, in each repo that changed:
+// it reviews one repo. Its findings cite a rule, so they go straight to fix.
+async function checkConventions({ run, agents, start }: { run: Run; agents: Agents; start: Heads }): Promise<Finding[]> {
+  const touched = run.repos.filter((r) => diffOf({ run: { workspace: run.workspace, repos: [r] }, from: start, args: ["--stat"] }));
+  return (await Promise.all(touched.map((r) => conventionsIn({ run, agents, name: r.name, start: start[r.name] })))).flat();
+}
+
+async function conventionsIn({ run, agents, name, start }: { run: Run; agents: Agents; name: string; start: string }): Promise<Finding[]> {
+  const cwd = join(run.workspace, name);
   const { data } = await runAgent({
     role: agents.conventions,
-    label: "conventions",
-    cwd: run.worktree,
+    label: `conventions:${name}`,
+    cwd,
     schema: conventionsReport,
     hooks: { PreToolUse: [{ matcher: "Bash", hooks: [bashGuard] }] },
-    vars: { repo: run.worktree, base: start, avoidFile: join(run.dir, "conventions", "semantic.md") },
+    vars: { repo: cwd, base: start, avoidFile: join(run.dir, "conventions", name, "semantic.md") },
   });
   writeConventionsCache(data);
   return data.findings.map((f) => ({
     severity: "should-fix",
     confidence: "high",
-    file: f.file,
+    file: `${name}/${f.file}`,
     line: f.line,
     issue_identity: `convention-${f.tier}`,
     rationale: `${f.rule} (${f.source}): ${f.found}${f.enforce === "lint" ? " (lint-able: codify-conventions can make it a linter rule)" : ""}`,
@@ -279,7 +287,7 @@ const verification = z.object({
 // script ran it, and each named test is in this phase's diff, printed by its run and not skipped in its file. The
 // look agent: each screenshot, judged from the image alone. The verifier: the code, the tests and the script's
 // results (never the evidence agent's own account of them), plus the design note's Done.
-export async function verifyDone({ run, agents, start, evidence }: { run: Run; agents: Agents; start: string; evidence: Evidence }): Promise<Review> {
+export async function verifyDone({ run, agents, start, evidence }: { run: Run; agents: Agents; start: Heads; evidence: Evidence }): Promise<Review> {
   const [seen, unmet] = await Promise.all([
     look({ run, agents, evidence }),
     verify({ run, agents, start, evidence: scriptResults(evidence), label: "verify-done", judgeDone: true }),
@@ -299,8 +307,8 @@ function scriptResults(evidence: Evidence): string {
 
 // Every criterion was walked and every step held; every test the design names is in the diff, ran, passed, and
 // failed on base's product code.
-function untested({ run, start, evidence }: { run: Run; start: string; evidence: Evidence }): Unmet[] {
-  const changed = new Set(git({ args: ["diff", "--name-only", start, "HEAD"], cwd: run.worktree }).split("\n"));
+function untested({ run, start, evidence }: { run: Run; start: Heads; evidence: Evidence }): Unmet[] {
+  const files = new Set(changed({ run, from: start }));
   return readDesign(run).acceptance.flatMap((a, i): Unmet[] => {
     const item = evidence.items[i];
     const red = item?.steps.find((s) => s.code !== 0);
@@ -308,9 +316,9 @@ function untested({ run, start, evidence }: { run: Run; start: string; evidence:
       ? [{ criterion: a.criterion, evidence: "the evidence walkthrough has no steps for it", verdict: "not-proven" }]
       : red ? [{ criterion: a.criterion, evidence: `walkthrough step "${red.say}" exited ${red.code}: \`${red.command}\`\n${tail({ text: red.out, lines: 10 })}`, verdict: "fail" }] : [];
     const tests = a.tests.flatMap(({ file, name }): Unmet[] => {
-      const source = existsSync(join(run.worktree, file)) ? asWritten(readFileSync(join(run.worktree, file), "utf8")) : "";
+      const source = existsSync(join(run.workspace, file)) ? asWritten(readFileSync(join(run.workspace, file), "utf8")) : "";
       const ran = item?.tests.find((t) => t.file === file && t.name === name);
-      const why = !changed.has(file) || !source.includes(name) ? "it is not in this phase's diff" : testRan({ name, source, run: ran });
+      const why = !files.has(file) || !source.includes(name) ? "it is not in this phase's diff" : testRan({ name, source, run: ran });
       // Only a red run shows the criterion broken; every other reason means nothing shows it either way.
       return why ? [{ criterion: a.criterion, evidence: `the design names test "${name}" in ${file}; ${why}`, verdict: ran && ran.code !== 0 ? "fail" : "not-proven" }] : [];
     });
@@ -353,7 +361,7 @@ async function look({ run, agents, evidence }: { run: Run; agents: Agents; evide
     if (a.evidence.kind !== "screenshot" && a.evidence.kind !== "video") return [];
     const item = evidence.items[i];
     const images = [...new Set([item?.file ?? null, ...(item?.steps ?? []).filter((s) => s.code === 0).map((s) => s.capture)])]
-      .filter(isImage).filter((f) => existsSync(join(run.worktree, f)));
+      .filter(isImage).filter((f) => existsSync(join(run.workspace, f)));
     return [{ index: i, criterion: a.criterion, what: a.evidence.what, images }];
   });
   const blind = visual.filter((v) => !v.images.length).map((v): Unmet => ({ criterion: v.criterion, evidence: "no screenshot was captured for it, so no one looked", verdict: "not-proven" }));
@@ -362,7 +370,7 @@ async function look({ run, agents, evidence }: { run: Run; agents: Agents; evide
   const { data } = await runAgent({
     role: agents.look,
     label: "look",
-    cwd: run.worktree,
+    cwd: run.workspace,
     schema: looked,
     vars: { criteria: judged.map((v) => `[${v.index}] ${v.criterion}\n   should show: ${v.what}\n   images: ${v.images.join(", ")}`).join("\n") },
   });
@@ -380,16 +388,16 @@ async function look({ run, agents, evidence }: { run: Run; agents: Agents; evide
 // and flags ways the diff games a check. judgeDone: also the design note's Done, asked only at verify-done, once the
 // gates are green on the final code.
 async function verify({ run, agents, start, evidence = "Not captured yet: judge from the code and tests.", label = "verify", judgeDone = false }: {
-  run: Run; agents: Agents; start: string; evidence?: string; label?: string; judgeDone?: boolean;
+  run: Run; agents: Agents; start: Heads; evidence?: string; label?: string; judgeDone?: boolean;
 }): Promise<Unmet[]> {
   const design = readDesign(run);
   const { data } = await runAgent({
     role: agents.verify,
     label,
-    cwd: run.worktree,
+    cwd: run.workspace,
     schema: verification,
     vars: {
-      start, phase: phaseText(readPhase(run)), design: designText(design), contract: contractText(run), evidence, decisions: decisionsText({ run }),
+      since: since({ run, from: start }), phase: phaseText(readPhase(run)), design: designText(design), contract: contractText(run), evidence, decisions: decisionsText({ run }),
       done: judgeDone
         ? `Also judge Done, the design note's "what done means" beyond the criteria. Every gate the run requires is green on this code. The factory commits each stage itself: how the work is committed or branched is not part of Done, and never a reason it is unmet. Return done: met or not, with the evidence.`
         : "Return done: null.",
@@ -418,7 +426,7 @@ export async function writeContract({ run, agents }: { run: Run; agents: Agents 
   const draft = async () => (await runAgent({
     role: agents.contract,
     label: "contract",
-    cwd: run.worktree,
+    cwd: run.workspace,
     schema: contracted,
     vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), decisions: decisionsText({ run }) },
   })).data;
@@ -437,8 +445,8 @@ export async function writeContract({ run, agents }: { run: Run; agents: Agents 
 // reported: against one of mine it is dropped; against an agent's, tiebreak settles it, and an upheld finding
 // supersedes the decision and goes to a second fix call. Then every proof must pass: one still red is removed and its
 // finding returned as unresolved. Returns how many findings were dropped for a decision, and the unresolved.
-export async function fixFindings({ run, agents, review: r, from }: { run: Run; agents: Agents; review: Review; from: string }): Promise<{ dropped: number; unresolved: Finding[] }> {
-  const proofs = new Map(r.toFix.flatMap((f) => (f.proof ? [[f.proof.file, readFileSync(join(run.worktree, f.proof.file), "utf8")] as const] : [])));
+export async function fixFindings({ run, agents, review: r, from }: { run: Run; agents: Agents; review: Review; from: Heads }): Promise<{ dropped: number; unresolved: Finding[] }> {
+  const proofs = new Map(r.toFix.flatMap((f) => (f.proof ? [[f.proof.file, readFileSync(join(run.workspace, f.proof.file), "utf8")] as const] : [])));
   const conflicts: Conflict[] = [];
   await callFix({ run, agents, findings: r.toFix, unmet: r.unmet, conflicts, proofs: new Set(proofs.keys()), testsOnly: !r.toFix.length && r.unmet.every((u) => u.verdict === "not-proven") });
   const all = readDecisions(run);
@@ -453,7 +461,7 @@ export async function fixFindings({ run, agents, review: r, from }: { run: Run; 
     else if (decision.by === "me") skipped.add(key(f));
     else disputed.push({ ...f, decision, why: c.why, rejected: `recorded decision ${decision.id} (by ${decision.by}): ${decision.question} → ${decision.answer}${decision.why ? ` — ${decision.why}` : ""}; fix: ${c.why}` });
   }
-  const diff = git({ args: ["diff", from], cwd: run.worktree });
+  const diff = diffOf({ run, from, to: null });
   const upheld = await tiebreak({ run, agents, findings: disputed, diff, label: "tiebreak:decisions" });
   const held = new Set(upheld.map(key));
   for (const d of disputed) if (!held.has(key(d))) skipped.add(key(d));
@@ -476,13 +484,13 @@ function settleProofs({ run, findings, proofs, skipped }: { run: Run; findings: 
   const unresolved: Finding[] = [];
   for (const f of findings) {
     if (!f.proof) continue;
-    const file = join(run.worktree, f.proof.file);
+    const file = join(run.workspace, f.proof.file);
     if (skipped.has(key(f))) {
       rmSync(file, { force: true });
       continue;
     }
     writeFileSync(file, proofs.get(f.proof.file) ?? "");
-    const r = sh({ cmd: f.proof.command, cwd: run.worktree, timeoutMs: PROOF_TIMEOUT_MS });
+    const r = sh({ cmd: f.proof.command, cwd: run.workspace, timeoutMs: PROOF_TIMEOUT_MS });
     line(`  ${r.code === 0 ? "✓ green" : "✗ still red"} proof ${f.issue_identity}`);
     if (r.code === 0) continue;
     rmSync(file, { force: true });
@@ -506,21 +514,21 @@ async function callFix({ run, agents, findings, unmet, conflicts, proofs, testsO
   await runAgent({
     role: agents.fix,
     label: conflicts ? "fix" : "fix:upheld",
-    cwd: run.worktree,
+    cwd: run.workspace,
     mcpServers: runTools({ run, by: "fix", conflicts }),
     hooks: {
       PreToolUse: [limitWrites({
-        cwd: run.worktree,
+        cwd: run.workspace,
         allow: ({ path }) => !proofs.has(path) && (!testsOnly || isTest(path)),
         why: testsOnly ? "Every item is a criterion not proven: write the tests that show it, not product code." : "A proof test is the finding's spec: make it pass by fixing the code.",
       })],
     },
-    vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), contract: contractText(run), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
+    vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), contract: contractText(run), findings: items.join("\n"), conventions: semanticRules({ run }) },
   });
   // The hook covers Write and Edit; Bash can still change product code, so a tests-only fix's other changes are undone.
   if (!testsOnly) return;
-  const product = git({ args: ["diff", "--name-only", "HEAD"], cwd: run.worktree }).split("\n").filter((f) => f && !isTest(f));
-  if (product.length) git({ args: ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...product], cwd: run.worktree });
-  for (const f of untracked({ cwd: run.worktree }).filter((f) => !isTest(f))) rmSync(join(run.worktree, f), { force: true });
+  const product = changed({ run, from: "HEAD", to: null }).filter((f) => !isTest(f));
+  for (const g of perRepo({ run, files: product })) git({ args: ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...g.files], cwd: g.cwd });
+  for (const f of untracked({ run }).filter((f) => !isTest(f))) rmSync(join(run.workspace, f), { force: true });
   if (product.length) line(`  tests-only fix: undid its product changes: ${product.join(", ")}`);
 }

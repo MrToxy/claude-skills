@@ -16,10 +16,8 @@ const BUILTIN: Rule[] = [
 ];
 const SIZE_LIMIT = 400;
 
-// The diff shape parseDiff reads: every file (deletions too) under a `diff --git a/x b/x` header, paths unquoted.
-export const DIFF_ARGS = ["-c", "core.quotePath=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/"];
-
 // Code first (globs, deps, config, size), then each classify model independently; union, never downgrade.
+// diff: shell.ts diff, every file (deletions too) under a `diff --git a/<name>/x b/<name>/x` header, paths unquoted.
 export async function classify({ diff, rules, cwd, agents }: { diff: string; rules: Rule[]; cwd: string; agents?: Agents }): Promise<Classification> {
   const files = parseDiff(diff);
   const codeFlags = flagByCode({ files, rules });
@@ -60,6 +58,16 @@ function flagByCode({ files, rules }: { files: DiffFile[]; rules: Rule[] }): Fla
   const total = files.reduce((sum, f) => sum + f.changed, 0);
   if (total >= SIZE_LIMIT) flags.push({ rule: "size", file: "*", lines: [0, 0], by: "code" });
   return flags;
+}
+
+// Every run repo's rules over the workspace: each glob (from its repo's root) prefixed with the repo's name, each id
+// too, so two repos' `auth` rules stay apart.
+export function workspaceRules({ rules }: { rules: Record<string, Rule[]> }): Rule[] {
+  return Object.entries(rules).flatMap(([name, list]) => list.map((r) => ({
+    ...r,
+    id: `${name}:${r.id}`,
+    globs: r.globs.map((g) => (g.startsWith("!") ? `!${name}/${g.slice(1).replace(/^\//, "")}` : `${name}/${g.replace(/^\//, "")}`)),
+  })));
 }
 
 // A file a rule's globs cover: a glob matches it and no `!glob` takes it back out.

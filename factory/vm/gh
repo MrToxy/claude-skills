@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# The VM's gh: no GitHub credential here. Each call goes to the host's bastion (src/bastion.ts) through the outbox,
-# which runs it with the host's gh login if its allowlist lets it, and answers with stdout, stderr and exit code.
-# A --body-file is sent as its content.
+# The VM's gh: no GitHub credential here. Each call goes through the outbox to the host's bastion for the repo it is
+# run in (src/bastion.ts, one per run repo), which runs it with the host's gh login if its allowlist lets it, and
+# answers with stdout, stderr and exit code. A --body-file is sent as its content.
 set -euo pipefail
-dir=/host/out/bastion
-mkdir -p "$dir"
+# The repo: its folder under /work/<slug>/ (a workspace) or /work/.clones/ (its clone), the run repo's name.
+top=$(git rev-parse --show-toplevel 2>/dev/null) || top=
+dir="/host/out/bastion/${top#/work/*/}"
+[[ "$top" == /work/*/* && -d "$dir" ]] || { echo "bastion: run gh inside one of the run's repos (in ${PWD})" >&2; exit 1; }
 id="$(date +%s%N)-$$"
 
 files='{}'

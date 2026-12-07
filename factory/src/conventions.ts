@@ -10,16 +10,16 @@ import type { HookCallbackMatcher, PostToolUseHookInput } from "@anthropic-ai/cl
 import { stringify as toYaml, parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { loadAgents, runAgent, type Agents } from "./agents.ts";
-import { Commands } from "./artifacts.ts";
+import { Commands, type RepoCommands } from "./artifacts.ts";
 import { line } from "./ledger.ts";
 import { git, tail } from "./shell.ts";
-import { RUNS, type Question } from "./state.ts";
+import { RUNS, type Question, type Run } from "./state.ts";
 
 // The factory's own conventions layer, independent of the repo's linter. Per repo, under
 // ~/.factory/repos/<owner>/<repo>/conventions/: ast-grep rules built from the repo's rule files, the
 // global CLAUDE.md and the patterns the conventions-reviewer inferred, plus semantic.md for what needs
-// judgment. A run freezes a copy into .factory/conventions/ with a baseline of what base already breaks;
-// the edit hook and the lint gate report only violations missing from that baseline.
+// judgment. A run freezes a copy per repo into .factory/conventions/<name>/ with a baseline of what base already
+// breaks; the edit hook and the lint gate report only violations missing from that baseline.
 
 const SG = join(dirname(dirname(fileURLToPath(import.meta.url))), "node_modules", ".bin", "ast-grep");
 const GLOBAL_RULES = join(homedir(), ".claude", "CLAUDE.md");
@@ -271,7 +271,7 @@ function semanticText(items: Item[]): string {
   return `# Conventions that need judgment\n\nBuilt by the factory from this repo's rule files, the global CLAUDE.md and patterns in its code.\n\n${rows.join("\n") || "(none)"}\n`;
 }
 
-/** The run's frozen copy: active rules, semantic.md, and what base already breaks. → .factory/conventions/ */
+/** A repo's frozen copy for the run: active rules, semantic.md, and what base already breaks. → .factory/conventions/<name>/ */
 export function freezeConventions({ cwd, items, dir }: { cwd: string; items: Item[]; dir: string }): { rules: number; semantic: number; baseline: number } {
   rmSync(dir, { recursive: true, force: true });
   const active = items.filter((i) => i.status === "active");
@@ -283,16 +283,22 @@ export function freezeConventions({ cwd, items, dir }: { cwd: string; items: Ite
   return { rules: active.filter((i) => i.kind === "lint").length, semantic: active.filter((i) => i.kind === "semantic").length, baseline: baseline.length };
 }
 
-/** The run's semantic rules, for the implement and fix prompts. */
-export function semanticRules({ cwd }: { cwd: string }): string {
-  const file = join(cwd, ".factory", "conventions", "semantic.md");
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-  return text.slice(Math.max(text.indexOf("\n- "), 0)).trim() || "(none)";
+/** The run's semantic rules, each repo's under its name, for the implement and fix prompts. */
+export function semanticRules({ run }: { run: Pick<Run, "dir" | "repos"> }): string {
+  const rules = run.repos.flatMap((r) => {
+    const file = join(run.dir, "conventions", r.name, "semantic.md");
+    const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const rows = text.slice(Math.max(text.indexOf("\n- "), 0)).trim();
+    return rows ? [`In ${r.name}/:\n${rows}`] : [];
+  });
+  return rules.join("\n\n") || "(none)";
 }
 
-/** Violations of the run's frozen rules that base did not already have; `paths` limits the scan. Empty with no rules. */
-export function newViolations({ cwd, paths }: { cwd: string; paths?: string[] }): Hit[] {
-  const dir = join(cwd, ".factory", "conventions");
+/**
+ * Violations of a repo's frozen rules (`dir`) that base did not already have; `paths` limits the scan, from the repo
+ * root (`cwd`). Empty with no rules.
+ */
+export function newViolations({ cwd, dir, paths }: { cwd: string; dir: string; paths?: string[] }): Hit[] {
   if (!existsSync(join(dir, "baseline.json"))) return [];
   const left = new Map<string, number>();
   for (const k of JSON.parse(readFileSync(join(dir, "baseline.json"), "utf8")) as string[]) left.set(k, (left.get(k) ?? 0) + 1);
@@ -307,7 +313,10 @@ export function violationsText(hits: Hit[]): string {
   return hits.map((h) => `${h.file}:${h.line} ${h.rule}: ${h.message}\n  found: ${h.text.split("\n")[0].slice(0, 160)}\n  instead: ${h.note}`).join("\n");
 }
 
-/** After every Write/Edit by a Claude agent: the new violations in that file and the repo's own linter on it, next to the tool result. */
+/**
+ * After every Write/Edit by a Claude agent in a run's workspace (`cwd`): the new violations in that file and its repo's
+ * own linter on it, next to the tool result. The repo is the run repo (a commands.json key) the file is in.
+ */
 export function lintHook({ cwd }: { cwd: string }): HookCallbackMatcher {
   return {
     matcher: "Write|Edit|MultiEdit",
@@ -315,13 +324,19 @@ export function lintHook({ cwd }: { cwd: string }): HookCallbackMatcher {
       async (input) => {
         const { file_path } = (input as PostToolUseHookInput).tool_input as { file_path?: string };
         if (!file_path) return {};
-        const file = relative(cwd, resolve(cwd, file_path));
-        if (file.startsWith("..") || file.startsWith(".factory/") || !existsSync(join(cwd, file))) return {};
-        const hits = existsSync(join(cwd, ".factory", "conventions", "baseline.json")) ? newViolations({ cwd, paths: [file] }) : [];
-        const repo = repoLint({ cwd, file });
+        const path = relative(cwd, resolve(cwd, file_path));
+        const commandsFile = join(cwd, ".factory", "commands.json");
+        if (path.startsWith("..") || path.startsWith(".factory/") || !existsSync(join(cwd, path)) || !existsSync(commandsFile)) return {};
+        const commands = Commands.parse(JSON.parse(readFileSync(commandsFile, "utf8")));
+        const name = Object.keys(commands).sort((a, b) => b.length - a.length).find((n) => path.startsWith(`${n}/`));
+        if (!name) return {};
+        const repo = join(cwd, name);
+        const file = path.slice(name.length + 1);
+        const hits = newViolations({ cwd: repo, dir: join(cwd, ".factory", "conventions", name), paths: [file] }).map((h) => ({ ...h, file: `${name}/${h.file}` }));
+        const linted = repoLint({ cwd: repo, commands: commands[name], file });
         const found = [
-          hits.length ? `This edit breaks the repo's conventions (the lint gate fails on these):\n${violationsText(hits)}` : "",
-          repo ? `The repo's linter fails on this file (\`just lint-file ${file}\`; the lint gate fails on it too):\n${repo}` : "",
+          hits.length ? `This edit breaks ${name}'s conventions (the lint gate fails on these):\n${violationsText(hits)}` : "",
+          linted ? `${name}'s linter fails on this file (\`just lint-file ${file}\` in ${name}/; the lint gate fails on it too):\n${linted}` : "",
         ].filter(Boolean);
         if (!found.length) return {};
         return { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: found.join("\n\n") } };
@@ -332,10 +347,8 @@ export function lintHook({ cwd }: { cwd: string }): HookCallbackMatcher {
 
 // The repo's `lint-file` recipe on one file, only when `just lint` was green at base: any error in the file is then
 // the agent's. Empty when the recipe is missing, passes or times out.
-function repoLint({ cwd, file }: { cwd: string; file: string }): string {
-  const commands = join(cwd, ".factory", "commands.json");
-  if (!existsSync(commands)) return "";
-  const { justfile, required } = Commands.parse(JSON.parse(readFileSync(commands, "utf8")));
+function repoLint({ cwd, commands, file }: { cwd: string; commands: RepoCommands; file: string }): string {
+  const { justfile, required } = commands;
   if (!required.includes("lint")) return "";
   const just = ["--justfile", justfile, "--working-directory", "."];
   if (spawnSync("just", [...just, "--show", "lint-file"], { cwd }).status !== 0) return "";

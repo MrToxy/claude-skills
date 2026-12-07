@@ -3,9 +3,9 @@ name: demo
 purpose: Make the phase's flow runnable with one command, its files under .factory/demo/.
 models: [{ model: sonnet, effort: low }]
 ---
-Make this phase's flow runnable with one command so a person can try it by hand: a seed + dev server, a script that calls the new endpoint, a story, a CLI call — whatever fits. Inspect the change with `git diff {{start}} HEAD`.
+Make this phase's flow runnable with one command so a person can try it by hand: a seed + dev server, a script that calls the new endpoint, a story, a CLI call — whatever fits. Inspect the change with {{since}}.
 Put every file you create under .factory/demo/. Do not change product code, tests, or config outside .factory/.
-The command must start without errors from the worktree root (a server may keep running). Return it and the steps to test the flow with it.
+The command must start without errors from the workspace root (a server may keep running). Return it and the steps to test the flow with it.
 
 {{phase}}
 

@@ -1,13 +1,14 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadAgents } from "./agents.ts";
 import { STAGES } from "./flow.ts";
-import { decisionsText, readJsonl, RUNS, UI_PORT, type RunOptions } from "./state.ts";
+import { decisionsText, factoryHome, readJsonl, RUNS, UI_PORT, type RunOptions } from "./state.ts";
 
-// The progress page for every run on this machine. Reads what runs leave in <worktree>/.factory/; writes
+// The progress page for every run on this machine. Reads what runs leave in <workspace>/.factory/; writes
 // only files a run picks up (an answer, a steer message), and starts runs: new ones and resumed ones.
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 // https://factory.localhost is the portless route to UI_PORT (`just ui`).
@@ -36,13 +37,13 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   send({ res, status: 404, body: { error: "not found" } });
 }
 
-// vm: a VM run's outbox, <host repo>/.factory/vms/<vm>/. Its run.json has paths and a pid inside the VM.
+// vm: a VM run's outbox, ~/.factory/vms/<vm>/. Its run.json has paths and a pid inside the VM.
 type Known = RunOptions & { dir: string; store: string; pid?: number; vm?: string };
 
 // Every registered run whose state still exists, newest first. A VM launcher registers its outbox; the runs in it
 // are alive while that launcher is.
 function runs(): Known[] {
-  const entries = [...new Set(readJsonl<{ worktree?: string; outbox?: string }>({ file: RUNS }).map((r) => r.outbox ? `vm:${r.outbox}` : join(r.worktree ?? "", ".factory")))].reverse();
+  const entries = [...new Set(readJsonl<{ workspace?: string; outbox?: string }>({ file: RUNS }).map((r) => r.outbox ? `vm:${r.outbox}` : join(r.workspace ?? "", ".factory")))].reverse();
   return entries.flatMap((entry) => {
     if (!entry.startsWith("vm:")) return existsSync(join(entry, "run.json")) ? [known({ dir: entry })] : [];
     const outbox = entry.slice(3);
@@ -51,18 +52,15 @@ function runs(): Known[] {
   });
 }
 
+// A VM run's plan store is this Mac's ~/.factory/plans/ or prompts/, mounted at the VM's ~/.factory/.
 function known({ dir, outbox }: { dir: string; outbox?: string }): Known {
   // {} while run.json is half-written, as the spread of undefined gave before.
   const options = (readJson(join(dir, "run.json")) ?? {}) as RunOptions & { pid?: number; store?: string };
   if (!outbox) return { ...options, dir, store: options.store ?? dir };
-  // The plan stores are the host checkout's .factory/plans/, mounted in the VM; a prompt's is the run's own dir.
-  const plan = options.store?.split("/.factory/plans/")[1];
+  const store = /\/\.factory\/((plans|prompts)\/.+)$/.exec(options.store ?? "")?.[1];
   const pid = Number(readJson(join(outbox, "pid"))) || undefined;
-  return { ...options, dir, pid, vm: outbox, store: plan ? join(hostRepo(outbox), ".factory", "plans", plan) : dir };
+  return { ...options, dir, pid, vm: outbox, store: store ? join(factoryHome(), store) : dir };
 }
-
-// <host repo>/.factory/vms/<vm>
-const hostRepo = (outbox: string): string => dirname(dirname(dirname(outbox)));
 
 function summary(run: Known) {
   const phase = readJson(join(run.dir, "phase.json")) as { title?: string } | undefined;
@@ -71,8 +69,8 @@ function summary(run: Known) {
     slug: run.slug,
     pid: run.pid,
     title: phase?.title ?? run.slug,
-    repo: run.repo,
-    branch: run.branch,
+    repo: (run.repos ?? []).map((r) => r.name).join(" "),
+    branch: run.repos?.[0]?.branch,
     alive: alive(run),
     result: readJson(join(run.dir, "result.json")),
     current: stages.at(-1),
@@ -110,11 +108,10 @@ function answer({ run, id, body }: { run: Known; id: string; body: unknown }) {
   return { ok: true };
 }
 
-// Same as `just resume <worktree>`, detached; with no terminal, its questions are answered here.
+// Same as `just resume <vm>`, detached; with no terminal, its questions are answered here.
 function resume(run: Known) {
   if (alive(run)) return { ok: false, error: "run is still going" };
-  const [args, cwd] = run.vm ? [["--resume", basename(run.vm)], hostRepo(run.vm)] : [["--resume", run.worktree], run.worktree];
-  factory({ args, cwd, log: join(run.dir, "resume.log") });
+  factory({ args: ["--resume", run.vm ? basename(run.vm) : run.workspace], cwd: homedir(), log: join(run.dir, "resume.log") });
   return { ok: true };
 }
 
@@ -123,10 +120,11 @@ function resume(run: Known) {
 type Launch = { id: string; repo: string; input: string; pid: number; log: string; startedAt: string };
 const launches: Launch[] = [];
 
-// Same as `just phase`; with no terminal, its questions are answered here.
+// Same as `just phase`; with no terminal, its questions are answered here. repo, base: space-separated --repo and
+// --base values; no repo, the factory picks.
 function start(body: unknown) {
   const { repo, input, phase, base, noPr, agent } = body as { repo?: unknown; input?: unknown; phase?: unknown; base?: unknown; noPr?: unknown; agent?: unknown };
-  if (typeof repo !== "string" || !existsSync(repo)) return { ok: false, error: "no such repo path" };
+  const words = (value: unknown) => (typeof value === "string" ? value.split(/\s+/).filter(Boolean) : []);
   if (typeof input !== "string" || !input.trim()) return { ok: false, error: "give a plan path or a prompt" };
   const overrides = Array.isArray(agent) ? agent.filter((a): a is string => typeof a === "string" && a.trim() !== "") : [];
   try {
@@ -138,12 +136,12 @@ function start(body: unknown) {
   const log = join(dirname(RUNS), "launches", `${id}.log`);
   mkdirSync(dirname(log), { recursive: true });
   const args = [
-    "--repo", repo, "--base", typeof base === "string" && base.trim() ? base.trim() : "main",
+    ...words(repo).flatMap((r) => ["--repo", r]), ...words(base).flatMap((b) => ["--base", b]),
     ...(noPr === true ? ["--no-pr"] : []), ...overrides.flatMap((a) => ["--agent", a.trim()]),
     "--", input.trim(), ...(typeof phase === "string" && phase.trim() ? [phase.trim()] : []),
   ];
-  const pid = factory({ args, cwd: repo, log });
-  launches.push({ id, repo, input: input.trim(), pid, log, startedAt: new Date().toISOString() });
+  const pid = factory({ args, cwd: homedir(), log });
+  launches.push({ id, repo: words(repo).join(" "), input: input.trim(), pid, log, startedAt: new Date().toISOString() });
   return { ok: true, pid };
 }
 

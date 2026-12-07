@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,14 +7,15 @@ import { query, type McpSdkServerConfigWithInstance, type Options, type SDKUserM
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { lintHook } from "./conventions.ts";
-import { checkWrites, snapshot, writeGuard } from "./guard.ts";
+import { checkWrites, snapshot, workspaceRepos, writeGuard } from "./guard.ts";
 import { busy, event, line, scope, trace } from "./ledger.ts";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentSpec = { model: string; effort: Effort };
 export type Stage =
   | "extract" | "preflight" | "bootstrap" | "review-rules" | "implement" | "fix-gate" | "fix" | "simplify" | "classify"
-  | "simplify-net" | "review" | "prove" | "confirm" | "tiebreak" | "conventions" | "conventions-build" | "verify" | "look" | "evidence" | "demo" | "pr" | "plan" | "local-stack" | "contract";
+  | "simplify-net" | "review" | "prove" | "confirm" | "tiebreak" | "conventions" | "conventions-build" | "verify" | "look" | "evidence" | "demo" | "pr" | "plan" | "local-stack" | "contract"
+  | "repos";
 // One agent: agents/<name>.md, its frontmatter plus its body as the prompt.
 export type Role = {
   name: string;
@@ -59,7 +60,7 @@ export function stopAgents(reason: string): void {
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
   if (stopped) throw new Error(stopped);
   const spec = call.spec ?? call.role.models[0];
-  const prompt = render({ role: call.role, vars: call.vars ?? {} });
+  const prompt = `${repoRules({ cwd: call.cwd })}${render({ role: call.role, vars: call.vars ?? {} })}`;
   const before = snapshot({ cwd: call.cwd, editsHarness: call.editsHarness });
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const t0 = Date.now();
@@ -90,6 +91,18 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
   const parsed = call.schema.safeParse(result.data ?? lastJson(result.text));
   if (!parsed.success) throw new Error(`${call.label}: output does not match the schema: ${parsed.error.message}\n${result.text.slice(-1500)}`);
   return { ...result, data: parsed.data };
+}
+
+// An agent in a workspace is in no repo: Codex finds no AGENTS.md from there, and Claude sees a repo's CLAUDE.md only
+// once it reads a file in it. So each run repo's CLAUDE.md and AGENTS.md go up front, by name; an AGENTS.md that is
+// the CLAUDE.md (a link, a copy) once.
+function repoRules({ cwd }: { cwd: string }): string {
+  const texts = new Map<string, string>();
+  for (const file of workspaceRepos({ cwd }).flatMap((name) => ["CLAUDE.md", "AGENTS.md"].map((f) => `${name}/${f}`))) {
+    const text = existsSync(join(cwd, file)) ? readFileSync(join(cwd, file), "utf8").trim() : "";
+    if (text && ![...texts.values()].includes(text)) texts.set(file, text);
+  }
+  return [...texts].map(([file, text]) => `<repo-rules file="${file}">\n${text}\n</repo-rules>\n\n`).join("");
 }
 
 // Every {{var}} in the body must be given; a typo in either place fails before the agent runs.
@@ -450,7 +463,7 @@ export function loadAgents({ overrides }: { overrides: string[] }): Agents {
       const file = join(AGENTS_DIR, f);
       const [, front, ...body] = readFileSync(file, "utf8").split(/^---\s*$/m);
       const meta = parseYaml(front) as Omit<Role, "prompt" | "tools"> & { tools?: string };
-      const role: Role = { ...meta, tools: meta.tools?.split(/,\s*/), prompt: body.join("---").trim() };
+      const role: Role = { ...meta, tools: meta.tools?.split(/,\s*/).filter(Boolean), prompt: body.join("---").trim() };
       if (role.name !== basename(f, ".md") || !role.purpose || !role.models)
         throw new Error(`${file}: needs name (= file name), purpose and models`);
       return [role.name, role];

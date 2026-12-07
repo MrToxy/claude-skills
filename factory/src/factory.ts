@@ -1,15 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadAgents, resumeSessions, stopAgents } from "./agents.ts";
+import { loadAgents, stopAgents } from "./agents.ts";
 import { buildPhase, progress, type Outcome } from "./flow.ts";
 import { idle, line, waited } from "./ledger.ts";
 import { linkHarness } from "./harness.ts";
 import { extractPhase } from "./phase.ts";
-import { git, head } from "./shell.ts";
-import { createRun, openRun, readJsonl, watchSteering, writeJson, type Run } from "./state.ts";
-import { ignoreFactoryDir, runInVm, stamp } from "./vm.ts";
+import { createWorkspace, outsideRepos, projectsDir, resolveBases, type Repo } from "./repos.ts";
+import { git, heads } from "./shell.ts";
+import { createRun, resumeRun, saveRepos, watchSteering, writeJson, type Run } from "./state.ts";
+import { runInVm, stamp } from "./vm.ts";
 
+// Runs in the run's VM (vm.ts launches it there): the repos are the ones the launcher picked on the Mac, each cloned
+// at <projects>/<name> (FACTORY_PROJECTS, /work/.clones), each --base set by name.
 
 async function main(): Promise<void> {
   if (!process.env.FACTORY_VM) {
@@ -19,8 +22,8 @@ async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      base: { type: "string", default: "main" },
-      repo: { type: "string", default: process.cwd() },
+      base: { type: "string", multiple: true, default: [] },
+      repo: { type: "string", multiple: true, default: [] },
       agent: { type: "string", multiple: true, default: [] },
       "max-rounds": { type: "string", default: "3" },
       budget: { type: "string" },
@@ -30,7 +33,7 @@ async function main(): Promise<void> {
     },
   });
   const budget = values.budget === undefined ? undefined : parseDuration(values.budget);
-  const run = values.resume ? resumeRun({ worktree: resolve(values.resume), budget }) : await startRun({ values, positionals, budget });
+  const run = values.resume ? resumeRun({ workspace: resolve(values.resume), budget }) : await startRun({ values, positionals, budget });
   watchClock(run);
   line(`ui: https://factory.localhost/#${run.slug}`);
   watchSteering(run);
@@ -43,60 +46,46 @@ async function main(): Promise<void> {
     idle();
     console.error(`\n✗ ${outcome.reason}`);
   }
-  const result = { worktree: run.worktree, branch: run.branch, ...progress(run), ...outcome, head: head({ cwd: run.worktree }) };
+  saveRepos({ run, branches: Object.fromEntries(run.repos.filter((r) => committed({ run, repo: r })).map((r) => [r.name, r.branch])) });
+  const result = { workspace: run.workspace, branch: run.repos[0].branch, ...progress(run), ...outcome, heads: heads({ run }) };
   writeJson({ run, name: "result.json", value: result });
   idle();
-  console.log(`\nworktree: ${run.worktree}\nbranch:   ${run.branch}\noutcome:  ${result.outcome}${result.prUrl ? `\npr:       ${result.prUrl}` : ""}${result.reason && result.outcome !== "failed" ? `\nleft:     ${result.reason}` : ""}`);
+  console.log(`\nworkspace: ${run.workspace}\nbranch:    ${result.branch}\noutcome:   ${result.outcome}${(result.prUrls ?? []).map((url) => `\npr:        ${url}`).join("")}${result.reason && result.outcome !== "failed" ? `\nleft:      ${result.reason}` : ""}`);
   console.log(`FACTORY_RESULT ${join(run.dir, "result.json")}`);
   process.exitCode = result.outcome === "failed" ? 1 : 0;
 }
 
-// A new run: extract the phase, cut the worktree, record how it was started.
+// A new run: extract the phase, check it names no repo outside the run, cut the workspace, record how it was started.
+// The workspace sits beside the clones: /work/<slug>/<name> in the VM, so ../<other repo> resolves as on the Mac.
 async function startRun({ values, positionals, budget }: {
-  values: { base: string; repo: string; agent: string[]; "max-rounds": string; yes: boolean; "no-pr": boolean };
+  values: { base: string[]; repo: string[]; agent: string[]; "max-rounds": string; yes: boolean; "no-pr": boolean };
   positionals: string[];
   budget?: number;
 }): Promise<Run> {
   const [input, phaseArg = ""] = positionals;
   const maxRounds = Number(values["max-rounds"]);
   if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`--max-rounds must be a whole number ≥ 1, got ${values["max-rounds"]}`);
-  if (!input) throw new Error("usage: factory <plan-file | prompt> [phase] [--base main] [--repo .] [--agent agent=model:effort] [--budget 3h] [--yes] [--no-pr] | --resume <worktree> [--budget 4h]");
-  const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: resolve(values.repo) });
+  if (!input || !values.repo.length) throw new Error("usage: factory <plan-file | prompt> [phase] --repo <name>… [--base [name=]branch]… [--agent agent=model:effort] [--budget 3h] [--yes] [--no-pr] | --resume <workspace> [--budget 4h]");
   const inputPath = existsSync(input) ? resolve(input) : input;
   const agents = loadAgents({ overrides: values.agent });
+  const entries = values.repo.map((name) => ({ name, host: join(projectsDir(), name) }));
 
-  const { phase } = await extractPhase({ input: inputPath, phaseArg, agents, cwd: repo });
+  const { phase } = await extractPhase({ input: inputPath, phaseArg, agents, cwd: projectsDir() });
+  const outside = outsideRepos({ phase, repos: values.repo });
+  if (outside) throw new Error(outside);
   const slug = `${phase.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}-${stamp()}`;
-  const branch = `factory/${slug}`;
-  const worktree = join(dirname(repo), `${basename(repo)}.worktrees`, slug);
-  git({ args: ["worktree", "add", "-b", branch, worktree, values.base], cwd: repo });
-  ignoreFactoryDir(worktree);
-  linkHarness({ repo, worktree });
+  const bases = resolveBases({ repos: entries, base: values.base, previous: {} });
+  const { workspace, repos } = createWorkspace({ root: dirname(projectsDir()), slug, repos: entries.map((e) => ({ ...e, base: bases[e.name] })) });
+  for (const r of repos) linkHarness({ repo: r.host, worktree: join(workspace, r.name) });
   // In the VM the run's state lives on the host from its first write (the outbox's runs/<slug>/), for the Mac's page.
   if (process.env.FACTORY_STATE) {
     mkdirSync(join(process.env.FACTORY_STATE, slug), { recursive: true });
-    symlinkSync(join(process.env.FACTORY_STATE, slug), join(worktree, ".factory"));
+    symlinkSync(join(process.env.FACTORY_STATE, slug), join(workspace, ".factory"));
   }
 
-  const run = createRun({ repo, input: inputPath, slug, worktree, branch, base: values.base, maxRounds, budget, noPr: values["no-pr"], yes: values.yes, agent: values.agent });
+  const run = createRun({ input: inputPath, slug, workspace, repos, maxRounds, budget, noPr: values["no-pr"], yes: values.yes, agent: values.agent });
   // Drafted criteria reach me in preflight's design note.
   writeJson({ run, name: "phase.json", value: phase });
-  return run;
-}
-
-// A run picked up again: stages with an artifact are skipped. The stage that was cut short either
-// resumes its Claude session (its edits stay), or starts over from the commit it started on.
-function resumeRun({ worktree, budget }: { worktree: string; budget?: number }): Run {
-  const run = openRun({ worktree, change: budget === undefined ? {} : { budget } });
-  rmSync(join(run.dir, "result.json"), { force: true });
-  const { sessions, startedAt } = cutShort(run);
-  if (sessions.size) {
-    resumeSessions(sessions);
-    line(`↻ resuming ${[...sessions.keys()].join(", ")}`);
-  } else if (startedAt) {
-    git({ args: ["reset", "--hard", startedAt], cwd: worktree });
-    line(`↻ worktree reset to ${startedAt.slice(0, 7)}, where the unfinished stage began`);
-  }
   return run;
 }
 
@@ -121,25 +110,15 @@ function watchClock(run: Run): void {
   }, 10_000).unref();
 }
 
+// Whether the run left commits in this repo: the branch a later phase of the plan bases it on (state.ts repos.json).
+function committed({ run, repo }: { run: Run; repo: Repo }): boolean {
+  return git({ args: ["rev-list", "--count", `${repo.base}..HEAD`], cwd: join(run.workspace, repo.name) }) !== "0";
+}
+
 function minutes(ms: number): string {
   const m = Math.round(ms / 60_000);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 }
 
-// From events.jsonl: the last stage that started without finishing, and its Claude sessions that never ended.
-function cutShort(run: Run): { sessions: Map<string, string>; startedAt?: string } {
-  const file = join(run.dir, "events.jsonl");
-  const events = readJsonl<Record<string, string>>({ file });
-  const lastStart = events.findLastIndex((e) => e.type === "stage" && e.status === "start");
-  if (lastStart < 0) return { sessions: new Map() };
-  const after = events.slice(lastStart + 1);
-  if (after.some((e) => e.type === "stage" && e.status === "done")) return { sessions: new Map() };
-  const sessions = new Map<string, string>();
-  for (const e of after) {
-    if (e.type === "session") sessions.set(e.label, e.sessionId);
-    if (e.type === "session-end") sessions.delete(e.label);
-  }
-  return { sessions, startedAt: events[lastStart].head };
-}
 
 await main();

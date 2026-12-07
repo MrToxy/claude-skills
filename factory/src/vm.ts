@@ -1,20 +1,24 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { loadAgents } from "./agents.ts";
 import { startBastion } from "./bastion.ts";
 import { REVIEW_PATH, RULES_PATH, VERIFY_PATH } from "./artifacts.ts";
+import { catalog, checkPicks, confirmPicks, pick, resolveBases, type Entry } from "./repos.ts";
 import { moveLegacyRules } from "./rules.ts";
 import { exec, git, sh } from "./shell.ts";
-import { RUNS, UI_PORT } from "./state.ts";
+import { factoryHome, planStore, readRepos, RUNS, UI_PORT } from "./state.ts";
 
-// Every run is one microsandbox VM: the factory, its agents, gates, harness and browser run inside it with no Claude
-// sandbox. The VM gets no real credential: Claude's token is a microsandbox secret, swapped in at the network boundary
-// for its own host only, and GitHub is reached only through the host's bastion (src/bastion.ts), with my gh login. It reads the host repo, factory and ~/.claude rules read-only, and writes only the plan's
-// directory, the repo's plan stores and its outbox (<repo>/.factory/vms/<vm>/), where the branches and run state
-// land when the factory exits. A VM is removed only after a no-pr run; `just resume <vm>` starts any other again.
+// Every run is one microsandbox VM over the repos picked here, on the Mac: the factory, its agents, gates, harness
+// and browser run inside it with no Claude sandbox. The VM gets no real credential: Claude's token is a microsandbox
+// secret, swapped in at the network boundary for its own host only, and GitHub is reached only through the host's
+// bastions (src/bastion.ts, one per repo), with my gh login. It reads the repos, the plan, the factory and ~/.claude
+// rules read-only, and writes only the plan stores (~/.factory/plans/, prompts/) and its outbox (~/.factory/vms/<vm>/),
+// where the branches and run state land when the factory exits. A VM is removed only after a no-pr run;
+// `just resume <vm>` starts any other again.
 const HERE = dirname(dirname(new URL(import.meta.url).pathname));
 const IMAGE_DIR = join(HERE, "vm");
 // Skills beside the factory whose SKILL.md is an agent's prompt (agents.ts skillBody); enter.sh copies each next to
@@ -29,53 +33,93 @@ const SECRETS = [{ env: "CLAUDE_CODE_OAUTH_TOKEN", item: "factory-claude", hosts
 const CODEX = { env: "CODEX_CHATGPT_TOKEN", hosts: "chatgpt.com", provider: "chatgpt-swap" };
 const CODEX_MIN_LEFT_MS = 12 * 3600_000;
 
+// A run repo as the launcher knows it: its host checkout and base; <outbox>/repos.json keeps them for a resume.
+type VmRepo = { name: string; host: string; base: string };
+
 export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
     strict: false,
     options: {
-      repo: { type: "string", default: process.cwd() },
+      repo: { type: "string", multiple: true, default: [] },
+      base: { type: "string", multiple: true, default: [] },
+      agent: { type: "string", multiple: true, default: [] },
       resume: { type: "string" },
-      base: { type: "string", default: "main" },
+      yes: { type: "boolean", default: false },
       "no-pr": { type: "boolean", default: false },
       "vm-cpus": { type: "string", default: "6" },
       "vm-memory": { type: "string", default: "12G" },
     },
   });
-  const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: resolve(String(values.repo)) });
   const name = typeof values.resume === "string" ? values.resume : `factory-${stamp()}`;
-  const outbox = join(repo, ".factory", "vms", name);
+  const outbox = join(factoryHome(), "vms", name);
+  const input = positionals[0] && existsSync(positionals[0]) ? realpathSync(positionals[0]) : positionals[0];
   const env = { ...process.env, ...secretEnv() };
-  const ghUser = values["no-pr"] ? "" : sh({ cmd: "gh api user --jq .login", cwd: repo }).out.trim();
+  const ghUser = values["no-pr"] ? "" : sh({ cmd: "gh api user --jq .login", cwd: homedir() }).out.trim();
   const noPr = !values["no-pr"] && !/^[\w-]+$/.test(ghUser);
-  const args = innerArgs({ argv, noPr }).map((a) => (a === positionals[0] && existsSync(a) ? resolve(a) : a));
   if (noPr) console.log("gh is not logged in on this Mac: running with --no-pr");
   else if (ghUser) console.log(`github: as ${ghUser}, through the bastion`);
 
+  let repos: VmRepo[];
   if (values.resume) {
-    if (!existsSync(outbox)) throw new Error(`no VM ${name} for ${repo}: ${outbox} is missing`);
-    exec({ file: "msb", args: ["start", name], cwd: repo, env });
+    if (!existsSync(join(outbox, "repos.json"))) throw new Error(`no VM ${name}: ${join(outbox, "repos.json")} is missing`);
+    repos = JSON.parse(readFileSync(join(outbox, "repos.json"), "utf8")) as VmRepo[];
+    exec({ file: "msb", args: ["start", name], cwd: homedir(), env });
   } else {
-    const input = positionals[0];
+    if (!input) throw new Error("usage: just phase <plan-file | prompt> [phase] [--repo <name>]… [--base [name=]branch]… [flags]");
+    repos = await runRepos({ input, phase: String(positionals[1] ?? ""), repo: strings(values.repo), base: strings(values.base), agent: strings(values.agent), yes: values.yes === true });
+    mkdirSync(outbox, { recursive: true });
+    writeFileSync(join(outbox, "repos.json"), `${JSON.stringify(repos, null, 2)}\n`);
     try {
-      await createVm({ name, repo, outbox, env, plan: input && existsSync(input) ? dirname(resolve(input)) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
+      createVm({ name, repos, outbox, env, plan: existsSync(input) ? dirname(input) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
     } catch (error) {
       // msb can register the VM and then fail (an unset secret's env var): nothing ran in it, so it and its outbox go.
-      sh({ cmd: `msb rm -f -q ${name}`, cwd: repo });
+      sh({ cmd: `msb rm -f -q ${name}`, cwd: homedir() });
       rmSync(outbox, { recursive: true, force: true });
       throw error;
     }
   }
+  const args = innerArgs({ argv, noPr, repos }).map((a) => (a === positionals[0] ? input : a));
   // The Mac's page lists this run from the outbox; alive while this launcher is.
   writeFileSync(join(outbox, "pid"), `${process.pid}\n`);
   mkdirSync(dirname(RUNS), { recursive: true });
   appendFileSync(RUNS, `${JSON.stringify({ outbox, startedAt: new Date().toISOString() })}\n`);
   await ensureUi();
-  const stopBastion = startBastion({ repo, outbox });
-  const code = await enter({ name, repo, args, base: values.resume ? "" : String(values.base), resume: Boolean(values.resume) });
-  stopBastion();
-  return deliver({ name, repo, outbox, code });
+  const stops = repos.map((r) => startBastion({ repo: r.host, bare: join(outbox, "git", `${r.name}.git`), dir: join(outbox, "bastion", r.name) }));
+  const code = await enter({ name, repos, args, resume: Boolean(values.resume) });
+  for (const stop of stops) stop();
+  return deliver({ name, repos, outbox, code });
+}
+
+// The run's repos, decided here before any VM: --repo names (or paths) from the projects folder, else the repos
+// agent's pick, which I approve with each base unless --yes, no terminal, or the plan's last phase used the same.
+// Each base from --base, the plan's previous phase (its store's repos.json), then main.
+async function runRepos({ input, phase, repo, base, agent, yes }: {
+  input: string; phase: string; repo: string[]; base: string[]; agent: string[]; yes: boolean;
+}): Promise<VmRepo[]> {
+  const entries = catalog();
+  const saved = existsSync(input) ? readRepos({ store: planStore({ input, slug: "", repos: [] }) }) : { repos: [] as string[], previous: {} };
+  let names = repo.map((r) => entries.find((e) => e.name === r || (existsSync(r) && e.host === realpathSync(r)))?.name ?? r);
+  if (names.length) checkPicks({ picks: names, catalog: entries });
+  else {
+    const picks = await pick({ input, phase, catalog: entries, agents: loadAgents({ overrides: agent }) });
+    names = picks.map((p) => p.repo);
+    const same = names.length === saved.repos.length && names.every((n) => saved.repos.includes(n));
+    if (!yes && !same && process.stdin.isTTY)
+      names = await confirmPicks({ picks, bases: resolveBases({ repos: chosen({ entries, names }), base, previous: saved.previous }), catalog: entries });
+  }
+  const picked = chosen({ entries, names });
+  const bases = resolveBases({ repos: picked, base, previous: saved.previous });
+  return picked.map((e) => ({ name: e.name, host: e.host, base: bases[e.name] }));
+}
+
+function chosen({ entries, names }: { entries: Entry[]; names: string[] }): Entry[] {
+  return names.map((n) => entries.find((e) => e.name === n)!);
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 }
 
 // The token values, read from Keychain into the launcher's environment for msb, which keeps them on the host.
@@ -108,51 +152,78 @@ function chatgptLogin(): { token: string; account: string } | null {
   return { token, account };
 }
 
-// The factory's own arguments: the launcher's flags and --repo dropped (the VM sets its clone), --resume dropped
-// (enter.sh finds the VM's one worktree).
-function innerArgs({ argv, noPr }: { argv: string[]; noPr: boolean }): string[] {
+// The factory's own arguments: the launcher's flags dropped, --repo and --base replaced by the repos decided here
+// (by name: the VM clones each into its projects folder), --resume dropped (enter.sh finds the VM's one workspace).
+function innerArgs({ argv, noPr, repos }: { argv: string[]; noPr: boolean; repos: VmRepo[] }): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (["--repo", "--resume", "--vm-cpus", "--vm-memory"].includes(a)) i++;
-    else if (!/^--(repo|resume|vm-cpus|vm-memory)=/.test(a)) out.push(a);
+    if (LAUNCHER_FLAGS.includes(a)) i++;
+    else if (!LAUNCHER_FLAGS.some((f) => a.startsWith(`${f}=`))) out.push(a);
   }
-  return noPr ? [...out, "--no-pr"] : out;
+  const picked = repos.flatMap((r) => ["--repo", r.name, "--base", `${r.name}=${r.base}`]);
+  return [...out, ...picked, ...(noPr ? ["--no-pr"] : [])];
 }
 
-async function createVm({ name, repo, outbox, env, plan, cpus, memory }: {
-  name: string; repo: string; outbox: string; env: NodeJS.ProcessEnv; plan?: string; cpus: string; memory: string;
-}): Promise<void> {
+const LAUNCHER_FLAGS = ["--repo", "--base", "--resume", "--vm-cpus", "--vm-memory"];
+
+// Per repo, first: the VM reads the host checkout read-only, so rules from before the move to .claude/ are moved here.
+function createVm({ name, repos, outbox, env, plan, cpus, memory }: {
+  name: string; repos: VmRepo[]; outbox: string; env: NodeJS.ProcessEnv; plan?: string; cpus: string; memory: string;
+}): void {
   mkdirSync(join(outbox, "runs"), { recursive: true });
-  ignoreFactoryDir(repo);
-  // The VM reads the host checkout read-only: rules from before the move to .claude/ are moved here.
-  moveLegacyRules({ repo });
-  if (!existsSync(join(outbox, "repo.git"))) git({ args: ["init", "-q", "--bare", join(outbox, "repo.git")], cwd: repo });
-  const plans = join(repo, ".factory", "plans");
-  mkdirSync(plans, { recursive: true });
+  for (const repo of repos) {
+    moveLegacyRules({ repo: repo.host });
+    const bare = join(outbox, "git", `${repo.name}.git`);
+    if (!existsSync(bare)) {
+      mkdirSync(dirname(bare), { recursive: true });
+      git({ args: ["init", "-q", "--bare", bare], cwd: repo.host });
+    }
+  }
+  for (const dir of ["plans", "prompts"]) mkdirSync(join(factoryHome(), dir), { recursive: true });
   const home = stageHome({ outbox, codexAccount: env[CODEX.env] ? chatgptLogin()?.account : undefined });
-  // Presented as the VM's node user (uid 1000), which runs the factory: git refuses a repo another uid owns.
-  const node = "uid=1000,gid=1000";
-  // A linked worktree's .git is a file naming the main repo's git dir by host path: mounted at that path, read-only.
-  const common = resolve(repo, git({ args: ["rev-parse", "--git-common-dir"], cwd: repo }));
-  const mounts = [
-    ...(common === join(repo, ".git") ? [] : [`${common}:${common}:ro,${node}`]),
-    `${repo}:/host/repo:ro,${node}`, `${HERE}:/host/factory:ro,${node}`,
-    ...SKILLS.map((skill) => `${join(dirname(HERE), skill)}:/host/skills/${skill}:ro,${node}`), `${home}:/host/home:ro,${node}`,
-    `${outbox}:/host/out:${node}`, `${plans}:/host/plans:${node}`, ...(plan ? [`${plan}:${plan}:${node}`] : []),
-  ];
   const secrets = [...SECRETS, CODEX].filter((s) => env[s.env]).flatMap((s) => ["--secret", `${s.env}@${s.hosts}`]);
   exec({
     file: "msb",
     args: [
       "create", "--name", name, "-c", cpus, "-m", memory, "--net", "public",
       "--mount-owned", "/var/lib/docker:kind=disk,size=40G",
-      ...mounts.flatMap((m) => ["--mount-dir", m]), ...secrets, ensureImage(),
+      ...vmArgs({ repos: repos.map((r) => ({ ...r, common: commonDir({ repo: r.host }) })), outbox, home, plan, factory: HERE, factoryHome: factoryHome() }),
+      ...secrets, ensureImage(),
     ],
-    cwd: repo,
+    cwd: homedir(),
     env,
   });
-  console.log(`vm: ${name} (${cpus} cpus, ${memory})`);
+  console.log(`vm: ${name} (${cpus} cpus, ${memory}): ${repos.map((r) => `${r.name} ← ${r.base}`).join(", ")}`);
+}
+
+// A linked worktree's .git is a file naming the main repo's git dir by host path; the VM needs it at that path.
+function commonDir({ repo }: { repo: string }): string {
+  return resolve(repo, git({ args: ["rev-parse", "--git-common-dir"], cwd: repo }));
+}
+
+// The VM's mounts, as msb flags: each run repo read-only at /host/repos/<name> (with its git dir when it is a linked
+// worktree), the plan's folder read-only at its own path (the plan store is keyed on it), the factory, skills and
+// staged home read-only; writable only the outbox and the plan stores. Owned by the VM's node user (uid 1000), which
+// runs the factory: git refuses a repo another uid owns.
+export function vmArgs({ repos, outbox, home, plan, factory, factoryHome }: {
+  repos: { name: string; host: string; common: string }[]; outbox: string; home: string; plan?: string; factory: string; factoryHome: string;
+}): string[] {
+  const node = "uid=1000,gid=1000";
+  const mounts = [
+    ...repos.flatMap((r) => [
+      `${r.host}:/host/repos/${r.name}:ro,${node}`,
+      ...(r.common === join(r.host, ".git") ? [] : [`${r.common}:${r.common}:ro,${node}`]),
+    ]),
+    `${factory}:/host/factory:ro,${node}`,
+    ...SKILLS.map((skill) => `${join(dirname(factory), skill)}:/host/skills/${skill}:ro,${node}`),
+    `${home}:/host/home:ro,${node}`,
+    `${outbox}:/host/out:${node}`,
+    `${join(factoryHome, "plans")}:/host/plans:${node}`,
+    `${join(factoryHome, "prompts")}:/host/prompts:${node}`,
+    ...(plan ? [`${plan}:${plan}:ro,${node}`] : []),
+  ];
+  return mounts.flatMap((m) => ["--mount-dir", m]);
 }
 
 // The base image, tagged by its Dockerfile's hash: rebuilt with the host's Docker and loaded when the file changes.
@@ -199,16 +270,17 @@ function codexConfig({ config, account }: { config: string; account: string }): 
 }
 
 // Runs enter.sh in the VM on this terminal, so questions and approvals reach me as they do on the host.
-// No token values here: only `msb create` and `msb start` read them.
-function enter({ name, repo, args, base, resume }: {
-  name: string; repo: string; args: string[]; base: string; resume: boolean;
-}): Promise<number> {
-  const who = (key: string) => sh({ cmd: `git config ${key}`, cwd: repo }).out.trim();
-  const vars = { GIT_NAME: who("user.name"), GIT_EMAIL: who("user.email"), VM_NAME: name, REPO_NAME: basename(repo), ORIGIN: httpsOrigin({ repo }), BASE: base, RESUME: resume ? "1" : "" };
+// No token values here: only `msb create` and `msb start` read them. REPOS: one "name base origin" line per repo.
+function enter({ name, repos, args, resume }: { name: string; repos: VmRepo[]; args: string[]; resume: boolean }): Promise<number> {
+  const who = (key: string) => sh({ cmd: `git config ${key}`, cwd: repos[0].host }).out.trim();
+  const vars = {
+    GIT_NAME: who("user.name"), GIT_EMAIL: who("user.email"), VM_NAME: name, RESUME: resume ? "1" : "",
+    REPOS: repos.map((r) => `${r.name} ${r.base} ${httpsOrigin({ repo: r.host })}`).join("\n"),
+  };
   const child = spawn("msb", [
     "exec", ...(process.stdin.isTTY ? ["--tty"] : []), name, "--",
     "env", ...Object.entries(vars).map(([k, v]) => `${k}=${v}`), "bash", "/host/factory/vm/enter.sh", ...args,
-  ], { cwd: repo, stdio: "inherit" });
+  ], { cwd: homedir(), stdio: "inherit" });
   return new Promise((done) => child.on("close", (code) => done(code ?? 1)));
 }
 
@@ -227,42 +299,66 @@ async function ensureUi(): Promise<void> {
   if (!up) spawn(join(HERE, "node_modules", ".bin", "tsx"), [join(HERE, "src", "serve.ts")], { detached: true, stdio: "ignore" }).unref();
 }
 
-// Brings the factory branches into the host repo. A no-pr run's VM is removed; any other is stopped, its disk kept,
-// for `just resume <vm>`: an opened PR's too, for the comments and CI that come after.
-function deliver({ name, repo, outbox, code }: { name: string; repo: string; outbox: string; code: number }): number {
-  sh({ cmd: `git fetch -q ${JSON.stringify(join(outbox, "repo.git"))} '+refs/heads/factory/*:refs/heads/factory/*'`, cwd: repo });
-  // Rules and REVIEW.md the run's interview wrote (src/rules.ts); ones already on the host, written since, are kept.
-  for (const path of [RULES_PATH, REVIEW_PATH]) {
-    const sent = join(outbox, basename(path));
-    if (!existsSync(sent) || existsSync(join(repo, path))) continue;
-    mkdirSync(dirname(join(repo, path)), { recursive: true });
-    copyFileSync(sent, join(repo, path));
-    gitExclude({ dir: repo, pattern: `/${path}` });
-  }
-  // The harness and recipes the local-stack stage built and proved (src/harness.ts sendBack): the harness into the
-  // repo's git-excluded verify skill, the recipes into the local-stack skill beside the factory.
-  if (existsSync(join(outbox, "verify"))) {
-    cpSync(join(outbox, "verify"), join(repo, VERIFY_PATH), { recursive: true });
-    gitExclude({ dir: repo, pattern: `/${VERIFY_PATH}` });
-    console.log(`harness: copied to ${join(repo, VERIFY_PATH)}`);
-  }
+// Brings each repo's factory branches into its host checkout, then the plan update I approved into the plan (the VM
+// mounts it read-only). A no-pr run's VM is removed; any other is stopped, its disk kept, for `just resume <vm>`:
+// an opened PR's too, for the comments and CI that come after.
+function deliver({ name, repos, outbox, code }: { name: string; repos: VmRepo[]; outbox: string; code: number }): number {
+  for (const repo of repos) deliverRepo({ repo, outbox });
   if (existsSync(join(outbox, "recipes"))) cpSync(join(outbox, "recipes"), join(dirname(HERE), "local-stack", "recipes"), { recursive: true });
-  const results = existsSync(join(outbox, "runs"))
-    ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug, "result.json")).filter(existsSync)
-    : [];
+  const runs = existsSync(join(outbox, "runs")) ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug)) : [];
+  for (const dir of runs) applyPlanUpdate({ dir });
+  const results = runs.map((dir) => join(dir, "result.json")).filter(existsSync);
   const outcome = results.length ? (JSON.parse(readFileSync(results[0], "utf8")) as { outcome: string }).outcome : "unknown";
   // The VM printed its own FACTORY_RESULT, a path inside it; this one is on the host, and last.
   const report = () => results.length && console.log(`FACTORY_RESULT ${results[0]}`);
   if (outcome === "no-pr") {
-    sh({ cmd: `msb stop ${name}; msb rm ${name}`, cwd: repo });
+    sh({ cmd: `msb stop ${name}; msb rm ${name}`, cwd: homedir() });
     console.log(`vm ${name} removed; run state in ${join(outbox, "runs")}`);
   } else {
-    sh({ cmd: `msb stop ${name}`, cwd: repo });
+    sh({ cmd: `msb stop ${name}`, cwd: homedir() });
     console.log(`vm ${name} stopped (${outcome}). Resume with: just resume ${name}`);
   }
   report();
   return code;
 }
+
+// One repo's branches from its outbox git, the rules and REVIEW.md the run's interview wrote (src/rules.ts; ones
+// already on the host, written since, are kept), and the harness the local-stack stage built and proved
+// (src/harness.ts sendBack), into the repo's git-excluded verify skill.
+function deliverRepo({ repo, outbox }: { repo: VmRepo; outbox: string }): void {
+  const bare = join(outbox, "git", `${repo.name}.git`);
+  if (existsSync(bare)) sh({ cmd: `git fetch -q ${JSON.stringify(bare)} '+refs/heads/factory/*:refs/heads/factory/*'`, cwd: repo.host });
+  for (const path of [RULES_PATH, REVIEW_PATH]) {
+    const sent = join(outbox, "rules", repo.name, basename(path));
+    if (!existsSync(sent) || existsSync(join(repo.host, path))) continue;
+    mkdirSync(dirname(join(repo.host, path)), { recursive: true });
+    copyFileSync(sent, join(repo.host, path));
+    gitExclude({ dir: repo.host, pattern: `/${path}` });
+  }
+  const harness = join(outbox, "verify", repo.name);
+  if (existsSync(harness)) {
+    cpSync(harness, join(repo.host, VERIFY_PATH), { recursive: true });
+    gitExclude({ dir: repo.host, pattern: `/${VERIFY_PATH}` });
+    console.log(`harness: copied to ${join(repo.host, VERIFY_PATH)}`);
+  }
+}
+
+// The plan update I said yes to in the VM (plan-update.json applied): its new text, after the first separator of
+// plan-update.md, written to the plan here.
+function applyPlanUpdate({ dir }: { dir: string }): void {
+  const file = join(dir, "plan-update.json");
+  if (!existsSync(file)) return;
+  const update = JSON.parse(readFileSync(file, "utf8")) as { applied: boolean; plan?: string };
+  const proposal = join(dir, "plan-update.md");
+  if (!update.applied || !update.plan || !existsSync(proposal) || !existsSync(update.plan)) return;
+  const text = readFileSync(proposal, "utf8");
+  const at = text.indexOf(PLAN_SEPARATOR);
+  if (at < 0) return;
+  writeFileSync(update.plan, text.slice(at + PLAN_SEPARATOR.length));
+  console.log(`plan: updated ${update.plan}`);
+}
+
+const PLAN_SEPARATOR = "\n\n---\n\n";
 
 // .factory/ is run state (worktrees) or VM outboxes and plan stores (the checkout), never part of a branch.
 export function ignoreFactoryDir(dir: string): void {

@@ -1,6 +1,7 @@
 # factory
 
-Implements ONE phase of a plan, runs the verification loop, builds a demo, opens one PR.
+Implements ONE phase of a plan over one or more repos, runs the verification loop, builds a demo, opens one PR per
+repo it changed.
 TypeScript on the Claude Agent SDK + the Codex CLI. Plan: [`PLAN.md`](PLAN.md).
 
 ## Install
@@ -27,20 +28,22 @@ gates, the repo's harness, Docker and Chromium all run inside it, as the `node` 
   security add-generic-password -U -s factory-claude -a factory -w  # paste it at the prompt
   ```
 - **GitHub**: through the bastion only (`src/bastion.ts`), with the Mac's `gh` login; not logged in → `--no-pr`.
-  The VM's `gh` is a shim (`vm/gh`) that sends each call through the outbox (`bastion/<id>.req`, answered in
+  The VM's `gh` is a shim (`vm/gh`) that sends each call through the outbox to the bastion of the repo it runs in (`bastion/<repo>/<id>.req`, answered in
   `.res`, both kept as the run's GitHub log). Deny by default; allowed, on the run's own PR and branch only:
   `pr view|diff|checks|create|edit (title, body)|comment|ready`, `run list|view|rerun --failed` on the run's branch,
   `api` GET of the PR's comments, reviews and files, and replies to its review comments. Never a merge, close,
   reopen, base change, GraphQL, or another repo. `git push origin` in the VM lands in the outbox; the host pushes
   only `factory/<slug>`, fast-forward only, before each call. Tests: `just test`.
-- **Reads** (read-only): the repo (cloned inside), the factory, `~/.claude/{CLAUDE.md,agents,skills}` and
-  `~/.codex/config.toml` copied per run (never settings.json, credentials or transcripts), the repo's
-  `.claude/skills/verify/` (the harness, untracked: copied once; tracked: in the clone). **Writes**: the plan file's directory, the repo's `.factory/plans/`, and the run's outbox
-  `<repo>/.factory/vms/<vm>/` (factory branches, fetched into the repo when the run exits; `runs/<slug>/` = the
-  worktree's `.factory/`).
+- **Reads** (read-only): each run repo at `/host/repos/<name>` (cloned inside, to `/work/.clones/<name>`), the plan
+  file's folder, the factory, `~/.claude/{CLAUDE.md,agents,skills}` and `~/.codex/config.toml` copied per run (never
+  settings.json, credentials or transcripts), each repo's `.claude/skills/verify/` (the harness, untracked: copied
+  once; tracked: in the clone). **Writes**: the plan stores (`~/.factory/plans/`, `prompts/`) and the run's outbox
+  `~/.factory/vms/<vm>/`: `git/<name>.git` (each repo's factory branches, fetched into it when the run exits),
+  `runs/<slug>/` (the workspace's `.factory/`), `repos.json` (the run's repos and bases, for a resume). A plan update
+  you approve in the VM is written to the plan file by the launcher.
 - **Network**: public internet; not the Mac's services or the LAN.
 - **Lifetime**: one VM per run (`factory-<stamp>`), removed after a `no-pr` run, stopped otherwise (disk kept, an
-  opened PR's too): `just resume <vm>` from the repo starts it again. Discard: `msb rm <vm>`.
+  opened PR's too): `just resume <vm>` starts it again. Discard: `msb rm <vm>`.
 - **Size**: `--vm-cpus 6 --vm-memory 12G` by default.
 - **Codex**: on my ChatGPT subscription. The access token in the Mac's `~/.codex/auth.json` (10 days; Codex on the
   Mac refreshes it) is a secret for `chatgpt.com`; the VM's Codex config uses a custom provider (`chatgpt-swap`) that
@@ -50,13 +53,21 @@ gates, the repo's harness, Docker and Chromium all run inside it, as the `node` 
 
 ## Run a phase
 
-From the target repo:
+A run's repos come from the projects folder, `~/factory/projects/` (`FACTORY_PROJECTS`): each entry a clone, or a
+link to a checkout, of one GitHub repo, named by its path from the entries' common ancestor (`websites/server`).
+`just -f …/factory/justfile project add <github-url|path>` adds one; `project ls` lists them.
 
 ```sh
-just -f ~/Documents/Development/claude-skills/factory/justfile phase docs/plans/kanban.md "Phase 2"
-just -f …/factory/justfile phase docs/plans/kanban.md "Phase 3" factory/phase-2-…   # stack on phase 2
-just -f …/factory/justfile phase "Add a soft-delete to trucks"                     # a plain prompt
+just -f ~/Documents/Development/claude-skills/factory/justfile phase ~/plans/kanban.md "Phase 2"   # the repos agent picks, you approve
+just -f …/factory/justfile phase ~/plans/kanban.md "Phase 3"                     # same repos as phase 2, each on phase 2's branch
+just -f …/factory/justfile phase "Add a soft-delete to trucks" "" --repo bisondesk --base develop   # a plain prompt, one repo
 ```
+
+Without `--repo`, a no-tools agent on the Mac reads the plan and the folder's entries and proposes the repos, each with
+its base, for your yes (any other answer: the names to use instead). `--yes`, no terminal, or the same repos as the
+plan's last phase take the proposal. A phase that names a repo outside the run stops, naming the `--repo` to add. Each
+run is a workspace, `<slug>/` with one worktree per repo, all on `factory/<slug>`; a repo the phase leaves unchanged
+gets no commit and no PR.
 
 Or from an agent: `/factory …` (Claude Code), `/skill:factory …` (pi), `$factory …` (Codex).
 It opens the run in an Orca terminal and asks you its questions in the agent's session. Install, arguments,
@@ -67,7 +78,8 @@ risk rules): [`SETUP.md`](SETUP.md).
 |---|---|
 | `input` | plan file (any format) or a prompt |
 | `phase` | as written in the plan; `""` = the whole input is one phase |
-| `base` | branch to start from (default `main`) |
+| `--repo <name\|path>` | a projects-folder entry the run changes, repeatable, in merge order (an SDK before its consumers); none → the repos agent picks |
+| `--base [name=]branch` | a repo's base, repeatable: `name=branch` for that repo, a plain branch for every repo that has it; default: the branch the plan's previous phase left in the repo, else `main` |
 | `--agent <agent>=model:effort` | per-run model override of `agents/<agent>.md`, repeatable; arrays: `review=opus:high,codex:high` |
 | `--yes` | nobody at the terminal: blocking questions take the agent's default (`by: auto`); plan updates and gate recipes are proposed, never applied |
 | `--no-pr` | everything except push + PR |
@@ -78,10 +90,11 @@ A run prints each stage (`▶ implement`, `✓ just test`, tool calls, Claude se
 ends with:
 
 ```
-worktree: ~/code/bisondesk.worktrees/soft-delete-trucks-202610270800
-branch:   factory/soft-delete-trucks-202610270800
-outcome:  pr            # pr | no-pr | replan | failed
-pr:       https://github.com/…/pull/812
+workspace: /work/soft-delete-trucks-202610270800
+branch:    factory/soft-delete-trucks-202610270800
+outcome:   pr            # pr | no-pr | replan | failed
+pr:        https://github.com/…/bisondesk/pull/812
+pr:        https://github.com/…/bisondesk-client/pull/430
 FACTORY_RESULT …/.factory/result.json
 ```
 
@@ -122,8 +135,8 @@ Read top-down in `buildPhase` (`src/flow.ts`). Each stage writes an artifact (sc
 and the script checks it before the next stage starts ("agent proposes, code disposes"):
 
 ```
-extract phase ── not found / ambiguous → exit, no worktree
-worktree <repo>.worktrees/<slug>, branch factory/<slug>
+extract phase ── not found / ambiguous / names a repo outside the run → exit, no workspace
+workspace <slug>/<name> per repo, branch factory/<slug> in each; per-repo stages (commands, review-rules, conventions) write { <name>: … }
 stage             artifact                 checked
 commands          commands.json            justfile exists, each required recipe (`just --show`); drafted + approved if missing; baseline
 review-rules      review-rules.json        `.claude/review-rules.yml` read once, from base if committed there, else the main checkout (unreadable or misshapen → fails); absent → the review-rules agent (the `review-rules` skill) reads the repo, asks you (even on --yes), propose_rules (rules + REVIEW.md) until you approve; both saved git-excluded in the main checkout (a VM run sends them back through its outbox)
@@ -142,17 +155,19 @@ gates.fix × N     gates.fix-N.json         then another review round when the f
 evidence × 1–2    evidence-N.json          one item per criterion, worktree clean; a held walkthrough left its file. Round 1, first: UI files changed and no screenshot/video criterion → asks you (--yes stops). The agent uses the change as its consumer would (browser, client, CLI, calling code, tests) and writes each criterion's walkthrough as commands, plus a command per named test; the script clears .factory/evidence/ and runs them itself: exit code decides, a step after a red one isn't run. Last, each green named test runs again with the phase's product files restored to start (its test files kept), then put back (`base`). Round 2 gets round 1's not-proven criteria to prove
 verify-done × 1–2 verify-done-N.json       each unmet criterion is a fail (something shows it broken) or not-proven (nothing shows it either way). code: a red step or test → fail; no steps, a named test not in the diff, not printed by its run, marked skipped in its file, or green on base → not-proven. look (Claude): each screenshot/video criterion from its screenshots alone (none captured → not-proven; video is for you). verify: code, tests, the script's results (not the evidence agent's account) against its contract, crossed non-goals, gamed checks (weakened or skipped tests, mocks of the code under test, hardcoded answers), the design's Done. Anything left → one fix + gates round (only not-proven → fix may write test files only), a review of what that fix changed (its findings go to the PR unfixed), evidence + verify-done again, still unmet → draft PR
 demo              demo.json                a command, worktree clean; files in .factory/demo/
-pr                pr.json                  url is a PR; push, gh pr create (or the open one), /visual-pr, attention block
+pr                pr.json                  one PR per changed repo, in --repo order, each saved as it opens (a resume skips those); push, gh pr create (or the open one), /visual-pr, attention block; then each body gets its sibling PRs, the merge order and the heads verified against; a consumer of an SDK the phase changed is a draft (needs SDK publish + re-pin)
 plan-update       plan-update.json         proposed edits to later phases; applied only on your yes; failure is not fatal
 ```
 
-Everything the run knows is in `<worktree>/.factory/` (git-ignored): the artifacts above, `result.json`,
+Everything the run knows is in `<workspace>/.factory/` (outside every repo): the artifacts above, `result.json`,
 `log.jsonl` (stage durations), `events.jsonl` (what the progress page and resume read; one `agent` event per call with its stage, model, time, tokens and cost), `trace/<id>.jsonl` (per agent call: prompt, each tool call with input and output, final answer; fetched when its row opens on the page), `steer.md`,
 `phase.json`, `run.json`, `replan.md`, `plan-update.md`.
 
-Decisions (`questions.jsonl`) are the plan's, shared by its phases: `<repo>/.factory/plans/<name>-<hash>/`, also
-git-ignored and never committed; `run.json` `store` points at it. A phase sees every earlier phase's, merged or
-not. Nothing deletes a plan's store yet (TODO.md). A prompt run keeps its own in `.factory/`.
+Decisions (`questions.jsonl`) are the plan's, shared by its phases whatever repos they touch:
+`~/.factory/plans/<name>-<hash>/` (`FACTORY_HOME`; a store left in a repo's `.factory/plans/` is copied there on first
+use), with `repos.json` (the repos each phase used and the branch it left in each); `run.json` `store` points at it.
+A phase sees every earlier phase's, merged or not. Nothing deletes a plan's store yet (TODO.md). A prompt run keeps
+its own in `~/.factory/prompts/<slug>/`.
 
 ## Recovery
 

@@ -10,6 +10,7 @@ import { harnessFiles, limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { commitAll, git, live, tail } from "./shell.ts";
+import type { Repo } from "./repos.ts";
 import { contractText, designText, readDesign, readPhase, runTools, type Run } from "./state.ts";
 import { gitExclude, stamp } from "./vm.ts";
 
@@ -33,15 +34,17 @@ const found = z.object({
 // skill's proof; then the script runs its own proof, whose exit code is the verdict. Built pieces leave the VM only
 // once READY.
 export async function prepareHarness({ run, agents }: { run: Run; agents: Agents }): Promise<LocalStack> {
-  const home = join(run.worktree, VERIFY_PATH);
+  const repo = harnessRepo(run);
+  const code = join(run.workspace, repo.name);
+  const home = join(code, VERIFY_PATH);
   const before = { harness: digests({ dir: home }), recipes: digests({ dir: RECIPES }) };
   const { data } = await runAgent({
     role: agents["local-stack"],
     label: "local-stack",
-    cwd: run.worktree,
+    cwd: code,
     schema: found,
     editsHarness: true,
-    hooks: { PreToolUse: [limitWrites({ cwd: run.worktree, allow: ({ path }) => inside({ dirs: [home, RECIPES], file: resolve(run.worktree, path) }), why: `Only the harness (${VERIFY_PATH}) and the recipes (${RECIPES}) are yours to write; the implement stage builds the phase.` })] },
+    hooks: { PreToolUse: [limitWrites({ cwd: code, allow: ({ path }) => inside({ dirs: [home, RECIPES], file: resolve(code, path) }), why: `Only the harness (${VERIFY_PATH}) and the recipes (${RECIPES}) are yours to write; the implement stage builds the phase.` })] },
     mcpServers: runTools({ run, by: "local-stack" }),
     vars: {
       skill: skillBody({ name: "local-stack" }),
@@ -50,23 +53,34 @@ export async function prepareHarness({ run, agents }: { run: Run; agents: Agents
       contract: contractText(run),
       home,
       skilldir: LOCAL_STACK,
-      worktree: run.worktree,
+      worktree: code,
       id: `factory-${run.slug}-agent-${stamp()}`,
     },
   });
-  const outside = git({ args: ["status", "--porcelain", "--", ".", `:!${VERIFY_PATH}`], cwd: run.worktree });
-  if (outside) throw new Error(`the local-stack agent changed files outside the harness: ${outside.split("\n").slice(0, 5).join(", ")}`);
+  const outside = run.repos.flatMap((r) =>
+    git({ args: ["status", "--porcelain", "--", ".", ...(r.name === repo.name ? [`:!${VERIFY_PATH}`] : [])], cwd: join(run.workspace, r.name) }).split("\n").filter(Boolean).map((l) => `${r.name}: ${l}`));
+  if (outside.length) throw new Error(`the local-stack agent changed files outside the harness: ${outside.slice(0, 5).join(", ")}`);
   // A harness built here from nothing is untracked: kept out of the phase's commits like the main checkout's.
-  if (existsSync(home) && !tracked({ run })) gitExclude({ dir: run.worktree, pattern: `/${VERIFY_PATH}` });
+  if (existsSync(home) && !tracked({ cwd: code })) gitExclude({ dir: code, pattern: `/${VERIFY_PATH}` });
   const changed = [
     ...changedFiles({ before: before.harness, after: digests({ dir: home }) }).map((f) => join(VERIFY_PATH, f)),
     ...changedFiles({ before: before.recipes, after: digests({ dir: RECIPES }) }).map((f) => join("recipes", f)),
   ];
-  if (!data.harness) return { harness: null, needs: data.needs, recipes: data.recipes, proof: null, changed };
-  const dir = resolve(run.worktree, data.harness);
-  const proof = await proveHarness({ dir, id: `factory-${run.slug}-${stamp()}`, code: run.worktree });
-  if (proof.code === 0) sendBack({ run, dir: home, changed });
-  return { harness: dir, needs: data.needs, recipes: data.recipes, proof, changed };
+  if (!data.harness) return { harness: null, repo: null, needs: data.needs, recipes: data.recipes, proof: null, changed };
+  const dir = resolve(code, data.harness);
+  const proof = await proveHarness({ dir, id: `factory-${run.slug}-${stamp()}`, code });
+  if (proof.code === 0) sendBack({ run, repo, dir: home, changed });
+  return { harness: dir, repo: repo.name, needs: data.needs, recipes: data.recipes, proof, changed };
+}
+
+// The run repo whose harness the phase uses: the one the local-stack stage settled, else the first in --repo order
+// that has one, else the first.
+function harnessRepo(run: Run): Repo {
+  const settled = join(run.dir, "local-stack.json");
+  const name = existsSync(settled) ? (JSON.parse(readFileSync(settled, "utf8")) as LocalStack).repo : null;
+  return run.repos.find((r) => r.name === name)
+    ?? run.repos.find((r) => existsSync(join(run.workspace, r.name, VERIFY_PATH, "harness.json")))
+    ?? run.repos[0];
 }
 
 // The built needs with no account of their recipe: none named, a named one this stage did not write, or no reason
@@ -103,20 +117,20 @@ function redSteps({ report }: { report: string }): string[] {
 // clone goes when the VM does, so it and any recipe go out through the outbox and the launcher copies them to the Mac
 // (vm.ts deliver). On the Mac itself, the worktree's harness is the main checkout's (linkHarness) and the recipes are
 // the skill's own: already in place.
-function sendBack({ run, dir, changed }: { run: Run; dir: string; changed: string[] }): void {
+function sendBack({ run, repo, dir, changed }: { run: Run; repo: Repo; dir: string; changed: string[] }): void {
   if (!changed.length) return;
-  const harness = tracked({ run });
-  if (harness) commitAll({ cwd: run.worktree, message: `chore(verify): local harness for ${readPhase(run).title}` });
+  const harness = tracked({ cwd: join(run.workspace, repo.name) });
+  if (harness) commitAll({ run: { workspace: run.workspace, repos: [repo] }, message: `chore(verify): local harness for ${readPhase(run).title}` });
   if (!process.env.FACTORY_STATE) return;
   const outbox = dirname(process.env.FACTORY_STATE);
   const own = (src: string) => !basename(src).startsWith(".") && basename(src) !== "node_modules";
-  if (!harness && existsSync(dir)) cpSync(dir, join(outbox, "verify"), { recursive: true, dereference: true, filter: (src) => src === dir || own(src) });
+  if (!harness && existsSync(dir)) cpSync(dir, join(outbox, "verify", repo.name), { recursive: true, dereference: true, filter: (src) => src === dir || own(src) });
   if (existsSync(RECIPES)) cpSync(RECIPES, join(outbox, "recipes"), { recursive: true });
   line(`  harness: ${changed.length} file(s) sent back to the Mac: ${changed.slice(0, 5).join(", ")}`);
 }
 
-function tracked({ run }: { run: Run }): boolean {
-  return Boolean(git({ args: ["ls-files", "--", VERIFY_PATH], cwd: run.worktree }));
+function tracked({ cwd }: { cwd: string }): boolean {
+  return Boolean(git({ args: ["ls-files", "--", VERIFY_PATH], cwd }));
 }
 
 // An untracked harness lives once, in the main checkout; a new worktree links to it, so runs and people share one.
@@ -129,12 +143,17 @@ export function linkHarness({ repo, worktree }: { repo: string; worktree: string
   gitExclude({ dir: repo, pattern: `/${VERIFY_PATH}` });
 }
 
-// The harness this run uses: what the local-stack stage settled, else the repo's verify skill when it has one.
+// The harness this run uses: what the local-stack stage settled, else the first verify skill a run repo has.
 export function harnessDir(run: Run): string | null {
   const settled = join(run.dir, "local-stack.json");
   if (existsSync(settled)) return (JSON.parse(readFileSync(settled, "utf8")) as LocalStack).harness;
-  const home = join(run.worktree, VERIFY_PATH);
+  const home = join(run.workspace, harnessRepo(run).name, VERIFY_PATH);
   return existsSync(join(home, "harness.json")) ? home : null;
+}
+
+// The code the harness runs (CODE_DIR): the harness repo's worktree in the workspace.
+function codeDir(run: Run): string {
+  return join(run.workspace, harnessRepo(run).name);
 }
 
 // The browser session evidence uses: opened here, outside any sandbox, because Chrome can't start inside the agents'
@@ -149,7 +168,7 @@ export function harnessText({ run, stack }: { run: Run; stack?: Stack }): string
   if (!dir) return "No local harness: this phase needs nothing running. Start the app the way the repo's README or justfile does if you need it.";
   const read = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim() : `(no ${name})`);
   const state = !stack
-    ? `Bring the stack up only with \`node ${PROVE} ${dir} --up --env CODE_DIR=${run.worktree}\`: it prints one JSON line (cwd, env) and holds the stack until its stdin closes.`
+    ? `Bring the stack up only with \`node ${PROVE} ${dir} --up --env CODE_DIR=${codeDir(run)}\`: it prints one JSON line (cwd, env) and holds the stack until its stdin closes.`
     : stack.up
       ? `The script brought the stack up for you and stops it after you: use it, never start, stop or reload it. It runs from ${stack.cwd}; this env is the slot's, and every command you write is run with it:\n${Object.entries(stack.env).map(([k, v]) => `${k}=${v}`).join("\n")}`
       : `The stack failed to come up: evidence that needs the running app can't be captured; save this output as that evidence and say so.\n${JSON.stringify(stack.red, null, 2).slice(0, 4000)}`;
@@ -160,13 +179,13 @@ export function harnessText({ run, stack }: { run: Run; stack?: Stack }): string
 // closes both. The browser opens even without a harness: a screenshot of a page the agent serves itself needs it too.
 export async function withHarness<T>({ run, fn }: { run: Run; fn: (stack?: Stack) => Promise<T> }): Promise<T> {
   const session = browserSession(run);
-  const opened = await live({ file: "agent-browser", args: ["--session", session, "open", "about:blank"], cwd: run.worktree, detail: "browser" }).catch((e: Error) => ({ code: 1, out: e.message }));
+  const opened = await live({ file: "agent-browser", args: ["--session", session, "open", "about:blank"], cwd: run.workspace, detail: "browser" }).catch((e: Error) => ({ code: 1, out: e.message }));
   line(`  ${opened.code === 0 ? "✓" : "✗"} browser session ${session}${opened.code === 0 ? "" : `: ${tail({ text: opened.out, lines: 3 })}`}`);
   try {
     const dir = harnessDir(run);
     if (!dir) return await fn();
     line("  … harness up");
-    const held = await holdStack({ dir, owner: `factory-${run.slug.slice(-20)}`, code: run.worktree });
+    const held = await holdStack({ dir, owner: `factory-${run.slug.slice(-20)}`, code: codeDir(run) });
     line(`  ${held.stack.up ? "✓" : "✗"} harness up${held.stack.up ? ` (${Object.entries(held.stack.env).map(([k, v]) => `${k}=${v}`).join(" ").slice(0, 120)})` : ""}`);
     try {
       return await fn(held.stack);
@@ -175,7 +194,7 @@ export async function withHarness<T>({ run, fn }: { run: Run; fn: (stack?: Stack
       line("  ✓ harness down");
     }
   } finally {
-    if (opened.code === 0) await live({ file: "agent-browser", args: ["--session", session, "close"], cwd: run.worktree, detail: "browser" });
+    if (opened.code === 0) await live({ file: "agent-browser", args: ["--session", session, "close"], cwd: run.workspace, detail: "browser" });
   }
 }
 

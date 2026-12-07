@@ -13,6 +13,7 @@ const extraction = z.object({
   acceptance: z.array(z.string()),
   acceptanceDrafted: z.boolean().describe("true when the plan had no acceptance criteria and you wrote them"),
   context: z.string().describe("Everything else in the plan this phase needs: constraints, decisions, files, links. Verbatim where it matters."),
+  repos: z.array(z.string()).describe("The repositories the plan says this phase changes, as it names them; empty when it names none"),
 });
 
 // The input is a plan file in any format, or a plain prompt. Not found or ambiguous → stop, never guess.
@@ -29,7 +30,7 @@ export async function extractPhase({ input, phaseArg, agents, cwd }: { input: st
     },
   });
   if (data.status !== "found") throw new Error(`Phase ${data.status.replace("_", " ")}: ${data.message}`);
-  return { phase: { title: data.title, goal: data.goal, acceptance: data.acceptance, context: data.context, drafted: data.acceptanceDrafted } };
+  return { phase: { title: data.title, goal: data.goal, acceptance: data.acceptance, context: data.context, drafted: data.acceptanceDrafted, repos: data.repos } };
 }
 
 const preflightResult = z.object({
@@ -44,7 +45,7 @@ export async function preflight({ run, agents }: { run: Run; agents: Agents }): 
   const { data, text } = await runAgent({
     role: agents.preflight,
     label: "preflight",
-    cwd: run.worktree,
+    cwd: run.workspace,
     schema: preflightResult,
     mcpServers: runTools({ run, by: "preflight", preflight: out }),
     vars: { phase: phaseText(phase), decisions: decisionsText({ run }), harness: harnessText({ run }) },

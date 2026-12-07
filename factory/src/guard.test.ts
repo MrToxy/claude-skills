@@ -41,7 +41,26 @@ async function denied({ cwd, file, editsHarness }: { cwd: string; file: string; 
   return out.hookSpecificOutput?.permissionDecisionReason ?? null;
 }
 
+// A run's workspace: repos alpha and beta, each a worktree of a main checkout with untracked review rules.
+function workspace(): string {
+  const ws = mkdtempSync(join(tmpdir(), "factory-guard-ws-"));
+  const repos = ["alpha", "beta"].map((name) => {
+    const { main } = repo();
+    execFileSync("git", ["worktree", "add", "-q", "-b", "factory/x", join(ws, name)], { cwd: main });
+    return { name, host: main, base: "main", branch: "factory/x" };
+  });
+  mkdirSync(join(ws, ".factory"));
+  writeFileSync(join(ws, ".factory", "run.json"), JSON.stringify({ workspace: ws, repos }));
+  return ws;
+}
+
 describe("writeGuard", () => {
+  it("denies an agent in the workspace editing another repo's review rules", async () => {
+    const ws = workspace();
+    assert.match((await denied({ cwd: ws, file: "beta/.claude/review-rules.yml" })) ?? "", /a person edits it/);
+    assert.equal(await denied({ cwd: ws, file: "beta/src/app.ts" }), null);
+  });
+
   it("denies an agent in a worktree editing the main checkout's review rules", async () => {
     const { main, worktree } = repo();
     assert.match((await denied({ cwd: worktree, file: join(main, ".claude", "review-rules.yml") })) ?? "", /a person edits it/);

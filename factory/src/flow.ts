@@ -5,26 +5,27 @@ import {
   Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, LocalStack, PlanUpdate, Pr, Preflight, Review, ReviewRules, Simplified,
   Contract, type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult, type ReviewRules as ReviewRulesRun, type Unmet,
 } from "./artifacts.ts";
-import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
+import { classify, workspaceRules } from "./classify.ts";
 import { interviewRules, loadRules } from "./rules.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
-import { buildDemo, captureEvidence, openPr, proposePlanUpdate } from "./deliver.ts";
+import { buildDemo, captureEvidence, openPrs, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
 import { prepareHarness, unrecorded, withHarness } from "./harness.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
 import { fixFindings, reviewRound, verifyDone, writeContract } from "./review.ts";
-import { commitAll, git, head, isTest } from "./shell.ts";
+import { changed, commitAll, diff, git, heads, isTest, type Heads } from "./shell.ts";
 import { line } from "./ledger.ts";
 import { answer, readDecisions, readDesign, stage, type Checked, type Run } from "./state.ts";
 
-// The factory's flow: one phase of a plan, from a fresh worktree to a PR. Each call below is one stage.
+// The factory's flow: one phase of a plan, from a fresh workspace (one worktree per run repo) to a PR per changed
+// repo. Each call below is one stage; commands, review-rules and conventions run once per repo, in --repo order.
 // A stage leaves an artifact, .factory/<stage>[-<round>].json (shapes in artifacts.ts); the lines after
 // it read that artifact, and a resumed run skips every stage whose artifact is already there.
 // Each stage's `checks` are what the code verifies about its output before trusting it.
 
 type Ctx = { run: Run; agents: Agents };
-export type Outcome = { outcome: "pr" | "no-pr" | "replan" | "failed"; prUrl?: string; reason?: string };
+export type Outcome = { outcome: "pr" | "no-pr" | "replan" | "failed"; prUrls?: string[]; reason?: string };
 
 // The stages in the order the flow runs them, the agents (agents/*.md) each one runs, and the artifact
 // it leaves; the progress page draws from this. review, fix and gates.fix repeat once per round.
@@ -52,7 +53,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
 
 export async function buildPhase(c: Ctx): Promise<Outcome> {
   const commands = await determineProjectCommands(c);
-  const { rules } = await reviewRules(c);
+  const rules = await reviewRules(c);
   await conventions(c);
   await preparePhase(c);
   await contract(c);
@@ -73,8 +74,8 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
     unmet: done.unmet,
   };
   const demoRun = await demo({ ...c, start });
-  const pr = c.run.noPr ? null : await pullRequest({ ...c, classification, review, demo: demoRun, evidence });
-  const outcome: Outcome = { outcome: pr ? "pr" : "no-pr", prUrl: pr?.url, reason: leftover({ run: c.run, review, round: reviewed.round }) };
+  const pr = c.run.noPr ? null : await pullRequest({ ...c, start, classification, review, demo: demoRun, evidence });
+  const outcome: Outcome = { outcome: pr ? "pr" : "no-pr", prUrls: pr?.prs.map((p) => p.url), reason: leftover({ run: c.run, review, round: reviewed.round }) };
   try {
     await updatePlan(c);
   } catch (error) {
@@ -83,49 +84,65 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   return outcome;
 }
 
-// The justfile recipes every gate runs: the repo's own, or drafted and approved. → commands.json
+// Per repo, the justfile recipes every gate runs: the repo's own, or drafted and approved. → commands.json
 function determineProjectCommands({ run, agents }: Ctx): Promise<ProjectCommands> {
   return stage({
     run, name: "commands", schema: Commands,
-    fn: () => prepareGates({ run, agents }),
-    checks: (commands) => [
-      { check: "justfile exists", ok: existsSync(commands.justfile), note: commands.justfile },
-      ...commands.required.map((recipe) => ({ check: `recipe ${recipe}`, ok: hasRecipe({ cwd: run.worktree, justfile: commands.justfile, recipe }), note: "just --show" })),
-    ],
+    fn: async () => {
+      const commands: ProjectCommands = {};
+      for (const repo of run.repos) commands[repo.name] = await prepareGates({ run, agents, repo });
+      return commands;
+    },
+    checks: (commands) => run.repos.flatMap(({ name }) => [
+      { check: `${name}: justfile exists`, ok: existsSync(commands[name]?.justfile ?? ""), note: commands[name]?.justfile ?? "no entry" },
+      ...(commands[name]?.required ?? []).map((recipe) => ({ check: `${name}: recipe ${recipe}`, ok: hasRecipe({ cwd: join(run.workspace, name), justfile: commands[name].justfile, recipe }), note: "just --show" })),
+    ]),
   });
 }
 
-// The repo's review rules, read once here from base or the main checkout so nothing the phase does can loosen them;
+// Each repo's review rules, read once here from base or the main checkout so nothing the phase does can loosen them;
 // the first run on a repo interviews me for them. → review-rules.json, <repo>/.claude/review-rules.yml + REVIEW.md
 function reviewRules({ run, agents }: Ctx): Promise<ReviewRulesRun> {
   return stage({
     run, name: "review-rules", schema: ReviewRules,
     fn: async () => {
-      const onFile = loadRules({ repo: run.repo, base: run.base });
-      return onFile ? { source: "file" as const, rules: onFile } : { source: "interview" as const, rules: await interviewRules({ run, agents }) };
+      const rules: ReviewRulesRun = {};
+      for (const repo of run.repos) {
+        const onFile = loadRules({ repo: repo.host, base: repo.base });
+        rules[repo.name] = onFile ? { source: "file", rules: onFile } : { source: "interview", rules: await interviewRules({ run, agents, repo }) };
+      }
+      return rules;
     },
   });
 }
 
-// The factory's own convention rules, rebuilt when their inputs changed, frozen for this run with a baseline of
-// what base already breaks. HEAD is still base here. → conventions.json, .factory/conventions/
+// Per repo, the factory's own convention rules, rebuilt when their inputs changed, frozen for this run with a
+// baseline of what base already breaks. HEAD is still base here. → conventions.json, .factory/conventions/<name>/
 function conventions({ run, agents }: Ctx): Promise<Conventions> {
   return stage({
     run, name: "conventions", schema: Conventions,
     fn: async () => {
-      const items = await buildConventions({
-        cwd: run.worktree, base: run.base, agents,
-        review: run.yes ? undefined : async (question) => (await answer({ run, question })).answer,
-      });
-      const frozen = freezeConventions({ cwd: run.worktree, items, dir: join(run.dir, "conventions") });
-      return {
-        home: conventionsHome({ cwd: run.worktree }),
-        ...frozen,
-        pending: items.filter((i) => i.status === "pending").map((i) => i.id),
-        dropped: items.filter((i) => i.status === "dropped").map((i) => `${i.id}: ${i.reason}`),
-      };
+      const all: Conventions = {};
+      for (const repo of run.repos) {
+        const cwd = join(run.workspace, repo.name);
+        const items = await buildConventions({
+          cwd, base: repo.base, agents,
+          review: run.yes ? undefined : async (question) => (await answer({ run, question })).answer,
+        });
+        const frozen = freezeConventions({ cwd, items, dir: join(run.dir, "conventions", repo.name) });
+        all[repo.name] = {
+          home: conventionsHome({ cwd }),
+          ...frozen,
+          pending: items.filter((i) => i.status === "pending").map((i) => i.id),
+          dropped: items.filter((i) => i.status === "dropped").map((i) => `${i.id}: ${i.reason}`),
+        };
+      }
+      return all;
     },
-    checks: () => [{ check: "rules frozen", ok: existsSync(join(run.dir, "conventions", "baseline.json")), note: join(run.dir, "conventions") }],
+    checks: () => run.repos.map(({ name }) => {
+      const dir = join(run.dir, "conventions", name);
+      return { check: `${name}: rules frozen`, ok: existsSync(join(dir, "baseline.json")), note: dir };
+    }),
   });
 }
 
@@ -207,27 +224,32 @@ function gates({ run, agents, commands, after, round }: Ctx & { commands: Projec
 }
 
 // Planned simplifications, each pinned by a test first; anything the checks undo is listed. → simplify.json
-function simplify({ run, agents, start }: Ctx & { start: string }): Promise<Simplified> {
+function simplify({ run, agents, start }: Ctx & { start: Heads }): Promise<Simplified> {
   return stage({
     run, name: "simplify", schema: Simplified,
     fn: async () => {
-      const before = head({ cwd: run.worktree });
+      const before = heads({ run });
       const undone = await simplifyChange({ run, agents, start });
-      commitAll({ cwd: run.worktree, message: "refactor: simplify" });
-      return { before, after: head({ cwd: run.worktree }), undone };
+      commitAll({ run, message: "refactor: simplify" });
+      return { before, after: heads({ run }), undone };
     },
     checks: ({ before, after }) => {
-      const deleted = git({ args: ["diff", "--name-only", "--diff-filter=D", before, after], cwd: run.worktree }).split("\n").filter(isTest);
+      const deleted = changed({ run, from: before, to: after, args: ["--diff-filter=D"] }).filter(isTest);
       return [{ check: "no test deleted", ok: deleted.length === 0, note: deleted.join(", ") || "none" }];
     },
   });
 }
 
-// Code rules, then Claude and Codex; union, never downgraded. Rules as read before implement. → classify.json
-function classifyRisk({ run, agents, start, rules }: Ctx & { start: string; rules: Rule[] }): Promise<Risk> {
+// Code rules, then Claude and Codex; union, never downgraded. Rules as read before implement, each repo's prefixed
+// with its name like the workspace diff. → classify.json
+function classifyRisk({ run, agents, start, rules }: Ctx & { start: Heads; rules: ReviewRulesRun }): Promise<Risk> {
   return stage({
     run, name: "classify", schema: Classification,
-    fn: () => classify({ diff: git({ args: [...DIFF_ARGS, start, "HEAD"], cwd: run.worktree }), rules, cwd: run.worktree, agents }),
+    fn: () => classify({
+      diff: diff({ run, from: start }),
+      rules: workspaceRules({ rules: Object.fromEntries(Object.entries(rules).map(([name, r]) => [name, r.rules])) }),
+      cwd: run.workspace, agents,
+    }),
     checks: ({ flags, reviewMap }) => {
       const mapped = new Set(reviewMap.map((e) => e.file));
       const unmapped = flags.filter((f) => !mapped.has(f.file));
@@ -240,7 +262,7 @@ function classifyRisk({ run, agents, start, rules }: Ctx & { start: string; rule
 // round's findings get a fix, the last round's too; only that last fix goes unreviewed, and verify-done still reads
 // the criteria on the final code. What is left goes to the PR as unresolved: every proven finding whose proof a fix
 // left red, and every round's drops (untestable ones: known gaps).
-async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string }): Promise<{ review: ReviewResult; round: number }> {
+async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: Heads }): Promise<{ review: ReviewResult; round: number }> {
   let from = start;
   const open: ReviewResult["toFix"] = [];
   const dropped: ReviewResult["dropped"] = [];
@@ -266,56 +288,57 @@ async function reviewUntilClean({ run, agents, commands, risk, start }: Ctx & { 
 }
 
 // Non-test files changed since `from`: what a fix did that a review has not seen.
-function codeChanged({ run, from }: { run: Run; from: string }): string[] {
-  return changed({ run, from, to: head({ cwd: run.worktree }) }).filter((f) => !isTest(f));
+function codeChanged({ run, from }: { run: Run; from: Heads }): string[] {
+  return changed({ run, from }).filter((f) => !isTest(f));
 }
 
 // Reviewers and conventions on the delta since `from` (round 1: the whole phase), verifier on the criteria in round 1 only. → review-<round>.json
-function review({ run, agents, commands, risk, from, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; from: string; start: string; round: number }): Promise<ReviewResult> {
+function review({ run, agents, commands, risk, from, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; from: Heads; start: Heads; round: number }): Promise<ReviewResult> {
   return stage({
     run, name: "review", round, schema: Review,
     fn: () => reviewRound({ run, agents, commands, risk, from, start }),
     checks: ({ toFix }) => {
-      const missing = toFix.filter((f) => !existsSync(join(run.worktree, f.file)));
+      const missing = toFix.filter((f) => !existsSync(join(run.workspace, f.file)));
       return [{ check: "findings point at real files", ok: missing.length === 0, note: missing.map((f) => f.file).join(", ") || `${toFix.length} finding(s)` }];
     },
   });
 }
 
 // One fix agent for everything the round surfaced; findings that would undo a decision go to tiebreak. → fix-<round>.json
-function fix({ run, agents, review: found, from, round }: Ctx & { review: ReviewResult; from: string; round: number }): Promise<Fixed> {
+function fix({ run, agents, review: found, from, round }: Ctx & { review: ReviewResult; from: Heads; round: number }): Promise<Fixed> {
   return stage({
     run, name: "fix", round, schema: Fixed,
     fn: async () => {
-      const before = head({ cwd: run.worktree });
+      const before = heads({ run });
       const { dropped, unresolved } = await fixFindings({ run, agents, review: found, from });
-      commitAll({ cwd: run.worktree, message: `fix: review round ${round}` });
-      return { before, after: head({ cwd: run.worktree }), dropped, unresolved };
+      commitAll({ run, message: `fix: review round ${round}` });
+      return { before, after: heads({ run }), dropped, unresolved };
     },
-    checks: ({ before, after, dropped, unresolved }) => [
+    checks: ({ before, after, dropped, unresolved }) => {
+      const files = changed({ run, from: before, to: after });
       // Unmet criteria alone may need no code change (a walkthrough step that was wrong): the next evidence run retries.
-      { check: "fix changed code", ok: before !== after || dropped > 0 || unresolved.length > 0 || found.toFix.length === 0, note: `${before.slice(0, 7)}..${after.slice(0, 7)}${dropped ? `, ${dropped} dropped for a recorded decision` : ""}${unresolved.length ? `, proof still red: ${unresolved.map((f) => f.issue_identity).join(", ")}` : ""}` },
-    ],
+      return [{ check: "fix changed code", ok: files.length > 0 || dropped > 0 || unresolved.length > 0 || found.toFix.length === 0, note: `${files.length} file(s) changed${dropped ? `, ${dropped} dropped for a recorded decision` : ""}${unresolved.length ? `, proof still red: ${unresolved.map((f) => f.issue_identity).join(", ")}` : ""}` }];
+    },
   });
 }
 
 // Evidence from the final code, then verify-done with it. Anything unmet or out of scope gets one fix round, a review
 // of what that fix changed, and one more look; still unmet goes to the PR, which opens as a draft. The review's
-// findings are not fixed: they go to the PR as unresolved. → evidence-<n>.json, verify-done-<n>.json
-async function finalCheck({ run, agents, commands, risk, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence; fixReview?: ReviewResult }> {
+// findings are not fixed: they go to the PR as unresolved, and their proofs leave the workspace.
+// → evidence-<n>.json, verify-done-<n>.json
+async function finalCheck({ run, agents, commands, risk, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: Heads; round: number }): Promise<{ done: ReviewResult; evidence: Evidence; fixReview?: ReviewResult }> {
   const first = await check({ run, agents, start, round: 1, unproven: [] });
   if (!first.done.unmet.length) return first;
   const fixed = await fix({ run, agents, review: first.done, from: start, round: round + 1 });
   await gates({ run, agents, commands, after: "fix", round: round + 1 });
   const fixReview = codeChanged({ run, from: fixed.before }).length ? await review({ run, agents, commands, risk, from: fixed.before, start, round: round + 1 }) : undefined;
-  // No fix follows, so its proofs don't stay in the worktree.
-  for (const f of fixReview?.toFix ?? []) if (f.proof) rmSync(join(run.worktree, f.proof.file), { force: true });
+  for (const f of fixReview?.toFix ?? []) if (f.proof) rmSync(join(run.workspace, f.proof.file), { force: true });
   return { ...(await check({ run, agents, start, round: 2, unproven: first.done.unmet.filter((u) => u.verdict === "not-proven") })), fixReview };
 }
 
 // The script's run of the walkthrough, then verify-done. A red step is an unmet criterion, not a failed stage: only a
 // walkthrough whose steps all held must have left its main capture.
-async function check({ run, agents, start, round, unproven }: Ctx & { start: string; round: number; unproven: Unmet[] }): Promise<{ done: ReviewResult; evidence: Evidence }> {
+async function check({ run, agents, start, round, unproven }: Ctx & { start: Heads; round: number; unproven: Unmet[] }): Promise<{ done: ReviewResult; evidence: Evidence }> {
   const evidence = await stage({
     run, name: "evidence", round, schema: Evidence,
     fn: async () => {
@@ -324,7 +347,7 @@ async function check({ run, agents, start, round, unproven }: Ctx & { start: str
     },
     checks: ({ items }) => {
       const held = items.filter((e) => e.steps.length && e.steps.every((s) => s.code === 0));
-      const missing = held.filter((e) => !e.file.startsWith(".factory/evidence/") || !existsSync(join(run.worktree, e.file)) || !statSync(join(run.worktree, e.file)).size);
+      const missing = held.filter((e) => !e.file.startsWith(".factory/evidence/") || !existsSync(join(run.workspace, e.file)) || !statSync(join(run.workspace, e.file)).size);
       const expected = readDesign(run).acceptance.length;
       return [
         { check: "one item per criterion", ok: items.length === expected, note: `${items.length} of ${expected}` },
@@ -342,8 +365,8 @@ const UI_FILES = ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.astro
 
 // The phase changed UI files, yet no criterion is proven by what a person sees: preflight picked how the phase is
 // proven, and the diff says that misses the UI. I decide whether to go on without it; --yes stops.
-export async function askUnprovenUi({ run, start }: { run: Run; start: string }): Promise<void> {
-  const ui = changed({ run, from: start, to: "HEAD" }).filter((f) => !isTest(f) && UI_FILES.some((glob) => matchesGlob(f, glob)));
+export async function askUnprovenUi({ run, start }: { run: Run; start: Heads }): Promise<void> {
+  const ui = changed({ run, from: start }).filter((f) => !isTest(f) && UI_FILES.some((glob) => matchesGlob(f, glob)));
   const seen = readDesign(run).acceptance.some((a) => a.evidence.kind === "screenshot" || a.evidence.kind === "video");
   if (!ui.length || seen) return;
   const { answer: reply } = await answer({
@@ -359,7 +382,7 @@ export async function askUnprovenUi({ run, start }: { run: Run; start: string })
 }
 
 // One command to try the flow by hand, its files in .factory/demo/. → demo.json
-function demo({ run, agents, start }: Ctx & { start: string }) {
+function demo({ run, agents, start }: Ctx & { start: Heads }) {
   return stage({
     run, name: "demo", schema: Demo,
     fn: () => buildDemo({ run, agents, start }),
@@ -367,12 +390,15 @@ function demo({ run, agents, start }: Ctx & { start: string }) {
   });
 }
 
-// Push, open the PR, /visual-pr body, attention block on top. → pr.json
-function pullRequest({ run, agents, classification, review: found, demo: d, evidence }: Ctx & { classification: Risk; review: ReviewResult; demo: Demo; evidence: Evidence }) {
+// Per changed repo: push, open the PR, /visual-pr body, then attention block and sibling PRs on top. → pr.json
+// pr.json is written as each PR opens, so the stage counts as done only once it has every changed repo: a run cut
+// short in between runs the stage again, and openPrs skips the PRs already there.
+function pullRequest({ run, agents, start, classification, review: found, demo: d, evidence }: Ctx & { start: Heads; classification: Risk; review: ReviewResult; demo: Demo; evidence: Evidence }) {
+  const expected = run.repos.filter((r) => changed({ run: { workspace: run.workspace, repos: [r] }, from: start }).length).map((r) => r.name);
   return stage({
-    run, name: "pr", schema: Pr,
-    fn: async () => ({ url: await openPr({ run, agents, base: run.base, branch: run.branch, classification, review: found, demo: d, evidence }) }),
-    checks: ({ url }) => [{ check: "PR url", ok: /\/pull\/\d+$/.test(url), note: url }],
+    run, name: "pr", schema: Pr.refine(({ prs }) => expected.every((name) => prs.some((p) => p.repo === name))),
+    fn: () => openPrs({ run, agents, start, classification, review: found, demo: d, evidence }),
+    checks: ({ prs }) => prs.map(({ repo, url }) => ({ check: `${repo}: PR url`, ok: /\/pull\/\d+$/.test(url), note: url })),
   });
 }
 
@@ -392,19 +418,16 @@ function leftover({ run, review: r, round }: { run: Run; review: ReviewResult; r
   return `${r.toFix.length} finding(s) and ${r.unmet.length} unmet criteria left after ${round} review round(s): ${join(run.dir, `review-${round}.json`)}`;
 }
 
-// A tracked file changed and not committed: an agent touched what it was told to leave alone.
+// A tracked file changed and not committed in any repo: an agent touched what it was told to leave alone.
 function cleanWorktree(run: Run): Checked {
-  const dirty = git({ args: ["status", "--porcelain", "--untracked-files=no"], cwd: run.worktree });
-  return { check: "worktree clean", ok: !dirty, note: dirty.split("\n").slice(0, 5).join(", ") || "nothing uncommitted" };
-}
-
-function changed({ run, from, to }: { run: Run; from: string; to: string }): string[] {
-  return git({ args: ["diff", "--name-only", from, to], cwd: run.worktree }).split("\n").filter(Boolean);
+  const dirty = run.repos.flatMap((r) =>
+    git({ args: ["status", "--porcelain", "--untracked-files=no"], cwd: join(run.workspace, r.name) }).split("\n").filter(Boolean).map((l) => `${r.name}: ${l}`));
+  return { check: "worktrees clean", ok: !dirty.length, note: dirty.slice(0, 5).join(", ") || "nothing uncommitted" };
 }
 
 // What result.json reports, read back from whatever artifacts exist, so a failed run still says how far it got.
 export function progress(run: Run): {
-  start?: string; risk?: Risk["risk"]; demo?: { command: string; starts: boolean }; prUrl?: string; gates?: { required: string[]; baselineRed: string[] };
+  start?: Heads; risk?: Risk["risk"]; demo?: { command: string; starts: boolean }; prUrls?: string[]; gates?: Record<string, { required: string[]; baselineRed: string[] }>;
 } {
   const read = (name: string) => {
     const file = join(run.dir, name);
@@ -416,7 +439,7 @@ export function progress(run: Run): {
     start: (read("implement.json") as Implemented | undefined)?.start,
     risk: (read("classify.json") as Risk | undefined)?.risk,
     demo: demoRun && { command: demoRun.command, starts: demoRun.starts },
-    prUrl: (read("pr.json") as { url: string } | undefined)?.url,
-    gates: commands && { required: commands.required, baselineRed: commands.baselineRed },
+    prUrls: (read("pr.json") as Pr | undefined)?.prs.map((p) => p.url),
+    gates: commands && Object.fromEntries(Object.entries(commands).map(([name, c]) => [name, { required: c.required, baselineRed: c.baselineRed }])),
   };
 }

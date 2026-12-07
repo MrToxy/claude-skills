@@ -1,19 +1,21 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { stringify as toYaml } from "yaml";
 import { z } from "zod";
-import { steer } from "./agents.ts";
+import { resumeSessions, steer } from "./agents.ts";
 import { type Contract, Design, REVIEW_PATH, Rules, RULES_PATH } from "./artifacts.ts";
 import { owned } from "./guard.ts";
 import { attach, busy, event, idle, line, scope, waiting } from "./ledger.ts";
-import { head } from "./shell.ts";
+import type { Repo } from "./repos.ts";
+import { git, heads, type Heads } from "./shell.ts";
 
 // drafted: the plan had no criteria, so extract wrote them; preflight's design note may replace them.
-export type Phase = { title: string; goal: string; acceptance: string[]; context: string; drafted?: boolean };
+// repos: the repositories the plan names as changed by it (factory.ts stops a phase naming one outside the run).
+export type Phase = { title: string; goal: string; acceptance: string[]; context: string; drafted?: boolean; repos?: string[] };
 // `body`: what the question is about, when it needs more than a line. `actions`: replies offered as buttons, each
 // answering with its value ("" = the default), beside the text field, whose hint is `steer`.
 export type Question = {
@@ -37,55 +39,119 @@ export type Conflict = { finding: number; decision: string; why: string };
 
 // How the run was started; .factory/run.json, so `resume` and the page know it too.
 export type RunOptions = {
-  repo: string;
   input: string;
   slug: string;
-  worktree: string;
-  branch: string;
-  base: string;
+  workspace: string; // <root>/<slug>/, no git repo itself: .factory/ (run.dir) and one worktree per repo at <name>
+  repos: Repo[]; // in --repo order: producers first
   maxRounds: number;
   budget?: number; // ms of work (wall clock minus waits on my answers) before the run stops; none = no limit
   noPr: boolean;
   yes: boolean;
   agent: string[];
-  // Where questions.jsonl lives; absent in run.json from before plan stores, which kept it in .factory/.
-  store?: string;
+  store?: string; // where questions.jsonl and repos.json live
 };
 
-// Everything one run knows about itself, persisted under <worktree>/.factory/.
+// Everything one run knows about itself, persisted under <workspace>/.factory/.
 export type Run = RunOptions & { dir: string; store: string; replan: { found: string; why: string } | null };
 
+export const factoryHome = (): string => process.env.FACTORY_HOME ?? join(homedir(), ".factory");
 // Every run on this machine, one line each, so the page can list them all.
-export const RUNS = join(process.env.FACTORY_HOME ?? join(homedir(), ".factory"), "runs.jsonl");
+export const RUNS = join(factoryHome(), "runs.jsonl");
 export const UI_PORT = Number(process.env.FACTORY_UI_PORT ?? 4477);
 
 export function createRun(options: RunOptions): Run {
   const run = openDir({ ...options, store: planStore(options) });
   mkdirSync(dirname(RUNS), { recursive: true });
-  appendFileSync(RUNS, `${JSON.stringify({ worktree: options.worktree, startedAt: new Date().toISOString() })}\n`);
+  appendFileSync(RUNS, `${JSON.stringify({ workspace: options.workspace, startedAt: new Date().toISOString() })}\n`);
+  saveRepos({ run });
   return run;
 }
 
-// A run already on disk, picked up again by `resume`.
-// `change` is what the resume command line sets anew (a raised budget).
-export function openRun({ worktree, change = {} }: { worktree: string; change?: Partial<RunOptions> }): Run {
-  return openDir({ ...(JSON.parse(readFileSync(join(worktree, ".factory", "run.json"), "utf8")) as RunOptions), ...change });
+// A run already on disk, picked up again by `resume`. `change` is what the resume command line sets anew (a raised
+// budget). A run.json from before workspaces has a worktree and no workspace: its stages, artifacts and events are
+// shaped for one repo, so it is refused rather than half-read.
+export function openRun({ workspace, change = {} }: { workspace: string; change?: Partial<RunOptions> }): Run {
+  const options = JSON.parse(readFileSync(join(workspace, ".factory", "run.json"), "utf8")) as RunOptions & { worktree?: string };
+  if (!options.workspace || options.worktree)
+    throw new Error(`${options.worktree ?? workspace} started before multi-repo runs; finish it with the previous factory or start again`);
+  return openDir({ ...options, ...change });
 }
 
-// The decisions every phase of a plan file shares: <repo>/.factory/plans/<name>-<hash of its path>/, never
-// committed. A prompt has no plan, so its decisions stay in the run's .factory/. plan.json keeps the plan's path,
-// which the hash can't give back. TODO: cleanup (TODO.md).
-function planStore({ repo, input, worktree }: RunOptions): string {
-  if (!existsSync(input)) return join(worktree, ".factory");
+// A run picked up again: stages with an artifact are skipped. The stage that was cut short either resumes its Claude
+// sessions (their edits stay), or starts over: each repo reset to its own head when the stage began.
+export function resumeRun({ workspace, budget }: { workspace: string; budget?: number }): Run {
+  const run = openRun({ workspace, change: budget == null ? {} : { budget } });
+  rmSync(join(run.dir, "result.json"), { force: true });
+  const { sessions, startedAt } = cutShort(run);
+  if (sessions.size) {
+    resumeSessions(sessions);
+    line(`↻ resuming ${[...sessions.keys()].join(", ")}`);
+  } else if (startedAt) {
+    for (const r of run.repos.filter((r) => startedAt[r.name])) git({ args: ["reset", "-q", "--hard", startedAt[r.name]], cwd: join(run.workspace, r.name) });
+    line(`↻ ${Object.entries(startedAt).map(([name, sha]) => `${name} reset to ${sha.slice(0, 7)}`).join(", ")}, where the unfinished stage began`);
+  }
+  return run;
+}
+
+// From events.jsonl: the last stage that started without finishing, and its Claude sessions that never ended.
+function cutShort(run: Run): { sessions: Map<string, string>; startedAt?: Heads } {
+  const events = readJsonl<Record<string, string> & { heads?: Heads }>({ file: join(run.dir, "events.jsonl") });
+  const lastStart = events.findLastIndex((e) => e.type === "stage" && e.status === "start");
+  if (lastStart < 0) return { sessions: new Map() };
+  const after = events.slice(lastStart + 1);
+  if (after.some((e) => e.type === "stage" && e.status === "done")) return { sessions: new Map() };
+  const sessions = new Map<string, string>();
+  for (const e of after) {
+    if (e.type === "session") sessions.set(e.label, e.sessionId);
+    if (e.type === "session-end") sessions.delete(e.label);
+  }
+  return { sessions, startedAt: events[lastStart].heads };
+}
+
+// The decisions every phase of a plan file shares: FACTORY_HOME/plans/<name>-<hash of its path>/, whichever repos
+// its phases touch. A prompt has no plan: FACTORY_HOME/prompts/<slug>/. plan.json keeps the plan's path, which the
+// hash can't give back. A store created before this lived in a repo's .factory/plans/<same>/: its first use here
+// copies that, never over anything, and leaves it in place.
+export function planStore({ input, slug, repos }: Pick<RunOptions, "input" | "slug" | "repos">): string {
+  if (!existsSync(input)) {
+    const dir = join(factoryHome(), "prompts", slug);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  }
   const path = realpathSync(input);
-  const dir = join(repo, ".factory", "plans", `${basename(path, extname(path))}-${createHash("sha256").update(path).digest("hex").slice(0, 8)}`);
+  const name = `${basename(path, extname(path))}-${createHash("sha256").update(path).digest("hex").slice(0, 8)}`;
+  const dir = join(factoryHome(), "plans", name);
+  if (!existsSync(dir))
+    for (const legacy of repos.map((r) => join(r.host, ".factory", "plans", name)).filter(existsSync))
+      cpSync(legacy, dir, { recursive: true, force: false });
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plan.json"), `${JSON.stringify({ path })}\n`);
   return dir;
 }
 
+// <store>/repos.json: the plan's repos, in order, and per phase the branch it left in each repo it changed. A
+// later phase defaults to those repos, each based on the branch the latest phase left in it.
+export type ReposFile = { repos: string[]; phases: Record<string, Record<string, string>> };
+
+export function readRepos({ store }: { store: string }): ReposFile & { previous: Record<string, string> } {
+  const file = join(store, "repos.json");
+  const saved: ReposFile = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as ReposFile) : { repos: [], phases: {} };
+  return { ...saved, previous: Object.assign({}, ...Object.values(saved.phases)) as Record<string, string> };
+}
+
+// `branches`: the repos this phase changed, with its branch in each; none yet when the run starts.
+export function saveRepos({ run, branches = {} }: { run: Run; branches?: Record<string, string> }): void {
+  withLock({ dir: run.store, fn: () => {
+    const { repos, phases } = readRepos(run);
+    const file = join(run.store, "repos.json");
+    const value: ReposFile = { repos: [...new Set([...run.repos.map((r) => r.name), ...repos])], phases: { ...phases, [run.slug]: branches } };
+    writeFileSync(`${file}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
+    renameSync(`${file}.tmp`, file);
+  } });
+}
+
 function openDir(options: RunOptions): Run {
-  const dir = join(options.worktree, ".factory");
+  const dir = join(options.workspace, ".factory");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "run.json"), `${JSON.stringify({ ...options, pid: process.pid }, null, 2)}\n`);
   attach(join(dir, "events.jsonl"));
@@ -153,7 +219,7 @@ export async function stage<T>({ run, name, round, schema, fn, checks }: {
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
   line(`▶ ${label}`);
-  event({ type: "stage", stage: name, round, artifact, status: "start", head: head({ cwd: run.worktree }) });
+  event({ type: "stage", stage: name, round, artifact, status: "start", heads: heads({ run }) });
   busy({ stage: label });
   Object.assign(scope, { stage: name, round });
   const done = (ok: boolean, detail?: unknown) => {
@@ -201,16 +267,40 @@ export async function answer({ run, question }: { run: Run; question: Question }
 }
 
 // Ids are p<k>.d<n>: k is the run's place among the plan's phases by first entry, n its own count. Phases of
-// one plan may run at once; each numbers only its own entries, so their ids never collide.
+// one plan may run at once: the store's lock holds from reading the ids to appending, so no two get one id.
 export function record({ run, decision }: { run: Run; decision: Decision }): string {
-  const all = readDecisions(run);
-  const phases = [...new Set(all.flatMap((d) => (d.phase ? [d.phase] : [])))];
-  const k = (phases.includes(run.slug) ? phases.indexOf(run.slug) : phases.length) + 1;
-  const id = `p${k}.d${all.filter((d) => d.phase === run.slug).length + 1}`;
-  const store = join(run.store, "questions.jsonl");
-  appendFileSync(store, `${JSON.stringify({ id, phase: run.slug, ...decision })}\n`);
-  owned({ file: store });
-  return id;
+  return withLock({ dir: run.store, fn: () => {
+    const all = readDecisions(run);
+    const phases = [...new Set(all.flatMap((d) => (d.phase ? [d.phase] : [])))];
+    const k = (phases.includes(run.slug) ? phases.indexOf(run.slug) : phases.length) + 1;
+    const id = `p${k}.d${all.filter((d) => d.phase === run.slug).length + 1}`;
+    const store = join(run.store, "questions.jsonl");
+    appendFileSync(store, `${JSON.stringify({ id, phase: run.slug, ...decision })}\n`);
+    owned({ file: store });
+    return id;
+  } });
+}
+
+// <dir>/.lock, a directory: mkdir either makes it or fails, atomically, across processes. Taken by retrying; one
+// older than STALE_MS was left by a run that died holding it.
+const STALE_MS = 30_000;
+function withLock<T>({ dir, fn }: { dir: string; fn: () => T }): T {
+  const lock = join(dir, ".lock");
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > STALE_MS) rmSync(lock, { recursive: true, force: true });
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 + Math.random() * 20);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
 
 // Every decision in order, each with its id and, once retired, the id that retired it.

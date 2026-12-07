@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { busy } from "./ledger.ts";
+import type { Run as RunState } from "./state.ts";
 
 export type Run = { code: number; out: string; timedOut?: boolean };
 
@@ -65,12 +66,60 @@ export function gh({ args, cwd }: { args: string[]; cwd: string }): string {
   return exec({ file: "gh", args, cwd });
 }
 
-// Commits everything the last agent changed. Returns false when there was nothing to commit.
-export function commitAll({ cwd, message }: { cwd: string; message: string }): boolean {
-  git({ args: ["add", "-A"], cwd });
-  if (!git({ args: ["status", "--porcelain"], cwd })) return false;
-  git({ args: ["commit", "--no-verify", "-m", message], cwd });
-  return true;
+// A run's repos: one worktree each at <workspace>/<name>. Paths across them are <name>/<path> from the workspace;
+// commits are per repo, so a revision is one sha per repo name, or a ref every repo has (HEAD).
+type Workspace = Pick<RunState, "workspace" | "repos">;
+export type Heads = Record<string, string>;
+type Rev = Heads | string;
+
+const rev = ({ at, name }: { at: Rev; name: string }): string => (typeof at === "string" ? at : at[name]);
+
+export function heads({ run }: { run: Workspace }): Heads {
+  return Object.fromEntries(run.repos.map((r) => [r.name, head({ cwd: join(run.workspace, r.name) })]));
+}
+
+// Each repo's diff from `from` to `to` (null: the working tree), its paths prefixed with its name, the empty ones
+// dropped. `args` go before the revisions (--name-only, --diff-filter=…).
+export function diff({ run, from, to = "HEAD", args = [] }: { run: Workspace; from: Rev; to?: Rev | null; args?: string[] }): string {
+  return run.repos
+    .map((r) => git({
+      args: ["-c", "core.quotePath=false", "diff", "--no-renames", `--src-prefix=a/${r.name}/`, `--dst-prefix=b/${r.name}/`, ...args, rev({ at: from, name: r.name }), ...(to == null ? [] : [rev({ at: to, name: r.name })])],
+      cwd: join(run.workspace, r.name),
+    }))
+    .filter(Boolean).join("\n");
+}
+
+// How an agent in the workspace reads the run's changes since `from`: one git diff per repo, for a prompt.
+export function since({ run, from }: { run: Workspace; from: Heads }): string {
+  return run.repos.map((r) => `\`git -C ${r.name} diff ${from[r.name]} HEAD\``).join(", ");
+}
+
+// The files the diff touches, as <name>/<path>.
+export function changed({ run, from, to = "HEAD", args = [] }: { run: Workspace; from: Rev; to?: Rev | null; args?: string[] }): string[] {
+  return run.repos.flatMap((r) =>
+    git({ args: ["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", ...args, rev({ at: from, name: r.name }), ...(to == null ? [] : [rev({ at: to, name: r.name })])], cwd: join(run.workspace, r.name) })
+      .split("\n").filter(Boolean).map((f) => `${r.name}/${f}`));
+}
+
+// Workspace paths grouped by the repo they are in (the longest name that prefixes them), relative to it.
+export function perRepo({ run, files }: { run: Workspace; files: string[] }): { name: string; cwd: string; files: string[] }[] {
+  const names = run.repos.map((r) => r.name).sort((a, b) => b.length - a.length);
+  return run.repos.map((r) => ({
+    name: r.name,
+    cwd: join(run.workspace, r.name),
+    files: files.filter((f) => names.find((n) => f.startsWith(`${n}/`)) === r.name).map((f) => f.slice(r.name.length + 1)),
+  })).filter((g) => g.files.length);
+}
+
+// Commits everything the last agent changed, in each repo it changed. Returns the repos that got a commit.
+export function commitAll({ run, message }: { run: Workspace; message: string }): string[] {
+  return run.repos.filter((r) => {
+    const cwd = join(run.workspace, r.name);
+    git({ args: ["add", "-A"], cwd });
+    if (!git({ args: ["status", "--porcelain"], cwd })) return false;
+    git({ args: ["commit", "--no-verify", "-q", "-m", message], cwd });
+    return true;
+  }).map((r) => r.name);
 }
 
 export function tail({ text, lines }: { text: string; lines: number }): string {
@@ -86,13 +135,19 @@ export function isTest(path: string): boolean {
   return /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[a-z]+$|_test\.go$/.test(path);
 }
 
-// Files no commit has and .gitignore doesn't hide: what an agent just created.
-export function untracked({ cwd }: { cwd: string }): string[] {
-  return git({ args: ["ls-files", "--others", "--exclude-standard"], cwd }).split("\n").filter(Boolean);
+// Files no commit has and .gitignore doesn't hide: what an agent just created, as <name>/<path>.
+export function untracked({ run }: { run: Workspace }): string[] {
+  return run.repos.flatMap((r) => git({ args: ["ls-files", "--others", "--exclude-standard"], cwd: join(run.workspace, r.name) }).split("\n").filter(Boolean).map((f) => `${r.name}/${f}`));
+}
+
+// Puts tracked files back as HEAD has them, in every repo: what an agent's Bash edited that it was not to.
+export function discard({ run, files }: { run: Workspace; files?: string[] }): void {
+  if (files) for (const g of perRepo({ run, files })) git({ args: ["checkout", "--", ...g.files], cwd: g.cwd });
+  else for (const r of run.repos) git({ args: ["checkout", "--", "."], cwd: join(run.workspace, r.name) });
 }
 
 // Untracked scaffolding a run cut short left behind (prove or pin tests): deleted before the stage starts again,
 // or a resumed stage would keep it as if a person wrote it and commit it.
-export function clearScaffolding({ cwd, is }: { cwd: string; is: (path: string) => boolean }): void {
-  for (const f of untracked({ cwd }).filter(is)) rmSync(join(cwd, f), { force: true });
+export function clearScaffolding({ run, is }: { run: Workspace; is: (path: string) => boolean }): void {
+  for (const f of untracked({ run }).filter(is)) rmSync(join(run.workspace, f), { force: true });
 }

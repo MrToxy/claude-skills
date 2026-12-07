@@ -55,7 +55,19 @@ reads them from base, never from the run's branch. They live once in the main ch
 
 ## Backlog
 
-- Plan decision stores (`<repo>/.factory/plans/<name>-<hash>/`) are never deleted. Pick when: e.g. plan file gone
+- Multi-repo runs (history/plan-factory-multi-repo.md), left after Tasks 1–5:
+  - Task 3b: an `aws` bastion (shim + allowlist), so a repo whose install fetches SDK tarballs from S3 (bisondesk-client)
+    works in the VM.
+  - Task 3c: homes (`~/factory/homes/<name>`): a feature folder whose plans, skills, conventions and CLAUDE.md a run
+    loads, and whose `history/` gets the run's report.
+  - Task 5b: port the progress page to `ui/prototype.html` (Projects and Homes views, chat thread). Today's page only
+    reads the new paths; New run takes repo names, or none for the repos agent.
+  - Task 6: live proof: a bisondesk + signing-page phase, killed after the first PR and resumed (no duplicate PR); a
+    bisondesk + bisondesk-client SDK phase (consumer PR is a draft).
+  - A run naming a checkout not in the projects folder stops with `just project add`; the plan's offer to link it is
+    not built.
+
+- Plan decision stores (`~/.factory/plans/<name>-<hash>/`) are never deleted. Pick when: e.g. plan file gone
   (each store's `plan.json` has the path), but a resumable phase run would then lose its decisions and its
   `supersedes` ids.
 

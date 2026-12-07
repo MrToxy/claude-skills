@@ -7,21 +7,24 @@ import { describe, it } from "node:test";
 import type { Design } from "./artifacts.ts";
 import { askUnprovenUi } from "./flow.ts";
 import { loadRules } from "./rules.ts";
+import type { Heads } from "./shell.ts";
 import type { Run } from "./state.ts";
 
 type Kind = Design["acceptance"][number]["evidence"]["kind"];
 
-// A repo whose phase changed `files` since `start`, with a design note whose criteria use `kinds`.
-function phase({ files, kinds }: { files: string[]; kinds: Kind[] }): { run: Run; start: string } {
-  const worktree = mkdtempSync(join(tmpdir(), "factory-flow-"));
+// A workspace whose one repo, app, changed `files` since `start`, with a design note whose criteria use `kinds`.
+function phase({ files, kinds }: { files: string[]; kinds: Kind[] }): { run: Run; start: Heads } {
+  const workspace = mkdtempSync(join(tmpdir(), "factory-flow-"));
+  const worktree = join(workspace, "app");
+  mkdirSync(worktree);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: worktree, encoding: "utf8" }).trim();
   git("init", "-q");
   git("commit", "-q", "--allow-empty", "-m", "base");
-  const start = git("rev-parse", "HEAD");
+  const start = { app: git("rev-parse", "HEAD") };
   for (const f of files) writeFileSync(join(worktree, f), "changed\n");
   git("add", "-A");
   git("commit", "-q", "-m", "phase");
-  const dir = join(worktree, ".factory");
+  const dir = join(workspace, ".factory");
   mkdirSync(dir);
   const design: Design = {
     approach: "a",
@@ -30,14 +33,14 @@ function phase({ files, kinds }: { files: string[]; kinds: Kind[] }): { run: Run
     done: "d",
   };
   writeFileSync(join(dir, "preflight.json"), JSON.stringify({ answered: 0, asked: 0, design }));
-  const run = { worktree, dir, store: dir, slug: "p", yes: true } as Run;
+  const run = { workspace, repos: [{ name: "app", host: worktree, base: "main", branch: "factory/p" }], dir, store: dir, slug: "p", yes: true } as unknown as Run;
   return { run, start };
 }
 
 describe("askUnprovenUi", () => {
   it("stops a --yes run whose phase changed UI files with no screenshot or video criterion", async () => {
     const { run, start } = phase({ files: ["index.html", "app.mjs"], kinds: ["test", "log"] });
-    await assert.rejects(askUnprovenUi({ run, start }), /changes UI files \(index\.html\)/);
+    await assert.rejects(askUnprovenUi({ run, start }), /changes UI files \(app\/index\.html\)/);
     const asked = JSON.parse(readFileSync(join(run.store, "questions.jsonl"), "utf8").trim());
     assert.equal(asked.by, "auto");
     assert.equal(asked.answer, "stop the run");

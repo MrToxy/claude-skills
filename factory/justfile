@@ -1,10 +1,15 @@
-# Run from the target repo: `just -f ~/Documents/Development/claude-skills/factory/justfile phase <plan> "<phase>"`.
-# [no-cd] keeps the caller's directory, so the target repo is wherever you run it from.
+# `just -f ~/Documents/Development/claude-skills/factory/justfile phase <plan> "<phase>" [--repo <name>]… [--base [name=]branch]…`.
+# The repos come from the projects folder (`just project ls`); [no-cd] keeps the caller's directory for a relative plan path.
 tsx := justfile_directory() / "node_modules/.bin/tsx"
 
 [no-cd]
-phase input phase="" base="main" *flags:
-    {{tsx}} {{justfile_directory()}}/src/factory.ts "{{input}}" "{{phase}}" --base {{base}} {{flags}}
+phase input phase="" *flags:
+    {{tsx}} {{justfile_directory()}}/src/factory.ts "{{input}}" "{{phase}}" {{flags}}
+
+# The projects folder (~/factory/projects, FACTORY_PROJECTS), the repos a run can use: `add <github-url|path>`, `ls`.
+[no-cd]
+project *args:
+    {{tsx}} {{justfile_directory()}}/src/repos.ts {{args}}
 
 # Picks up a run that stopped (crash, sleep, kill): done stages are skipped, see README "Recovery".
 [no-cd]

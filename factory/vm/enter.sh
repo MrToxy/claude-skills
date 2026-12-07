@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Runs as root inside the run's VM (src/vm.ts): starts dockerd, clones the host repo on first entry, then runs the
-# factory as node with the given arguments. A run's .factory/ is a link into the outbox (FACTORY_STATE), so its state
-# is on the host as it is written; the factory branches go there at the end. The outbox is the only host directory
-# the VM can write besides the plan's. Pushes to origin land there too; `gh` is the
-# shim (vm/gh) that asks the host's bastion, the only path to GitHub.
-#   env: GIT_NAME, GIT_EMAIL (commit identity, from the host repo), VM_NAME, REPO_NAME, ORIGIN (push URL), BASE (branch the run starts from; empty on resume), RESUME (1 or empty)
+# Runs as root inside the run's VM (src/vm.ts): starts dockerd, clones each run repo from the host on first entry
+# into the VM's projects folder (/work/.clones/<name>), then runs the factory as node with the given arguments; its
+# workspace is /work/<slug>/. A run's .factory/ is a link into the outbox (FACTORY_STATE), so its state is on the host
+# as it is written; each repo's factory branches go to the outbox's git/<name>.git at the end. The outbox and the plan
+# stores are the only host directories the VM can write. Pushes to origin land in the outbox too; `gh` is the shim
+# (vm/gh) that asks the host's bastion for that repo, the only path to GitHub.
+#   env: GIT_NAME, GIT_EMAIL (commit identity, from the first repo), VM_NAME, RESUME (1 or empty),
+#        REPOS (one "name base origin" line per repo: its base branch, and its https origin or empty)
 set -euo pipefail
 # One block: bash parses it whole before running, so a factory checkout edited mid-run cannot change what runs.
 {
 # The VM must only ever hold placeholders; a real token here means the secret wiring broke.
 [[ "${CLAUDE_CODE_OAUTH_TOKEN:-}" == '$MSB_'* ]] || { echo "CLAUDE_CODE_OAUTH_TOKEN is not a microsandbox placeholder: refusing to run" >&2; exit 1; }
 [[ -z "${CODEX_CHATGPT_TOKEN:-}" || "$CODEX_CHATGPT_TOKEN" == '$MSB_'* ]] || { echo "CODEX_CHATGPT_TOKEN is not a microsandbox placeholder: refusing to run" >&2; exit 1; }
-work="/work/$REPO_NAME"
+clones=/work/.clones
+mapfile -t repos <<<"$REPOS"
 
 pgrep -x dockerd >/dev/null || (dockerd >/var/log/dockerd.log 2>&1 &)
 
@@ -28,30 +31,38 @@ install -m 755 /host/factory/vm/gh /usr/local/bin/gh
 as_node git config --global user.name "$GIT_NAME"
 as_node git config --global user.email "$GIT_EMAIL"
 
-if [[ ! -d "$work" ]]; then
-  as_node git clone -q --no-hardlinks /host/repo "$work"
-  as_node git -C "$work" fetch -q /host/repo '+refs/remotes/origin/*:refs/remotes/origin/*'
-  [[ -n "$ORIGIN" ]] && as_node git -C "$work" remote set-url origin "$ORIGIN"
-  as_node git -C "$work" remote set-url --push origin /host/out/repo.git
-  as_node git -C "$work" remote add out /host/out/repo.git
-  printf '%s\n' /.factory /.claude/review-rules.yml /REVIEW.md >>"$work/.git/info/exclude"
-fi
-if [[ -n "$BASE" ]] && ! as_node git -C "$work" rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
-  as_node git -C "$work" branch -q "$BASE" "origin/$BASE"
-fi
-# The plan stores live in the host checkout's git-excluded .factory/ and are the host's own (decisions carry across
-# runs). The review rules, REVIEW.md and the harness (the verify skill), untracked in the host checkout, are copied
-# once; a tracked one is already in the clone, and on resume the VM's copy (what the run built on) is kept.
-mkdir -p "$work/.factory" "$work/.claude/skills"
-for f in .claude/review-rules.yml REVIEW.md; do
-  [[ -f "/host/repo/$f" && ! -e "$work/$f" ]] && cp "/host/repo/$f" "$work/$f" && chown node:node "$work/$f"
+# The plan stores are the host's own (decisions carry across runs and repos): FACTORY_HOME's plans/ and prompts/.
+mkdir -p /home/node/.factory
+ln -sfn /host/plans /home/node/.factory/plans
+ln -sfn /host/prompts /home/node/.factory/prompts
+chown -h node:node /home/node/.factory /home/node/.factory/plans /home/node/.factory/prompts
+
+mkdir -p "$clones" && chown node:node /work "$clones"
+for line in "${repos[@]}"; do
+  read -r name base origin <<<"$line"
+  work="$clones/$name" host="/host/repos/$name"
+  if [[ ! -d "$work" ]]; then
+    as_node mkdir -p "$(dirname "$work")"
+    as_node git clone -q --no-hardlinks "$host" "$work"
+    as_node git -C "$work" fetch -q "$host" '+refs/remotes/origin/*:refs/remotes/origin/*'
+    [[ -n "$origin" ]] && as_node git -C "$work" remote set-url origin "$origin"
+    as_node git -C "$work" remote set-url --push origin "/host/out/git/$name.git"
+    as_node git -C "$work" remote add out "/host/out/git/$name.git"
+    printf '%s\n' /.factory /.claude/review-rules.yml /REVIEW.md /.claude/skills/verify >>"$work/.git/info/exclude"
+  fi
+  if ! as_node git -C "$work" rev-parse -q --verify "$base^{commit}" >/dev/null; then
+    as_node git -C "$work" branch -q "$base" "origin/$base"
+  fi
+  # The review rules, REVIEW.md and the harness (the verify skill), untracked in the host checkout, are copied once;
+  # a tracked one is already in the clone, and on resume the VM's copy (what the run built on) is kept.
+  as_node mkdir -p "$work/.claude/skills"
+  for f in .claude/review-rules.yml REVIEW.md; do
+    if [[ -f "$host/$f" && ! -e "$work/$f" ]]; then as_node cp "$host/$f" "$work/$f"; fi
+  done
+  if [[ -d "$host/.claude/skills/verify" && ! -e "$work/.claude/skills/verify" ]]; then
+    as_node rsync -a --exclude '.*' --exclude node_modules "$host/.claude/skills/verify/" "$work/.claude/skills/verify/"
+  fi
 done
-if [[ -d /host/repo/.claude/skills/verify && ! -e "$work/.claude/skills/verify" ]]; then
-  rsync -a --exclude '.*' --exclude node_modules /host/repo/.claude/skills/verify/ "$work/.claude/skills/verify/"
-  grep -qx '/.claude/skills/verify' "$work/.git/info/exclude" || echo '/.claude/skills/verify' >>"$work/.git/info/exclude"
-fi
-ln -sfn /host/plans "$work/.factory/plans"
-chown -R node:node "$work/.factory" "$work/.claude"
 
 cd /opt/factory
 as_node pnpm install --frozen-lockfile --silent
@@ -59,16 +70,17 @@ for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
 
 args=("$@")
 if [[ -n "$RESUME" ]]; then
-  wt=$(ls -d "/work/$REPO_NAME.worktrees"/*/ | head -1)
-  args=(--resume "${wt%/}" "${args[@]}")
+  # A VM holds one run: its workspace is the one /work/<slug>/ with run state.
+  runs=(/work/*/.factory/run.json)
+  [[ ${#runs[@]} -eq 1 && -f "${runs[0]}" ]] || { echo "expected one run in this VM, found: ${runs[*]}" >&2; exit 1; }
+  args=(--resume "${runs[0]%/.factory/run.json}" "${args[@]}")
 fi
 code=0
-as_node FACTORY_VM="$VM_NAME" FACTORY_STATE=/host/out/runs node_modules/.bin/tsx src/factory.ts "${args[@]}" --repo "$work" || code=$?
+as_node FACTORY_VM="$VM_NAME" FACTORY_STATE=/host/out/runs FACTORY_PROJECTS="$clones" node_modules/.bin/tsx src/factory.ts "${args[@]}" || code=$?
 
-as_node git -C "$work" push -q --force out 'refs/heads/factory/*:refs/heads/factory/*' || true
-for wt in "/work/$REPO_NAME.worktrees"/*/; do
-  # A run started before its state moved to the outbox (a symlink to it now) still has it on the VM disk.
-  [[ -d "$wt.factory" && ! -L "${wt%/}/.factory" ]] && rsync -a "$wt.factory/" "/host/out/runs/$(basename "$wt")/"
+for line in "${repos[@]}"; do
+  read -r name _ <<<"$line"
+  as_node git -C "$clones/$name" push -q --force out 'refs/heads/factory/*:refs/heads/factory/*' || true
 done
 exit "$code"
 }

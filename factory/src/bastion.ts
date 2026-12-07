@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// The VM's only way to GitHub. Its `gh` (vm/gh) writes each call to <outbox>/bastion/<id>.req; this runs it with my
+// The VM's only way to GitHub. Its `gh` (vm/gh) writes each call to <outbox>/bastion/<repo>/<id>.req; this runs it with my
 // own `gh` login if the allowlist below lets it, and answers in <id>.res. Everything in the outbox is written by the
 // VM, so nothing there is trusted: the run's branch is re-read from the outbox repo on every call, its PR from
 // GitHub, and the only push is that branch, fast-forward only. Never a merge, close, or any ref but factory/<slug>.
@@ -148,9 +148,9 @@ type Req = { argv: string[]; files?: Record<string, string> };
 type Res = { code: number; stdout: string; stderr: string };
 
 // Answers the VM's gh calls until the returned stop() is called. One call at a time, polled: the outbox is a mount
-// the VM writes, file events across it are not to be trusted.
-export function startBastion({ repo, outbox }: { repo: string; outbox: string }): () => void {
-  const dir = join(outbox, "bastion");
+// the VM writes, file events across it are not to be trusted. One per run repo: `bare`, the outbox git the VM pushes
+// that repo's branch to; `dir`, where its gh calls land.
+export function startBastion({ repo, bare, dir }: { repo: string; bare: string; dir: string }): () => void {
   mkdirSync(dir, { recursive: true });
   const origin = run({ file: "git", args: ["remote", "get-url", "origin"], cwd: repo }).stdout.trim();
   const slug = /github\.com[:/](.+?\/.+?)(\.git)?$/.exec(origin)?.[1] ?? null;
@@ -162,7 +162,7 @@ export function startBastion({ repo, outbox }: { repo: string; outbox: string })
       for (const f of readdirSync(dir).filter((x) => x.endsWith(".req")).sort()) {
         const id = f.slice(0, -4);
         if (existsSync(join(dir, `${id}.res`))) continue;
-        const res = answer({ req: JSON.parse(readFileSync(join(dir, f), "utf8")) as Req, repo, outbox, origin, slug, state });
+        const res = answer({ req: JSON.parse(readFileSync(join(dir, f), "utf8")) as Req, repo, bare, origin, slug, state });
         if (res.code !== 0 && res.stderr.startsWith("bastion:")) console.error(res.stderr.trim());
         writeFileSync(join(dir, `${id}.res.tmp`), JSON.stringify(res));
         renameSync(join(dir, `${id}.res.tmp`), join(dir, `${id}.res`));
@@ -174,13 +174,13 @@ export function startBastion({ repo, outbox }: { repo: string; outbox: string })
   return () => clearInterval(timer);
 }
 
-function answer({ req, repo, outbox, origin, slug, state }: {
-  req: Req; repo: string; outbox: string; origin: string; slug: string | null; state: { pushed: string; pr: Pr | null };
+function answer({ req, repo, bare, origin, slug, state }: {
+  req: Req; repo: string; bare: string; origin: string; slug: string | null; state: { pushed: string; pr: Pr | null };
 }): Res {
   const no = (why: string): Res => ({ code: 1, stdout: "", stderr: `bastion: ${why}\n` });
   if (!slug) return no(`origin ${origin || "(none)"} is not a GitHub repo`);
   // The run's branch: the one factory/* ref in the outbox repo. None yet or several → nothing runs.
-  const refs = run({ file: "git", args: ["--git-dir", join(outbox, "repo.git"), "for-each-ref", "--format=%(refname:strip=2) %(objectname)", "refs/heads/factory/"], cwd: repo })
+  const refs = run({ file: "git", args: ["--git-dir", bare, "for-each-ref", "--format=%(refname:strip=2) %(objectname)", "refs/heads/factory/"], cwd: repo })
     .stdout.split("\n").filter(Boolean).map((l) => l.split(" "));
   if (refs.length !== 1) return no(refs.length ? `the outbox has ${refs.length} factory branches, expected 1` : "push the run's branch first");
   const [branch, sha] = refs[0];
@@ -191,7 +191,7 @@ function answer({ req, repo, outbox, origin, slug, state }: {
 
   if (sha !== state.pushed) {
     // Never forced: a rewritten branch fails here instead of overwriting GitHub.
-    const push = run({ file: "git", args: ["--git-dir", join(outbox, "repo.git"), "push", "-q", origin, `refs/heads/${branch}:refs/heads/${branch}`], cwd: repo });
+    const push = run({ file: "git", args: ["--git-dir", bare, "push", "-q", origin, `refs/heads/${branch}:refs/heads/${branch}`], cwd: repo });
     if (push.code !== 0) return no(`push of ${branch} failed:\n${push.stderr}`);
     state.pushed = sha;
   }

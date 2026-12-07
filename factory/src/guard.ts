@@ -116,7 +116,7 @@ export function checkWrites({ cwd, before, label, editsHarness = false }: { cwd:
 }
 
 // The PROTECTED files an agent working in `cwd` could reach, as real paths: in its checkout and in the repo's main
-// checkout. Outside a git repo, only under cwd.
+// checkout; in a workspace, in every run repo's. Outside both, only under cwd.
 function protectedFiles({ cwd }: { cwd: string }): Set<string> {
   return new Set(roots({ cwd }).flatMap((root) => PROTECTED.map((path) => join(root, path))));
 }
@@ -127,9 +127,19 @@ function protectedDirs({ cwd }: { cwd: string }): string[] {
 }
 
 function roots({ cwd }: { cwd: string }): string[] {
+  const repos = workspaceRepos({ cwd });
+  if (repos.length) return [...new Set(repos.flatMap((name) => roots({ cwd: join(cwd, name) })))];
   const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, encoding: "utf8" });
   const [top, common] = r.status === 0 ? r.stdout.trim().split("\n") : [cwd, ""];
   return [...new Set([real(top), ...(basename(common) === ".git" ? [real(dirname(common))] : [])])];
+}
+
+// The repo names of the run whose workspace is `cwd` (its .factory/run.json), or none when cwd is not a workspace.
+export function workspaceRepos({ cwd }: { cwd: string }): string[] {
+  const file = join(cwd, ".factory", "run.json");
+  if (!existsSync(file)) return [];
+  const { repos } = JSON.parse(readFileSync(file, "utf8")) as { repos?: { name: string }[] };
+  return (repos ?? []).map((r) => r.name);
 }
 
 // The path with symlinks resolved (/tmp is /private/tmp on macOS), for a file that may not exist yet.

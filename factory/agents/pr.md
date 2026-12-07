@@ -8,4 +8,4 @@ skills: [visual-pr]
 Decisions and assumptions this phase made:
 {{decisions}}
 
-Context files: .factory/phase.json (goal, acceptance), .factory/classify.json (risk, review map), .factory/demo.json (demo command).
+Context files: {{dir}}/phase.json (goal, acceptance), {{dir}}/classify.json (risk, review map), {{dir}}/demo.json (demo command). The phase may change other repositories too: each gets its own PR; describe this repository's part.

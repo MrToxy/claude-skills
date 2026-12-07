@@ -7,6 +7,7 @@ import { loadAgents, runAgent, skillBody, type Agents } from "./agents.ts";
 import { REVIEW_PATH, Rules, RULES_PATH } from "./artifacts.ts";
 import { attach, busy, idle, line } from "./ledger.ts";
 import { git, setupFile } from "./shell.ts";
+import type { Repo } from "./repos.ts";
 import { runTools, type Run } from "./state.ts";
 import { gitExclude, ignoreFactoryDir } from "./vm.ts";
 
@@ -42,22 +43,24 @@ export function moveLegacyRules({ repo }: { repo: string }): void {
 
 // The first run on a repo: the agent reads it, asks me what only I know, and shows me the rules and REVIEW.md until
 // I approve. Asked even on --yes: without them classify has nothing to go on, and they are set once per repo.
-export async function interviewRules({ run, agents }: { run: Run; agents: Agents }): Promise<Rules> {
+export async function interviewRules({ run, agents, repo }: { run: Run; agents: Agents; repo: Repo }): Promise<Rules> {
   const out: { approved?: { rules: Rules; review: string } } = {};
-  line(`No review rules for ${run.repo} yet: reading the repo to draft them, then a few questions for you.`);
+  line(`No review rules for ${repo.name} yet: reading the repo to draft them, then a few questions for you.`);
   await runAgent({
     role: agents["review-rules"],
-    label: "review-rules",
-    cwd: run.worktree,
+    label: `review-rules:${repo.name}`,
+    cwd: join(run.workspace, repo.name),
     vars: { skill: skillBody({ name: "review-rules" }) },
     mcpServers: runTools({ run: { ...run, yes: false }, by: "review-rules", rules: out }),
   });
   if (!out.approved) throw new Error("the review-rules agent ended without rules you approved; run again to resume the interview");
-  saveRules({ repo: run.repo, ...out.approved });
+  saveRules({ repo, ...out.approved });
   return out.approved.rules;
 }
 
-function saveRules({ repo, rules, review }: { repo: string; rules: Rules; review: string }): void {
+// Into the repo's main checkout (in a VM, its clone), git-excluded. In a VM the host's copy comes from the outbox
+// (FACTORY_STATE is <outbox>/runs), per repo.
+function saveRules({ repo: { name, host: repo }, rules, review }: { repo: Repo; rules: Rules; review: string }): void {
   const files = {
     [RULES_PATH]: `# Paths whose change needs a person, and why. Written by the review-rules interview; edit freely.\n${toYaml(rules)}`,
     [REVIEW_PATH]: review,
@@ -66,8 +69,10 @@ function saveRules({ repo, rules, review }: { repo: string; rules: Rules; review
     mkdirSync(dirname(join(repo, path)), { recursive: true });
     writeFileSync(join(repo, path), text);
     gitExclude({ dir: repo, pattern: `/${path}` });
-    // In a VM the checkout is a clone: the host's copy comes from the outbox (FACTORY_STATE is <outbox>/runs).
-    if (process.env.FACTORY_STATE) writeFileSync(join(dirname(process.env.FACTORY_STATE), basename(path)), text);
+    if (!process.env.FACTORY_STATE) continue;
+    const sent = join(dirname(process.env.FACTORY_STATE), "rules", name);
+    mkdirSync(sent, { recursive: true });
+    writeFileSync(join(sent, basename(path)), text);
   }
   line(`Saved ${rules.length} review rule(s) to ${rulesFile({ repo })} and reviewer notes to ${join(repo, REVIEW_PATH)}: ${rules.map((r) => `${r.id} (${r.globs.length} path pattern${r.globs.length === 1 ? "" : "s"})`).join(", ")}`);
 }
@@ -86,8 +91,9 @@ async function main(): Promise<void> {
   attach(join(dir, "events.jsonl"));
   console.log(`Full log of the interview: ${join(dir, "trace")}`);
   busy({ stage: "review rules" });
-  const run = { repo, worktree: repo, dir, store: dir, slug: "review-rules", yes: false } as Run;
-  await interviewRules({ run, agents: loadAgents({ overrides: [] }) });
+  const target: Repo = { name: basename(repo), host: repo, base: "HEAD", branch: "" };
+  const run = { workspace: dirname(repo), repos: [target], dir, store: dir, slug: "review-rules", yes: false } as Run;
+  await interviewRules({ run, agents: loadAgents({ overrides: [] }), repo: target });
   idle();
 }
 

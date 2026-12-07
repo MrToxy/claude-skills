@@ -6,38 +6,38 @@ import type { Commands, Implemented } from "./artifacts.ts";
 import { semanticRules } from "./conventions.ts";
 import { phaseText } from "./phase.ts";
 import { limitWrites } from "./guard.ts";
-import { clearScaffolding, commitAll, git, head, isTest, sh, untracked } from "./shell.ts";
+import { changed, clearScaffolding, commitAll, diff, discard, heads, isTest, sh, since, untracked, type Heads } from "./shell.ts";
 import { contractText, decisionsText, designText, readDesign, readPhase, runTools, type Run } from "./state.ts";
 
 export async function implementPhase({ run, agents, commands }: { run: Run; agents: Agents; commands: Commands }): Promise<Implemented> {
-  const start = head({ cwd: run.worktree });
+  const start = heads({ run });
   const { text } = await runAgent({
     role: agents.implement,
     label: "implement",
-    cwd: run.worktree,
+    cwd: run.workspace,
     mcpServers: runTools({ run, by: "implement" }),
     vars: {
       phase: phaseText(readPhase(run)),
       design: designText(readDesign(run)),
       contract: contractText(run),
       decisions: decisionsText({ run }),
-      conventions: semanticRules({ cwd: run.worktree }),
-      gates: commands.required.map((g) => `\`just --justfile '${commands.justfile}' --working-directory . ${g}\``).join(", "),
+      conventions: semanticRules({ run }),
+      gates: Object.entries(commands).map(([name, c]) => `in ${name}/: ${c.required.map((g) => `\`just --justfile '${c.justfile}' --working-directory . ${g}\``).join(", ")}`).join("; "),
     },
   });
   // An agent that ends its turn with a question in prose changes nothing; the review would then see an empty diff.
-  if (!commitAll({ cwd: run.worktree, message: `feat: ${readPhase(run).title}` }) && !run.replan)
+  if (!commitAll({ run, message: `feat: ${readPhase(run).title}` }).length && !run.replan)
     throw new Error(`implement ended without changing any code. Its last words:\n${text.slice(-1500)}`);
-  return { start, head: head({ cwd: run.worktree }), replan: run.replan };
+  return { start, head: heads({ run }), replan: run.replan };
 }
 
 const simplifyPlan = z.object({
   changes: z.array(z.object({
-    files: z.array(z.string()).describe("Product files it edits, from the repository root"),
+    files: z.array(z.string()).describe("Product files it edits, from the workspace root (<repo>/<path>)"),
     what: z.string(),
     tests: z.array(z.object({ file: z.string(), name: z.string() })).describe("Tests that pin the behaviour it touches, existing or new"),
   })),
-  command: z.string().describe("Runs every test in tests, from the repository root; empty only when there are no changes"),
+  command: z.string().describe("Runs every test in tests, from the workspace root; empty only when there are no changes"),
 });
 
 const CHECK_TIMEOUT_MS = 10 * 60_000;
@@ -47,20 +47,20 @@ const isPin = (path: string) => isTest(path) && /(^|[._-])pin([._-]|$)/.test(bas
 // each touches; they must pass on the code as it is. simplify applies only the plan, to only its files. The script
 // then undoes edits outside the plan, and the whole simplify when it adds lines or turns a pin red. Pin files are
 // scaffolding: removed before the commit. Returns what was undone, and why.
-export async function simplifyChange({ run, agents, start }: { run: Run; agents: Agents; start: string }): Promise<string[]> {
-  const cwd = run.worktree;
-  clearScaffolding({ cwd, is: isPin });
-  const before = new Set(untracked({ cwd }));
+export async function simplifyChange({ run, agents, start }: { run: Run; agents: Agents; start: Heads }): Promise<string[]> {
+  const cwd = run.workspace;
+  clearScaffolding({ run, is: isPin });
+  const before = new Set(untracked({ run }));
   const { data } = await runAgent({
     role: agents["simplify-net"],
     label: "simplify-net",
     cwd,
     schema: simplifyPlan,
     hooks: { PreToolUse: [limitWrites({ cwd, allow: ({ path, exists }) => !exists && isPin(path), why: "simplify-net only creates new test files with `pin` in the name" })] },
-    vars: { start },
+    vars: { since: since({ run, from: start }) },
   });
-  git({ args: ["checkout", "--", "."], cwd });
-  const pins = untracked({ cwd }).filter((f) => !before.has(f));
+  discard({ run });
+  const pins = untracked({ run }).filter((f) => !before.has(f));
   const undone: string[] = [];
   const named = (t: { file: string; name: string }) => existsSync(join(cwd, t.file)) && readFileSync(join(cwd, t.file), "utf8").includes(t.name);
   const changes = data.changes.filter((c) => {
@@ -80,15 +80,15 @@ export async function simplifyChange({ run, agents, start }: { run: Run; agents:
       label: "simplify",
       cwd,
       hooks: { PreToolUse: [limitWrites({ cwd, allow: ({ path }) => planned.has(path), why: "simplify edits only the files its plan names, never a test" })] },
-      vars: { start, changes: changes.map((c) => `- ${c.what} (${c.files.join(", ")})`).join("\n") },
+      vars: { since: since({ run, from: start }), changes: changes.map((c) => `- ${c.what} (${c.files.join(", ")})`).join("\n") },
     });
     const keep = new Set([...before, ...pins]);
-    undone.push(...undoOutside({ cwd, planned, keep }));
-    const created = untracked({ cwd }).filter((f) => !keep.has(f));
-    const added = addedLines({ cwd, created });
+    undone.push(...undoOutside({ run, planned, keep }));
+    const created = untracked({ run }).filter((f) => !keep.has(f));
+    const added = addedLines({ run, created });
     const red = added <= 0 && pinned().code !== 0;
     if (added > 0 || red) {
-      git({ args: ["checkout", "--", "."], cwd });
+      discard({ run });
       for (const f of created) rmSync(join(cwd, f), { force: true });
       undone.push(added > 0 ? `undone: simplify added ${added} lines net` : "undone: a pin test went red");
     }
@@ -98,18 +98,18 @@ export async function simplifyChange({ run, agents, start }: { run: Run; agents:
 }
 
 // Bash edits the hook can't see: tracked files outside the plan go back, new files outside it are deleted.
-function undoOutside({ cwd, planned, keep }: { cwd: string; planned: Set<string>; keep: Set<string> }): string[] {
-  const modified = git({ args: ["diff", "--name-only"], cwd }).split("\n").filter((f) => f && !planned.has(f));
-  const created = untracked({ cwd }).filter((f) => !keep.has(f) && !planned.has(f));
-  if (modified.length) git({ args: ["checkout", "--", ...modified], cwd });
-  for (const f of created) rmSync(join(cwd, f), { force: true });
+function undoOutside({ run, planned, keep }: { run: Run; planned: Set<string>; keep: Set<string> }): string[] {
+  const modified = changed({ run, from: "HEAD", to: null }).filter((f) => !planned.has(f));
+  const created = untracked({ run }).filter((f) => !keep.has(f) && !planned.has(f));
+  discard({ run, files: modified });
+  for (const f of created) rmSync(join(run.workspace, f), { force: true });
   return [...modified, ...created].map((f) => `undone: ${f} is outside the plan`);
 }
 
 // Lines added minus lines removed: uncommitted changes to tracked files, plus every line of the new files.
-function addedLines({ cwd, created }: { cwd: string; created: string[] }): number {
-  const fresh = created.reduce((sum, f) => sum + readFileSync(join(cwd, f), "utf8").split("\n").length, 0);
-  return fresh + git({ args: ["diff", "--numstat"], cwd })
+function addedLines({ run, created }: { run: Run; created: string[] }): number {
+  const fresh = created.reduce((sum, f) => sum + readFileSync(join(run.workspace, f), "utf8").split("\n").length, 0);
+  return fresh + diff({ run, from: "HEAD", to: null, args: ["--numstat"] })
     .split("\n")
     .filter(Boolean)
     .reduce((sum, row) => {
