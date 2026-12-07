@@ -5,7 +5,7 @@ export const DEFAULT_PAGE_SIZE = 50;
 
 export const listOrders = (tenantId: string, customerId: string | null): Order[] => {
   const orders = [...db.orders.values()].filter((order) => order.tenantId === tenantId);
-  if (customerId === null) {
+  if (customerId == null) {
     return orders.slice(0, DEFAULT_PAGE_SIZE);
   }
   return orders.filter((order) => order.customerId === customerId).slice(0, DEFAULT_PAGE_SIZE);
