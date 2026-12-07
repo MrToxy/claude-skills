@@ -79,8 +79,12 @@ code=0
 as_node FACTORY_VM="$VM_NAME" FACTORY_STATE=/host/out/runs FACTORY_PROJECTS="$clones" node_modules/.bin/tsx src/factory.ts "${args[@]}" || code=$?
 
 for line in "${repos[@]}"; do
-  read -r name _ <<<"$line"
-  as_node git -C "$clones/$name" push -q --force out 'refs/heads/factory/*:refs/heads/factory/*' || true
+  read -r name base _ <<<"$line"
+  # Only branches that differ from base: a repo the run left alone gets no push.
+  while read -r branch; do
+    as_node git -C "$clones/$name" diff --quiet "$base" "$branch" -- ||
+      as_node git -C "$clones/$name" push -q --force out "$branch:$branch" || true
+  done < <(as_node git -C "$clones/$name" for-each-ref --format='%(refname)' 'refs/heads/factory/*')
 done
 exit "$code"
 }

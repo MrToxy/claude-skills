@@ -7,7 +7,8 @@ import { parseArgs } from "node:util";
 import { loadAgents } from "./agents.ts";
 import { startBastion } from "./bastion.ts";
 import { REVIEW_PATH, RULES_PATH, VERIFY_PATH } from "./artifacts.ts";
-import { catalog, checkPicks, confirmPicks, pick, resolveBases, type Entry } from "./repos.ts";
+import { extractPhase } from "./phase.ts";
+import { catalog, checkPicks, confirmPicks, outsideRepos, pick, projectsDir, resolveBases, type Entry } from "./repos.ts";
 import { moveLegacyRules } from "./rules.ts";
 import { exec, git, sh } from "./shell.ts";
 import { factoryHome, planStore, readRepos, RUNS, UI_PORT } from "./state.ts";
@@ -67,12 +68,14 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
 
   let repos: VmRepo[];
   if (values.resume) {
-    if (!existsSync(join(outbox, "repos.json"))) throw new Error(`no VM ${name}: ${join(outbox, "repos.json")} is missing`);
+    if (!existsSync(join(outbox, "repos.json")))
+      throw new Error(existsSync(outbox) ? `${name} started before multi-repo runs; finish it with the previous factory or start again` : `no VM ${name}: ${outbox} is missing`);
     repos = JSON.parse(readFileSync(join(outbox, "repos.json"), "utf8")) as VmRepo[];
     exec({ file: "msb", args: ["start", name], cwd: homedir(), env });
   } else {
     if (!input) throw new Error("usage: just phase <plan-file | prompt> [phase] [--repo <name>]… [--base [name=]branch]… [flags]");
     repos = await runRepos({ input, phase: String(positionals[1] ?? ""), repo: strings(values.repo), base: strings(values.base), agent: strings(values.agent), yes: values.yes === true });
+    await checkPhaseRepos({ input, phaseArg: String(positionals[1] ?? ""), repos, agent: strings(values.agent) });
     mkdirSync(outbox, { recursive: true });
     writeFileSync(join(outbox, "repos.json"), `${JSON.stringify(repos, null, 2)}\n`);
     try {
@@ -91,7 +94,7 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
   const stops = repos.map((r) => startBastion({ repo: r.host, bare: join(outbox, "git", `${r.name}.git`), dir: join(outbox, "bastion", r.name) }));
   const code = await enter({ name, repos, args, resume: Boolean(values.resume) });
   for (const stop of stops) stop();
-  return deliver({ name, repos, outbox, code });
+  return deliver({ name, repos, outbox, code, plan: input && existsSync(input) ? input : undefined });
 }
 
 // The run's repos, decided here before any VM: --repo names (or paths) from the projects folder, else the repos
@@ -101,7 +104,7 @@ async function runRepos({ input, phase, repo, base, agent, yes }: {
   input: string; phase: string; repo: string[]; base: string[]; agent: string[]; yes: boolean;
 }): Promise<VmRepo[]> {
   const entries = catalog();
-  const saved = existsSync(input) ? readRepos({ store: planStore({ input, slug: "", repos: [] }) }) : { repos: [] as string[], previous: {} };
+  const saved = existsSync(input) ? readRepos({ store: planStore({ input, slug: "", repos: entries }) }) : { repos: [] as string[], previous: {} };
   let names = repo.map((r) => entries.find((e) => e.name === r || (existsSync(r) && e.host === realpathSync(r)))?.name ?? r);
   if (names.length) checkPicks({ picks: names, catalog: entries });
   else {
@@ -114,6 +117,17 @@ async function runRepos({ input, phase, repo, base, agent, yes }: {
   const picked = chosen({ entries, names });
   const bases = resolveBases({ repos: picked, base, previous: saved.previous });
   return picked.map((e) => ({ name: e.name, host: e.host, base: bases[e.name] }));
+}
+
+// Before any VM: the phase's own repos, extracted here, must all be run repos. An extraction that fails here (no login
+// on the Mac, say) is left to the factory in the VM, which extracts and checks again before its first stage.
+async function checkPhaseRepos({ input, phaseArg, repos, agent }: { input: string; phaseArg: string; repos: VmRepo[]; agent: string[] }): Promise<void> {
+  const phase = await extractPhase({ input, phaseArg, agents: loadAgents({ overrides: agent }), cwd: projectsDir() }).then((r) => r.phase, (error) => {
+    console.log(`phase check skipped on the Mac: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
+    return null;
+  });
+  const outside = phase && outsideRepos({ phase, repos: repos.map((r) => r.name) });
+  if (outside) throw new Error(outside);
 }
 
 function chosen({ entries, names }: { entries: Entry[]; names: string[] }): Entry[] {
@@ -164,7 +178,9 @@ function innerArgs({ argv, noPr, repos }: { argv: string[]; noPr: boolean; repos
     else if (!LAUNCHER_FLAGS.some((f) => a.startsWith(`${f}=`))) out.push(a);
   }
   const picked = repos.flatMap((r) => ["--repo", r.name, "--base", `${r.name}=${r.base}`]);
-  return [...out, ...picked, ...(noPr ? ["--no-pr"] : [])];
+  const end = out.indexOf("--");
+  const flags = [...picked, ...(noPr ? ["--no-pr"] : [])];
+  return end < 0 ? [...out, ...flags] : [...out.slice(0, end), ...flags, ...out.slice(end)];
 }
 
 const LAUNCHER_FLAGS = ["--repo", "--base", "--resume", "--vm-cpus", "--vm-memory"];
@@ -309,11 +325,11 @@ async function ensureUi(): Promise<void> {
 /**
  * The VM printed its own FACTORY_RESULT, a path inside it; this one is on the host, and last.
  */
-function deliver({ name, repos, outbox, code }: { name: string; repos: VmRepo[]; outbox: string; code: number }): number {
+function deliver({ name, repos, outbox, code, plan }: { name: string; repos: VmRepo[]; outbox: string; code: number; plan?: string }): number {
   for (const repo of repos) deliverRepo({ repo, outbox });
   if (existsSync(join(outbox, "recipes"))) cpSync(join(outbox, "recipes"), join(dirname(HERE), "local-stack", "recipes"), { recursive: true });
   const runs = existsSync(join(outbox, "runs")) ? readdirSync(join(outbox, "runs")).map((slug) => join(outbox, "runs", slug)) : [];
-  for (const dir of runs) applyPlanUpdate({ dir });
+  if (plan) for (const dir of runs) applyPlanUpdate({ dir, plan });
   const results = runs.map((dir) => join(dir, "result.json")).filter(existsSync);
   const outcome = results.length ? (JSON.parse(readFileSync(results[0], "utf8")) as { outcome: string }).outcome : "unknown";
   const report = () => results.length && console.log(`FACTORY_RESULT ${results[0]}`);
@@ -350,18 +366,25 @@ function deliverRepo({ repo, outbox }: { repo: VmRepo; outbox: string }): void {
 }
 
 // The plan update I said yes to in the VM (plan-update.json applied): its new text, after the first separator of
-// plan-update.md, written to the plan here.
-function applyPlanUpdate({ dir }: { dir: string }): void {
+// plan-update.md, written to the plan this launch was given, never to a path the VM names, and once: a marker beside
+// it keeps a later resume from overwriting what I edited since.
+function applyPlanUpdate({ dir, plan }: { dir: string; plan: string }): void {
   const file = join(dir, "plan-update.json");
-  if (!existsSync(file)) return;
+  const applied = join(dir, "plan-update.applied");
+  if (!existsSync(file) || existsSync(applied)) return;
   const update = JSON.parse(readFileSync(file, "utf8")) as { applied: boolean; plan?: string };
   const proposal = join(dir, "plan-update.md");
-  if (!update.applied || !update.plan || !existsSync(proposal) || !existsSync(update.plan)) return;
+  if (!update.applied || !existsSync(proposal)) return;
+  if (!update.plan || !existsSync(update.plan) || realpathSync(update.plan) !== realpathSync(plan)) {
+    console.log(`plan: update names ${update.plan}, not ${plan}: not applied`);
+    return;
+  }
   const text = readFileSync(proposal, "utf8");
   const at = text.indexOf(PLAN_SEPARATOR);
   if (at < 0) return;
-  writeFileSync(update.plan, text.slice(at + PLAN_SEPARATOR.length));
-  console.log(`plan: updated ${update.plan}`);
+  writeFileSync(plan, text.slice(at + PLAN_SEPARATOR.length));
+  writeFileSync(applied, "");
+  console.log(`plan: updated ${plan}`);
 }
 
 const PLAN_SEPARATOR = "\n\n---\n\n";

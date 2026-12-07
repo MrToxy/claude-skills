@@ -24,7 +24,7 @@ export async function classify({ diff, rules, cwd, agents }: { diff: string; rul
   const role = (agents ?? loadAgents({ overrides: [] })).classify;
   const known = new Set([...rules, ...BUILTIN].map((r) => r.id));
   const modelFlags = await Promise.all(role.models.map((spec) => flagByModel({ role, spec, diff, rules, cwd })));
-  const kept = modelFlags.map((flags) => flags.filter((f) => known.has(f.rule)));
+  const kept = modelFlags.map((flags) => flags.filter((f) => known.has(f.rule) && inRepo(f)));
   const flags = dedupe([...codeFlags, ...kept.flat()]);
   return {
     risk: flags.length ? "HIGH" : "LOW",
@@ -32,6 +32,12 @@ export async function classify({ diff, rules, cwd, agents }: { diff: string; rul
     disagreements: disagreements(kept),
     reviewMap: reviewMap({ flags, rules: [...rules, ...BUILTIN] }),
   };
+}
+
+// A workspace rule's id is `<name>:<id>`: a flag citing it must be on a file of that repo.
+export function inRepo({ rule, file }: Flag): boolean {
+  const at = rule.indexOf(":");
+  return at < 0 || file.startsWith(`${rule.slice(0, at)}/`);
 }
 
 type DiffFile = { path: string; hunks: [number, number][]; changed: number };
@@ -93,7 +99,7 @@ async function flagByModel({ role, spec, diff, rules, cwd }: { role: Role; spec:
     cwd,
     schema: modelOutput,
     vars: {
-      rules: [...rules, ...BUILTIN.filter((r) => r.id !== "size")].map((r) => `- ${r.id}: ${r.why}`).join("\n"),
+      rules: [...rules, ...BUILTIN.filter((r) => r.id !== "size")].map((r) => `- ${r.id}${r.id.includes(":") ? ` (only files under ${r.id.slice(0, r.id.indexOf(":"))}/)` : ""}: ${r.why}`).join("\n"),
       diff: clip(diff),
     },
   });

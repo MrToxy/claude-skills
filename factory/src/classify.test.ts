@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Rules } from "./artifacts.ts";
-import { covers, workspaceRules } from "./classify.ts";
+import { covers, inRepo, workspaceRules } from "./classify.ts";
 
 describe("covers", () => {
   const auth = ["src/auth/**", "!**/*.test.*"];
@@ -40,5 +40,13 @@ describe("workspaceRules", () => {
     ]);
     assert.equal(covers({ globs: rules[0].globs, file: "web/src/auth/a.ts" }), false);
     assert.equal(covers({ globs: rules[0].globs, file: "websites/server/src/auth/a.ts" }), true);
+  });
+});
+
+describe("inRepo", () => {
+  it("drops a model flag pairing one repo's rule with another repo's file", () => {
+    assert.equal(inRepo({ rule: "a:auth", file: "b/src/auth/login.ts", lines: [1, 2], by: "x" }), false);
+    assert.equal(inRepo({ rule: "a:auth", file: "a/src/auth/login.ts", lines: [1, 2], by: "x" }), true);
+    assert.equal(inRepo({ rule: "dependencies", file: "b/package.json", lines: [1, 2], by: "x" }), true);
   });
 });

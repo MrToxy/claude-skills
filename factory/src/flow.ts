@@ -8,7 +8,7 @@ import {
 import { classify, workspaceRules } from "./classify.ts";
 import { interviewRules, loadRules } from "./rules.ts";
 import { buildConventions, conventionsHome, freezeConventions } from "./conventions.ts";
-import { buildDemo, captureEvidence, openPrs, proposePlanUpdate } from "./deliver.ts";
+import { buildDemo, captureEvidence, openPrs, PRS_FINAL, prRepos, proposePlanUpdate } from "./deliver.ts";
 import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
 import { prepareHarness, unrecorded, withHarness } from "./harness.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
@@ -401,9 +401,9 @@ function demo({ run, agents, start }: Ctx & { start: Heads }) {
 // pr.json is written as each PR opens, so the stage counts as done only once it has every changed repo: a run cut
 // short in between runs the stage again, and openPrs skips the PRs already there.
 function pullRequest({ run, agents, start, classification, review: found, demo: d, evidence }: Ctx & { start: Heads; classification: Risk; review: ReviewResult; demo: Demo; evidence: Evidence }) {
-  const expected = run.repos.filter((r) => changed({ run: { workspace: run.workspace, repos: [r] }, from: start }).length).map((r) => r.name);
+  const expected = prRepos({ run }).map((r) => r.name);
   return stage({
-    run, name: "pr", schema: Pr.refine(({ prs }) => expected.every((name) => prs.some((p) => p.repo === name))),
+    run, name: "pr", schema: Pr.refine(({ prs }) => existsSync(join(run.dir, PRS_FINAL)) && expected.every((name) => prs.some((p) => p.repo === name))),
     fn: () => openPrs({ run, agents, start, classification, review: found, demo: d, evidence }),
     checks: ({ prs }) => prs.map(({ repo, url }) => ({ check: `${repo}: PR url`, ok: /\/pull\/\d+$/.test(url), note: url })),
   });

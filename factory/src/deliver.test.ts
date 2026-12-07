@@ -192,7 +192,7 @@ esac`,
     const [sdk, consumer] = calls({ log, verb: "create" });
     assert.doesNotMatch(sdk, /--draft/);
     assert.match(consumer, /--draft/);
-    assert.match(readFileSync(`${log}.web.md`, "utf8"), /needs SDK publish \+ re-pin before merge/i);
+    assert.match(readFileSync(`${log}.web.md`, "utf8"), /needs SDK publish \+ re-pin before merge/);
     assert.doesNotMatch(readFileSync(`${log}.bisondesk.md`, "utf8"), /re-pin before merge/);
   });
 });

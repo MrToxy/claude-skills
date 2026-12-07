@@ -85,7 +85,8 @@ export function snapshot({ cwd, editsHarness = false }: { cwd: string; editsHarn
       else files.set(file, digest({ file }));
     }
   };
-  if (existsSync(join(cwd, ".factory"))) walk(join(cwd, ".factory"));
+  const state = join(workspaceOf({ cwd }) ?? cwd, ".factory");
+  if (existsSync(state)) walk(state);
   for (const file of protectedFiles({ cwd })) if (existsSync(file)) files.set(file, digest({ file }));
   if (!editsHarness) for (const dir of protectedDirs({ cwd })) for (const file of harnessFiles({ dir })) files.set(file, digest({ file }));
   return files;
@@ -127,11 +128,23 @@ function protectedDirs({ cwd }: { cwd: string }): string[] {
 }
 
 function roots({ cwd }: { cwd: string }): string[] {
-  const repos = workspaceRepos({ cwd });
-  if (repos.length) return [...new Set(repos.flatMap((name) => roots({ cwd: join(cwd, name) })))];
+  const workspace = workspaceOf({ cwd });
+  const dirs = [cwd, ...(workspace ? workspaceRepos({ cwd: workspace }).map((name) => join(workspace, name)) : [])];
+  return [...new Set(dirs.flatMap((dir) => gitRoots({ cwd: dir })))];
+}
+
+function gitRoots({ cwd }: { cwd: string }): string[] {
   const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, encoding: "utf8" });
   const [top, common] = r.status === 0 ? r.stdout.trim().split("\n") : [cwd, ""];
   return [...new Set([real(top), ...(basename(common) === ".git" ? [real(dirname(common))] : [])])];
+}
+
+// The run workspace `cwd` is, or is inside (an agent in <workspace>/<name> shares the run's repos and state).
+function workspaceOf({ cwd }: { cwd: string }): string | null {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".factory", "run.json"))) return dir;
+    if (dirname(dir) === dir) return null;
+  }
 }
 
 // The repo names of the run whose workspace is `cwd` (its .factory/run.json), or none when cwd is not a workspace.
@@ -153,7 +166,7 @@ function real(file: string): string {
 
 // The path inside <cwd>/.factory/, or null when the file is elsewhere.
 function runPath({ cwd, file }: { cwd: string; file: string }): string | null {
-  const inside = relative(join(cwd, ".factory"), file);
+  const inside = relative(join(workspaceOf({ cwd }) ?? cwd, ".factory"), file);
   return inside.startsWith("..") ? null : inside;
 }
 

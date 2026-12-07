@@ -50,7 +50,7 @@ export function catalog({ dir = projectsDir() }: { dir?: string } = {}): Entry[]
 
 // owner/repo, lowercase, for any GitHub URL form (SSH, HTTPS, ssh://); null when not GitHub.
 export function githubSlug(url: string): string | null {
-  return /github\.com[:/]([^/]+\/[^/]+?)(\.git)?\/?$/.exec(url)?.[1].toLowerCase() ?? null;
+  return /^(?:[a-z+]+:\/\/(?:[^@/]+@)?|[^@/]+@)github\.com[:/]([^/]+\/[^/]+?)(\.git)?\/?$/i.exec(url.trim())?.[1].toLowerCase() ?? null;
 }
 
 function commonAncestor(paths: string[]): string {

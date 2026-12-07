@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
 import { Pr, Walkthrough, type Classification, type Demo, type Evidence, type Review, type Unmet } from "./artifacts.ts";
@@ -126,35 +126,47 @@ export async function openPrs({ run, agents, start, classification, review, demo
 }): Promise<Pr> {
   const phase = readPhase(run);
   const unresolved = review.toFix.length > 0 || review.unmet.length > 0;
-  const repos = run.repos.filter((r) => changed({ run: { workspace: run.workspace, repos: [r] }, from: start }).length);
+  const repos = prRepos({ run });
   const consumers = sdkConsumers({ workspace: run.workspace, repos: repos.map((r) => r.name), diff: diff({ run, from: start }) });
   const recorded = join(run.dir, "pr.json");
   const prs = existsSync(recorded) ? Pr.parse(JSON.parse(readFileSync(recorded, "utf8"))).prs : [];
-  mkdirSync(join(run.dir, "pr"), { recursive: true });
   for (const repo of repos.filter((r) => !prs.some((p) => p.repo === r.name))) {
     const cwd = join(run.workspace, repo.name);
     const body = join(run.dir, "pr", `${repo.name}.md`);
+    mkdirSync(dirname(body), { recursive: true });
     git({ args: ["push", "-u", "origin", repo.branch], cwd });
     writeFileSync(body, phase.goal);
     const url = openPrUrl({ cwd, branch: repo.branch }) ?? gh({
       args: ["pr", "create", "--base", repo.base, "--head", repo.branch, "--title", phase.title, "--body-file", body, ...(unresolved || consumers.includes(repo.name) ? ["--draft"] : [])],
       cwd,
     });
-    await runAgent({ role: agents.pr, label: `pr:${repo.name}`, cwd, vars: { url, dir: run.dir, decisions: decisionsText({ run, which: "mine" }) } });
-    writeFileSync(body, gh({ args: ["pr", "view", url, "--json", "body", "-q", ".body"], cwd }));
     prs.push({ repo: repo.name, url });
     writeJson({ run, name: "pr.json", value: { prs } });
+    await runAgent({ role: agents.pr, label: `pr:${repo.name}`, cwd, vars: { url, dir: run.dir, decisions: decisionsText({ run, which: "mine" }) } });
+    writeFileSync(body, gh({ args: ["pr", "view", url, "--json", "body", "-q", ".body"], cwd }));
   }
   const top = attention({ classification, review, demo, evidence });
-  const order = [...prs.filter((p) => !consumers.includes(p.repo)), ...prs.filter((p) => consumers.includes(p.repo))];
+  const producer = prs.find((p) => basename(p.repo) === "bisondesk");
+  const order = producer && consumers.length ? [producer, ...prs.filter((p) => p !== producer)] : prs;
   const verified = heads({ run });
   const edit = join(run.dir, "pr-body.md");
   for (const pr of prs) {
-    const repin = consumers.includes(pr.repo) ? `> [!IMPORTANT]\n> **Needs SDK publish + re-pin before merge**: merge ${order[0].url} first, publish the SDK, then re-pin it here.\n\n` : "";
+    const repin = consumers.includes(pr.repo) ? `> [!IMPORTANT]\n> **${REPIN}**: merge ${producer?.url ?? order[0].url} first, publish the SDK, then re-pin it here.\n\n` : "";
     writeFileSync(edit, `${repin}${top}${run.repos.length > 1 ? siblings({ run, pr, order, verified }) : ""}${readFileSync(join(run.dir, "pr", `${pr.repo}.md`), "utf8")}\n\n<details><summary>Decisions log</summary>\n\n${decisionsText({ run, which: "mine" })}\n</details>\n`);
     gh({ args: ["pr", "edit", pr.url, "--body-file", edit], cwd: join(run.workspace, pr.repo) });
   }
+  writeFileSync(join(run.dir, PRS_FINAL), "");
   return { prs };
+}
+
+// Written once every PR body has its attention block and sibling links: the pr stage is done only then.
+export const PRS_FINAL = "pr-final";
+
+const REPIN = "needs SDK publish + re-pin before merge";
+
+// The repos with a PR to open: those whose branch holds a change against their base.
+export function prRepos({ run }: { run: Pick<Run, "workspace" | "repos"> }): Run["repos"] {
+  return run.repos.filter((r) => git({ args: ["diff", "--name-only", r.base, "HEAD"], cwd: join(run.workspace, r.name) }));
 }
 
 function openPrUrl({ cwd, branch }: { cwd: string; branch: string }): string | null {

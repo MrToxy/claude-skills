@@ -112,7 +112,7 @@ function cutShort(run: Run): { sessions: Map<string, string>; startedAt?: Heads 
 // its phases touch. A prompt has no plan: FACTORY_HOME/prompts/<slug>/. plan.json keeps the plan's path, which the
 // hash can't give back. A store created before this lived in a repo's .factory/plans/<same>/: its first use here
 // copies that, never over anything, and leaves it in place.
-export function planStore({ input, slug, repos }: Pick<RunOptions, "input" | "slug" | "repos">): string {
+export function planStore({ input, slug, repos }: Pick<RunOptions, "input" | "slug"> & { repos: Pick<Repo, "host">[] }): string {
   if (!existsSync(input)) {
     const dir = join(factoryHome(), "prompts", slug);
     mkdirSync(dir, { recursive: true });
