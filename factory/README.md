@@ -266,8 +266,9 @@ Built autonomously; each is João's to confirm or reverse.
   on slot 0 and every walkthrough ran in its env against the new mock. A resume skipped the stage with the harness
   intact. The guard stopped a run whose implement agent edited the harness with `sed`. A rerun with nothing missing:
   every need covered, nothing unmet. Once the stage made each built need name its recipe or a reason, the next
-  run wrote `local-stack/recipes/vendor-mock.md` and sent it back. Not yet: NOT READY live (unit-tested only), a repo
-  with containers.
+  run wrote `local-stack/recipes/vendor-mock.md` and sent it back. With an environment check planted to fail (an unset key), the
+  stage stopped the run in 10 s: outcome `failed`, no `implement.json`, the reason quoting the check and what it
+  printed; the agent ran the proof once and edited nothing. Not yet: a repo with containers.
 
 ## Eval results (2026-10-27, default `agents.yml`)
 
