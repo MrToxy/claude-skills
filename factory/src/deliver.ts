@@ -117,7 +117,7 @@ async function startsCleanly({ cwd, command, graceMs = 45_000 }: { cwd: string; 
 }
 
 // One PR per repo the phase changed, in --repo order: push, open, let /visual-pr write the body, and record it in
-// pr.json at once, so a resumed run skips the repos pr.json has. An SDK consumer's PR is a draft: it can't merge
+// pr.json at once, so a resumed run never creates a second PR; a repo's body is final once its pr/<repo>.done exists. An SDK consumer's PR is a draft: it can't merge
 // before the SDK is published and re-pinned. Last, every PR body gets what needs my attention on top and, in a
 // multi-repo run, its sibling PRs, the merge order and each repo's head the run verified. A run cut short after
 // creating a PR finds it on resume instead of failing on "already exists".
@@ -130,20 +130,26 @@ export async function openPrs({ run, agents, start, classification, review, demo
   const consumers = sdkConsumers({ workspace: run.workspace, repos: repos.map((r) => r.name), diff: diff({ run, from: start }) });
   const recorded = join(run.dir, "pr.json");
   const prs = existsSync(recorded) ? Pr.parse(JSON.parse(readFileSync(recorded, "utf8"))).prs : [];
-  for (const repo of repos.filter((r) => !prs.some((p) => p.repo === r.name))) {
+  for (const repo of repos) {
     const cwd = join(run.workspace, repo.name);
     const body = join(run.dir, "pr", `${repo.name}.md`);
+    const done = join(run.dir, "pr", `${repo.name}.done`);
+    if (existsSync(done)) continue;
     mkdirSync(dirname(body), { recursive: true });
-    git({ args: ["push", "-u", "origin", repo.branch], cwd });
-    writeFileSync(body, phase.goal);
-    const url = openPrUrl({ cwd, branch: repo.branch }) ?? gh({
-      args: ["pr", "create", "--base", repo.base, "--head", repo.branch, "--title", phase.title, "--body-file", body, ...(unresolved || consumers.includes(repo.name) ? ["--draft"] : [])],
-      cwd,
-    });
-    prs.push({ repo: repo.name, url });
-    writeJson({ run, name: "pr.json", value: { prs } });
+    let url = prs.find((p) => p.repo === repo.name)?.url;
+    if (!url) {
+      git({ args: ["push", "-u", "origin", repo.branch], cwd });
+      writeFileSync(body, phase.goal);
+      url = openPrUrl({ cwd, branch: repo.branch }) ?? gh({
+        args: ["pr", "create", "--base", repo.base, "--head", repo.branch, "--title", phase.title, "--body-file", body, ...(unresolved || consumers.includes(repo.name) ? ["--draft"] : [])],
+        cwd,
+      });
+      prs.push({ repo: repo.name, url });
+      writeJson({ run, name: "pr.json", value: { prs } });
+    }
     await runAgent({ role: agents.pr, label: `pr:${repo.name}`, cwd, vars: { url, dir: run.dir, decisions: decisionsText({ run, which: "mine" }) } });
     writeFileSync(body, gh({ args: ["pr", "view", url, "--json", "body", "-q", ".body"], cwd }));
+    writeFileSync(done, "");
   }
   const top = attention({ classification, review, demo, evidence });
   const producer = prs.find((p) => basename(p.repo) === "bisondesk");

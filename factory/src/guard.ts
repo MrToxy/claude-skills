@@ -133,18 +133,18 @@ function roots({ cwd }: { cwd: string }): string[] {
   return [...new Set(dirs.flatMap((dir) => gitRoots({ cwd: dir })))];
 }
 
-function gitRoots({ cwd }: { cwd: string }): string[] {
-  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, encoding: "utf8" });
-  const [top, common] = r.status === 0 ? r.stdout.trim().split("\n") : [cwd, ""];
-  return [...new Set([real(top), ...(basename(common) === ".git" ? [real(dirname(common))] : [])])];
-}
-
 // The run workspace `cwd` is, or is inside (an agent in <workspace>/<name> shares the run's repos and state).
 function workspaceOf({ cwd }: { cwd: string }): string | null {
   for (let dir = cwd; ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".factory", "run.json"))) return dir;
     if (dirname(dir) === dir) return null;
   }
+}
+
+function gitRoots({ cwd }: { cwd: string }): string[] {
+  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, encoding: "utf8" });
+  const [top, common] = r.status === 0 ? r.stdout.trim().split("\n") : [cwd, ""];
+  return [...new Set([real(top), ...(basename(common) === ".git" ? [real(dirname(common))] : [])])];
 }
 
 // The repo names of the run whose workspace is `cwd` (its .factory/run.json), or none when cwd is not a workspace.
