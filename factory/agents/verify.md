@@ -17,7 +17,7 @@ The approved design note: its criteria, non-goals and what done means:
 Your contract: what you said, before any code existed, you would require per criterion. Hold the change to it; do not lower it now:
 {{contract}}
 
-What the script saw when it ran each criterion's walkthrough and named tests: every command and its exit code, which are facts. Read the log files they captured; a log that shows the criterion failing makes it unmet. Screenshots are judged by another model from the images; judge the code and logs:
+What the script saw when it ran each criterion's walkthrough and named tests: every command and its exit code, which are facts. "on base" is the same test run again with the phase's product files as they were at {{start}} (its test files kept): green there means it does not show the change. Read the log files they captured; a log that shows the criterion failing makes it unmet. Screenshots are judged by another model from the images; judge the code and logs:
 {{evidence}}
 
 Decisions:

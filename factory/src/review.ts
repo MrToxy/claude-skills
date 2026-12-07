@@ -287,12 +287,13 @@ export async function verifyDone({ run, agents, start, evidence }: { run: Run; a
   return { toFix: [], dropped: [], unmet: [...untested({ run, start, evidence }), ...seen, ...unmet] };
 }
 
-// What the script saw, per criterion: each command, its exit code and capture; the output tail of a red step and of each test.
+// What the script saw, per criterion: each command, its exit code and capture; the output tail of a red step and of
+// each test; and each green test's run on base's product code.
 function scriptResults(evidence: Evidence): string {
   return evidence.items.map((e, i) => [
     `${i + 1}. ${e.criterion} (${e.kind})`,
     ...e.steps.map((s) => `   step ${s.code === 0 ? "✓" : `✗ exit ${s.code}`}: \`${s.command}\`${s.capture ? ` → ${s.capture}` : ""}${s.code === 0 ? "" : `\n${s.out.replace(/^/gm, "      ")}`}`),
-    ...e.tests.map((t) => `   test ${t.code === 0 ? "✓" : `✗ exit ${t.code}`}: ${t.file} › ${t.name}: \`${t.command}\`\n${tail({ text: t.out, lines: 15 }).replace(/^/gm, "      ")}`),
+    ...e.tests.map((t) => `   test ${t.code === 0 ? "✓" : `✗ exit ${t.code}`}: ${t.file} › ${t.name}: \`${t.command}\`\n${tail({ text: t.out, lines: 15 }).replace(/^/gm, "      ")}\n      on base: ${!t.base ? "not run" : t.base.code === 0 ? "✓ passed too, so it does not show the change" : `✗ exit ${t.base.code}, as it should`}`),
   ].join("\n")).join("\n");
 }
 
@@ -516,4 +517,10 @@ async function callFix({ run, agents, findings, unmet, conflicts, proofs, testsO
     },
     vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), contract: contractText(run), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
   });
+  // The hook covers Write and Edit; Bash can still change product code, so a tests-only fix's other changes are undone.
+  if (!testsOnly) return;
+  const product = git({ args: ["diff", "--name-only", "HEAD"], cwd: run.worktree }).split("\n").filter((f) => f && !isTest(f));
+  if (product.length) git({ args: ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...product], cwd: run.worktree });
+  for (const f of untracked({ cwd: run.worktree }).filter((f) => !isTest(f))) rmSync(join(run.worktree, f), { force: true });
+  if (product.length) line(`  tests-only fix: undid its product changes: ${product.join(", ")}`);
 }
