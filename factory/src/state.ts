@@ -204,11 +204,14 @@ export type Checked = { check: string; ok: boolean; note: string };
 // valid → the stage ran to the end before, and its artifact is returned without running it again.
 // Otherwise fn runs, then `checks` verify what it produced (an agent proposes, code disposes): any
 // red → the stage fails and writes no artifact. Timed in log.jsonl either way.
+/**
+ * Written whole, then renamed: a crash mid-write leaves the old file or none, never half an artifact.
+ */
 export async function stage<T>({ run, name, round, schema, fn, checks }: {
   run: Run; name: string; round?: number; schema: z.ZodType<T>; fn: () => Promise<T>; checks?: (value: T) => Checked[];
 }): Promise<T> {
-  const artifact = `${name}${round === undefined ? "" : `-${round}`}.json`;
-  const label = `${name}${round === undefined ? "" : ` (round ${round})`}`;
+  const artifact = `${name}${round == null ? "" : `-${round}`}.json`;
+  const label = `${name}${round == null ? "" : ` (round ${round})`}`;
   const file = join(run.dir, artifact);
   const prior = existsSync(file) ? schema.safeParse(JSON.parse(readFileSync(file, "utf8"))) : undefined;
   if (prior?.success) {
@@ -236,7 +239,6 @@ export async function stage<T>({ run, name, round, schema, fn, checks }: {
     }
     const red = results.filter((r) => !r.ok);
     if (red.length) throw new Error(`${label} failed its checks: ${red.map((r) => `${r.check} (${r.note})`).join("; ")}`);
-    // Written whole, then renamed: a crash mid-write leaves the old file or none, never half an artifact.
     writeFileSync(`${file}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
     renameSync(`${file}.tmp`, file);
     owned({ file });
@@ -392,6 +394,9 @@ export function questionText(question: Question): string {
 // Waits on me in two places at once: the terminal, and .factory/pending/<id>.json for the page, which
 // answers by writing .factory/answers/<id>.json. The first answer wins; the other side stops waiting.
 // The spinner stops meanwhile, so the prompt stays the terminal's last line (`just wait` reads it).
+/**
+ * aborted, or stdin closed: the page answers
+ */
 async function ask({ run, pending, text, question }: { run: Run; pending: Record<string, unknown>; text: string; question: string }): Promise<string> {
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const pendingFile = join(run.dir, "pending", `${id}.json`);
@@ -405,7 +410,7 @@ async function ask({ run, pending, text, question }: { run: Run; pending: Record
   const terminal = new AbortController();
   let poll: NodeJS.Timeout | undefined;
   const reply = await new Promise<string>((resolve) => {
-    rl.question(question, { signal: terminal.signal }).then(resolve, () => {}); // aborted, or stdin closed: the page answers
+    rl.question(question, { signal: terminal.signal }).then(resolve, () => {});
     poll = setInterval(() => {
       if (!existsSync(answerFile)) return;
       const { answer } = JSON.parse(readFileSync(answerFile, "utf8")) as { answer: string };
@@ -456,6 +461,9 @@ export const questionSchema = z.object(questionShape);
 // The tools agents get to settle things. implement: ask, propose_acceptance, replan, decide, decisions,
 // decisions_all. fix: decide, decisions, decisions_all, and conflict when it is given somewhere to put them.
 // preflight: ask, propose_design, decisions, decisions_all; `preflight` gets the questions asked and the approved design.
+/**
+ * neither has a decide tool
+ */
 export function runTools({ run, by, conflicts, preflight, rules }: {
   run: Run; by: "implement" | "fix" | "preflight" | "review-rules" | "local-stack"; conflicts?: Conflict[]; preflight?: { asked: number; design?: Design }; rules?: { approved?: { rules: Rules; review: string } };
 }) {
@@ -541,7 +549,7 @@ export function runTools({ run, by, conflicts, preflight, rules }: {
     async ({ supersedes, ...choice }) => {
       const refused = supersedes && refuseSupersede({ run, id: supersedes });
       if (refused) return text(refused);
-      return text(record({ run, decision: { ...choice, ...(supersedes ? { supersedes } : {}), checked: [], default: choice.answer, blocking: false, by: by === "review-rules" || by === "local-stack" ? "agent" : by } })); // neither has a decide tool
+      return text(record({ run, decision: { ...choice, ...(supersedes ? { supersedes } : {}), checked: [], default: choice.answer, blocking: false, by: by === "review-rules" || by === "local-stack" ? "agent" : by } }));
     },
   );
   const decisions = tool(

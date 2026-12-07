@@ -69,6 +69,8 @@ export function conventionsHome({ cwd }: { cwd: string }): string {
 /**
  * Rebuilds the rules when any input changed since the last build (or `force`), then asks about inferred rules
  * still pending. `cwd` is a checkout of `base`. `review` asks me; absent (--yes), pending rules stay unused.
+ *
+ * What I want changed goes back to the agent; its new rules come back to me until I approve or refuse.
  */
 export async function buildConventions({ cwd, base, agents, force, review }: {
   cwd: string; base: string; agents: Agents; force?: boolean; review?: (question: Question) => Promise<string>;
@@ -87,8 +89,7 @@ export async function buildConventions({ cwd, base, agents, force, review }: {
     store = await rebuild();
   }
   let pending = store!.items.filter((i) => i.status === "pending");
-  const reviewed = pending.length > 0 && review !== undefined;
-  // What I want changed goes back to the agent; its new rules come back to me until I approve or refuse.
+  const reviewed = pending.length > 0 && review != null;
   while (pending.length && review) {
     const feedback = settle({ pending, reply: await review(approvalQuestion(pending)) });
     if (!feedback) break;
@@ -353,7 +354,7 @@ function repoLint({ cwd, commands, file }: { cwd: string; commands: RepoCommands
   const just = ["--justfile", justfile, "--working-directory", "."];
   if (spawnSync("just", [...just, "--show", "lint-file"], { cwd }).status !== 0) return "";
   const result = spawnSync("just", [...just, "lint-file", file], { cwd, encoding: "utf8", timeout: 60_000 });
-  if (result.status === 0 || result.status === null) return "";
+  if (result.status === 0 || result.status == null) return "";
   return tail({ text: `${result.stdout}${result.stderr}`.trim(), lines: 60 });
 }
 
@@ -386,6 +387,9 @@ function sha(text: string): string {
 }
 
 // `just conventions [repo] [--base main] [--force]`: build or rebuild outside a run, from a throwaway checkout of base.
+/**
+ * No terminal to answer at: inferred rules stay pending, as with --yes.
+ */
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { base: { type: "string", default: "main" }, force: { type: "boolean", default: false } } });
   const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: resolve(positionals[0] ?? ".") });
@@ -394,7 +398,6 @@ async function main(): Promise<void> {
   try {
     await buildConventions({
       cwd: checkout, base: values.base, agents: loadAgents({ overrides: [] }), force: values.force,
-      // No terminal to answer at: inferred rules stay pending, as with --yes.
       review: !process.stdin.isTTY ? undefined : async (q) => {
         const rl = createInterface({ input: process.stdin, output: process.stdout });
         const reply = await rl.question(`\n❓ ${q.question}\n   answer (enter = ${q.default}): `);

@@ -53,7 +53,7 @@ export function allow({ argv, ctx }: { argv: string[]; ctx: Ctx }): Verdict {
   let target: string[] = [];
   if (spec.target === "pr") {
     const p = positionals[0];
-    if (p !== undefined && !isRunPr({ ref: p, ctx })) return deny(`${p} is not this run's PR`);
+    if (p != null && !isRunPr({ ref: p, ctx })) return deny(`${p} is not this run's PR`);
     target = [ctx.pr ? String(ctx.pr.number) : ctx.branch];
   } else if (spec.target === "run") {
     if (!/^\d+$/.test(positionals[0] ?? "")) return deny("a workflow run id is required");
@@ -118,12 +118,12 @@ function parse({ argv, spec }: { argv: string[]; spec: Spec }):
     const kind = spec.flags[flag];
     if (!kind) return { why: `${raw} is not allowed` };
     if (kind === "bool") {
-      if (inline !== undefined) return { why: `${raw} takes no value` };
+      if (inline != null) return { why: `${raw} takes no value` };
       flags.set(flag, true);
       continue;
     }
     const value = inline ?? argv[++i];
-    if (value === undefined) return { why: `${raw} needs a value` };
+    if (value == null) return { why: `${raw} needs a value` };
     if (flag === "--raw-field") fields.push(value);
     else flags.set(flag, value);
   }
@@ -174,12 +174,16 @@ export function startBastion({ repo, bare, dir }: { repo: string; bare: string; 
   return () => clearInterval(timer);
 }
 
+/**
+ * The run's branch: the one factory/* ref in the outbox repo. None yet or several → nothing runs.
+ * Never forced: a rewritten branch fails here instead of overwriting GitHub.
+ * A body file is the content the shim read in the VM, written here: no VM path reaches my gh.
+ */
 function answer({ req, repo, bare, origin, slug, state }: {
   req: Req; repo: string; bare: string; origin: string; slug: string | null; state: { pushed: string; pr: Pr | null };
 }): Res {
   const no = (why: string): Res => ({ code: 1, stdout: "", stderr: `bastion: ${why}\n` });
   if (!slug) return no(`origin ${origin || "(none)"} is not a GitHub repo`);
-  // The run's branch: the one factory/* ref in the outbox repo. None yet or several → nothing runs.
   const refs = run({ file: "git", args: ["--git-dir", bare, "for-each-ref", "--format=%(refname:strip=2) %(objectname)", "refs/heads/factory/"], cwd: repo })
     .stdout.split("\n").filter(Boolean).map((l) => l.split(" "));
   if (refs.length !== 1) return no(refs.length ? `the outbox has ${refs.length} factory branches, expected 1` : "push the run's branch first");
@@ -190,16 +194,14 @@ function answer({ req, repo, bare, origin, slug, state }: {
   if (!verdict.ok) return no(verdict.why);
 
   if (sha !== state.pushed) {
-    // Never forced: a rewritten branch fails here instead of overwriting GitHub.
     const push = run({ file: "git", args: ["--git-dir", bare, "push", "-q", origin, `refs/heads/${branch}:refs/heads/${branch}`], cwd: repo });
     if (push.code !== 0) return no(`push of ${branch} failed:\n${push.stderr}`);
     state.pushed = sha;
   }
   if (verdict.check && !belongs({ check: verdict.check, repo, slug, branch, pr: state.pr })) return no("that run or comment is not this PR's");
 
-  // A body file is the content the shim read in the VM, written here: no VM path reaches my gh.
-  const missing = verdict.args.find((a, i) => verdict.args[i - 1] === "--body-file" && req.files?.[a] === undefined);
-  if (missing !== undefined) return no(`${missing} was not sent`);
+  const missing = verdict.args.find((a, i) => verdict.args[i - 1] === "--body-file" && req.files?.[a] == null);
+  if (missing != null) return no(`${missing} was not sent`);
   const tmp = mkdtempSync(join(tmpdir(), "bastion-"));
   try {
     const args = verdict.args.map((a, i) => {
@@ -227,7 +229,7 @@ function belongs({ check, repo, slug, branch, pr }: {
 }): boolean {
   if ("run" in check) return run({ file: "gh", args: ["run", "view", check.run, "-R", slug, "--json", "headBranch", "-q", ".headBranch"], cwd: repo }).stdout.trim() === branch;
   const url = run({ file: "gh", args: ["api", `repos/${slug}/pulls/comments/${check.comment}`, "-q", ".pull_request_url"], cwd: repo }).stdout.trim();
-  return pr !== null && url.endsWith(`/pulls/${pr.number}`);
+  return pr != null && url.endsWith(`/pulls/${pr.number}`);
 }
 
 function run({ file, args, cwd, timeoutMs }: { file: string; args: string[]; cwd: string; timeoutMs?: number }): Res {

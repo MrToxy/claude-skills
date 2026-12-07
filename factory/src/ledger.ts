@@ -67,7 +67,7 @@ export function line(text: string): void {
 
 // A sign of life: a new stage restarts the elapsed clock, a detail (tool, recipe, output) only replaces the last one.
 export function busy({ stage: next, detail: text = "" }: { stage?: string; detail?: string }): void {
-  if (next !== undefined) {
+  if (next != null) {
     stage = next;
     since = Date.now();
   }
@@ -94,11 +94,13 @@ function start(): void {
   timer.unref();
 }
 
+/**
+ * "updated" before the detail: a narrow terminal cuts the end, and the time is what tells busy from stuck.
+ */
 function draw(): void {
   if (!timer) return;
   frame = (frame + 1) % FRAMES.length;
   const now = Date.now();
-  // "updated" before the detail: a narrow terminal cuts the end, and the time is what tells busy from stuck.
   const head = [FRAMES[frame], stage, duration(now - since)].filter(Boolean).join(" ");
   const text = `${head} · updated ${clock(updatedAt)} (${duration(now - updatedAt)} ago)${detail ? ` › ${detail}` : ""}`;
   process.stdout.write(`\r\x1b[2K${text.slice(0, (process.stdout.columns ?? 120) - 1)}`);

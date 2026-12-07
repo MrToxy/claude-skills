@@ -57,6 +57,9 @@ export function stopAgents(reason: string): void {
 }
 
 // Runs one stage agent on Claude (Agent SDK) or Codex (`codex exec`), chosen by the spec's model.
+/**
+ * An agent definition can answer in prose around the JSON instead of through structured output.
+ */
 export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<AgentResult<T>> {
   if (stopped) throw new Error(stopped);
   const spec = call.spec ?? call.role.models[0];
@@ -87,7 +90,6 @@ export async function runAgent<T = undefined>(call: AgentCall<T>): Promise<Agent
   trace(id, { type: "end", text: result.text, usage: result.usage });
   checkWrites({ cwd: call.cwd, before, label: call.label, editsHarness: call.editsHarness });
   if (!call.schema) return { ...result, data: undefined as T };
-  // An agent definition can answer in prose around the JSON instead of through structured output.
   const parsed = call.schema.safeParse(result.data ?? lastJson(result.text));
   if (!parsed.success) throw new Error(`${call.label}: output does not match the schema: ${parsed.error.message}\n${result.text.slice(-1500)}`);
   return { ...result, data: parsed.data };
@@ -140,11 +142,16 @@ const SUBSCRIPTION_SOURCES = new Set(["none", "oauth", "/login managed key"]);
 
 type Resolved<T> = AgentCall<T> & { spec: AgentSpec; prompt: string; traceId: string };
 
+/**
+ * Every turn resends the whole context, so a session that grows to the model's window (about 1M) pays for it on each
+ * call; compacting at CONTEXT_WINDOW caps that. 100k is the floor Claude Code accepts.
+ * No MCP server but the factory's own: the operator's (plugins, claude.ai connectors) put ~65k tokens of tool
+ * definitions into every turn of every agent, and none of them needs one.
+ * Personal hooks (second brain, Orca) stay out of factory sessions.
+ * `tools` limits the built-ins only; an MCP tool is reachable when allowed. Skills need the Skill tool.
+ * Cumulative for the query, so the last result is the total; modelUsage includes subagents.
+ */
 async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
-  // Every turn resends the whole context, so a session that grows to the model's window (about 1M) pays for it on each
-  // call; compacting at CONTEXT_WINDOW caps that. 100k is the floor Claude Code accepts.
-  // No MCP server but the factory's own: the operator's (plugins, claude.ai connectors) put ~65k tokens of tool
-  // definitions into every turn of every agent, and none of them needs one.
   const env: Record<string, string | undefined> = {
     ...process.env,
     MCP_TOOL_TIMEOUT: "86400000",
@@ -175,14 +182,12 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
         effort: call.spec.effort,
         cwd: call.cwd,
         env,
-        // Personal hooks (second brain, Orca) stay out of factory sessions.
         settings: { disableAllHooks: true },
         skills,
         ...(definition ? agentSession(definition) : { settingSources: ["user", "project"] as SettingSource[] }),
         hooks: call.hooks,
         mcpServers: call.mcpServers ?? {},
         strictMcpConfig: true,
-        // `tools` limits the built-ins only; an MCP tool is reachable when allowed. Skills need the Skill tool.
         allowedTools: tools?.filter((t) => t.startsWith("mcp__")),
         ...(builtIn && !definition ? { tools: skills ? [...builtIn, "Skill"] : builtIn } : {}),
         permissionMode: "bypassPermissions",
@@ -212,7 +217,6 @@ async function runClaude<T>(call: Resolved<T>): Promise<Ran> {
         for (const block of m.message.content)
           if (block.type === "tool_result") trace(call.traceId, { type: "result", id: block.tool_use_id, error: Boolean(block.is_error), output: toolText(block.content) });
       if (m.type === "result") {
-        // Cumulative for the query, so the last result is the total; modelUsage includes subagents.
         const models = Object.values(m.modelUsage ?? {});
         Object.assign(usage, {
           input: models.reduce((s, u) => s + u.inputTokens, 0),
@@ -268,7 +272,7 @@ function inbox({ label, prompt }: { label: string; prompt: string }): { messages
     yield user(prompt);
     while (!closed) {
       const message = waiting.shift();
-      if (message === undefined) await new Promise<void>((resolve) => (wake = resolve));
+      if (message == null) await new Promise<void>((resolve) => (wake = resolve));
       else {
         line(`  [${label}] ✉ ${message}`);
         yield user(`Message from the operator, mid-task:\n\n${message}`);
@@ -306,6 +310,11 @@ async function runCodex<T>(call: Resolved<T>): Promise<Ran> {
 
 class CodexStalled extends Error {}
 
+/**
+ * Codex's sandbox is all or nothing: any tool that edits files → workspace-write.
+ * the whole group: a stalled pnpm/tsc under Codex dies too
+ * Codex counts cached tokens inside input_tokens.
+ */
 async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
   if (call.mcpServers || call.role.skills || call.role.definition || call.role.tools?.some((t) => t.startsWith("mcp__")) || call.hooks)
     throw new Error(`${call.label}: Codex cannot run SDK tools, skills, agents or hooks; give this stage a Claude model.`);
@@ -314,7 +323,6 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
   const model = call.spec.model.split(":")[1];
   const args = [
     "exec", "--json", "--skip-git-repo-check", "-C", call.cwd, "-o", last,
-    // Codex's sandbox is all or nothing: any tool that edits files → workspace-write.
     "-s", !call.role.tools || call.role.tools.some((t) => ["Edit", "Write", "NotebookEdit"].includes(t)) ? "workspace-write" : "read-only",
     "-c", `model_reasoning_effort="${codexEffort(call.spec.effort)}"`,
     ...(model ? ["-m", model] : []),
@@ -332,7 +340,7 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
     let buffer = "";
     let idle = setTimeout(stall, CODEX_IDLE_MS);
     function stall() {
-      process.kill(-child.pid!, "SIGKILL"); // the whole group: a stalled pnpm/tsc under Codex dies too
+      process.kill(-child.pid!, "SIGKILL");
       reject(new CodexStalled(`codex exec stalled: no output for ${CODEX_IDLE_MS / 60_000} min`));
     }
     const stop = () => {
@@ -352,7 +360,6 @@ async function runCodexOnce<T>(call: Resolved<T>): Promise<Ran> {
         if (event?.type === "thread.started") sessionId = event.thread_id ?? null;
         if (event?.type === "item.completed" && event.item) codexItem({ call, item: event.item, usage });
         if (event?.type === "turn.completed" && event.usage) {
-          // Codex counts cached tokens inside input_tokens.
           usage.input += event.usage.input_tokens - (event.usage.cached_input_tokens ?? 0);
           usage.cacheRead += event.usage.cached_input_tokens ?? 0;
           usage.output += event.usage.output_tokens;

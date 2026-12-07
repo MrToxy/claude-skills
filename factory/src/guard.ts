@@ -32,13 +32,13 @@ export function writeGuard({ cwd, editsHarness = false }: { cwd: string; editsHa
         const { tool_input } = input as PreToolUseHookInput;
         const { file_path, notebook_path } = tool_input as { file_path?: string; notebook_path?: string };
         const path = file_path ?? notebook_path;
-        if (path === undefined) return {};
+        if (path == null) return {};
         const file = resolve(cwd, path);
         const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
         if (guarded.has(real(file))) return deny(`${basename(file)} is one of the repo's checks (${PROTECTED.join(", ")}): a person edits it, never an agent. Read it.`);
         if (dirs.some((dir) => real(file).startsWith(`${dir}${sep}`))) return deny(`${VERIFY_PATH} is the repo's local harness: only the local-stack stage builds it. Read it and use it.`);
         const inside = runPath({ cwd, file });
-        if (inside === null ? !file.split(sep).includes(".factory") : WORKSPACES.some((w) => inside.startsWith(w))) return {};
+        if (inside == null ? !file.split(sep).includes(".factory") : WORKSPACES.some((w) => inside.startsWith(w))) return {};
         return deny(".factory/ is the factory's run state. Read it; record decisions with the factory tools.");
       },
     ],
@@ -55,7 +55,7 @@ export function limitWrites({ cwd, allow, why }: { cwd: string; allow: (p: { pat
         const { tool_input } = input as PreToolUseHookInput;
         const { file_path, notebook_path } = tool_input as { file_path?: string; notebook_path?: string };
         const target = file_path ?? notebook_path;
-        if (target === undefined) return {};
+        if (target == null) return {};
         const file = resolve(cwd, target);
         if (allow({ path: relative(cwd, file), exists: existsSync(file) })) return {};
         return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } };
@@ -109,7 +109,7 @@ export function checkWrites({ cwd, before, label, editsHarness = false }: { cwd:
       (!after.has(file) || written.get(file) !== after.get(file)) &&
       (before.has(file) || !dirs.some((dir) => file.startsWith(`${dir}${sep}`))),
   );
-  const checks = changed.filter((file) => runPath({ cwd, file }) === null);
+  const checks = changed.filter((file) => runPath({ cwd, file }) == null);
   if (checks.length) throw new Error(`${label} changed the repo's checks, which only a person edits: ${checks.join(", ")}`);
   if (changed.length)
     throw new Error(`${label} changed the factory's run state, which agents only read: ${changed.map((file) => relative(cwd, file)).join(", ")}`);

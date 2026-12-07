@@ -36,6 +36,10 @@ const CODEX_MIN_LEFT_MS = 12 * 3600_000;
 // A run repo as the launcher knows it: its host checkout and base; <outbox>/repos.json keeps them for a resume.
 type VmRepo = { name: string; host: string; base: string };
 
+/**
+ * msb can register the VM and then fail (an unset secret's env var): nothing ran in it, so it and its outbox go.
+ * The Mac's page lists this run from the outbox; alive while this launcher is.
+ */
 export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -74,14 +78,12 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
     try {
       createVm({ name, repos, outbox, env, plan: existsSync(input) ? dirname(input) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
     } catch (error) {
-      // msb can register the VM and then fail (an unset secret's env var): nothing ran in it, so it and its outbox go.
       sh({ cmd: `msb rm -f -q ${name}`, cwd: homedir() });
       rmSync(outbox, { recursive: true, force: true });
       throw error;
     }
   }
   const args = innerArgs({ argv, noPr, repos }).map((a) => (a === positionals[0] ? input : a));
-  // The Mac's page lists this run from the outbox; alive while this launcher is.
   writeFileSync(join(outbox, "pid"), `${process.pid}\n`);
   mkdirSync(dirname(RUNS), { recursive: true });
   appendFileSync(RUNS, `${JSON.stringify({ outbox, startedAt: new Date().toISOString() })}\n`);
@@ -239,11 +241,13 @@ function ensureImage(): string {
 // What the agents keep from ~/.claude and ~/.codex: rules, agent definitions, skills (symlinks resolved) and Codex's
 // model config, pointed at the swapped-token provider. Never settings.json (it turns the Claude sandbox on),
 // credentials or transcripts.
+/**
+ * Links followed; links that resolve nowhere (a skill whose repo moved) are left out.
+ */
 function stageHome({ outbox, codexAccount }: { outbox: string; codexAccount?: string }): string {
   const home = join(outbox, "home");
   mkdirSync(join(home, "codex"), { recursive: true });
   const claude = join(homedir(), ".claude");
-  // Links followed; links that resolve nowhere (a skill whose repo moved) are left out.
   rmSync(join(home, "claude"), { recursive: true, force: true });
   for (const part of ["CLAUDE.md", "agents", "skills"].filter((p) => existsSync(join(claude, p))))
     cpSync(join(claude, part), join(home, "claude", part), { recursive: true, dereference: true, filter: (src) => existsSync(src) });
@@ -302,6 +306,9 @@ async function ensureUi(): Promise<void> {
 // Brings each repo's factory branches into its host checkout, then the plan update I approved into the plan (the VM
 // mounts it read-only). A no-pr run's VM is removed; any other is stopped, its disk kept, for `just resume <vm>`:
 // an opened PR's too, for the comments and CI that come after.
+/**
+ * The VM printed its own FACTORY_RESULT, a path inside it; this one is on the host, and last.
+ */
 function deliver({ name, repos, outbox, code }: { name: string; repos: VmRepo[]; outbox: string; code: number }): number {
   for (const repo of repos) deliverRepo({ repo, outbox });
   if (existsSync(join(outbox, "recipes"))) cpSync(join(outbox, "recipes"), join(dirname(HERE), "local-stack", "recipes"), { recursive: true });
@@ -309,7 +316,6 @@ function deliver({ name, repos, outbox, code }: { name: string; repos: VmRepo[];
   for (const dir of runs) applyPlanUpdate({ dir });
   const results = runs.map((dir) => join(dir, "result.json")).filter(existsSync);
   const outcome = results.length ? (JSON.parse(readFileSync(results[0], "utf8")) as { outcome: string }).outcome : "unknown";
-  // The VM printed its own FACTORY_RESULT, a path inside it; this one is on the host, and last.
   const report = () => results.length && console.log(`FACTORY_RESULT ${results[0]}`);
   if (outcome === "no-pr") {
     sh({ cmd: `msb stop ${name}; msb rm ${name}`, cwd: homedir() });
@@ -361,8 +367,10 @@ function applyPlanUpdate({ dir }: { dir: string }): void {
 const PLAN_SEPARATOR = "\n\n---\n\n";
 
 // .factory/ is run state (worktrees) or VM outboxes and plan stores (the checkout), never part of a branch.
+/**
+ * No trailing slash: in a VM run .factory is a symlink, which a directory-only pattern does not match.
+ */
 export function ignoreFactoryDir(dir: string): void {
-  // No trailing slash: in a VM run .factory is a symlink, which a directory-only pattern does not match.
   gitExclude({ dir, pattern: "/.factory" });
 }
 

@@ -10,7 +10,7 @@ export type Run = { code: number; out: string; timedOut?: boolean };
 // `shell`: true is /bin/sh (dash on Debian); "bash" for commands an agent wrote, which use bash's syntax.
 export function sh({ cmd, cwd, timeoutMs, env, shell = true }: { cmd: string; cwd: string; timeoutMs?: number; env?: Record<string, string>; shell?: true | "bash" }): Run {
   const r = spawnSync(cmd, { cwd, shell, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs, env: env && { ...process.env, ...env } });
-  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`, timedOut: r.status === null && r.signal !== null };
+  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`, timedOut: r.status == null && r.signal != null };
 }
 
 // Async so the ledger's spinner keeps ticking through a long command; every chunk of output is a sign of life.

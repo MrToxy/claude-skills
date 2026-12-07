@@ -62,17 +62,19 @@ describe("askUnprovenUi", () => {
   });
 });
 
+/**
+ * A main checkout with one commit, `base`; its untracked .claude/review-rules.yml holds `text`, none when undefined.
+ */
 describe("loadRules", () => {
   const RULE = "- id: auth\n  why: decides who is signed in\n  globs: [src/auth/**]\n";
   const AUTH = [{ id: "auth", why: "decides who is signed in", globs: ["src/auth/**"] }];
 
-  // A main checkout with one commit, `base`; its untracked .claude/review-rules.yml holds `text`, none when undefined.
   function repo({ text }: { text?: string }): { repo: string; base: string; git: (...args: string[]) => string } {
     const dir = mkdtempSync(join(tmpdir(), "factory-rules-"));
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8" }).trim();
     git("init", "-q");
     git("commit", "-q", "--allow-empty", "-m", "base");
-    if (text !== undefined) {
+    if (text != null) {
       mkdirSync(join(dir, ".claude"));
       writeFileSync(join(dir, ".claude", "review-rules.yml"), text);
     }

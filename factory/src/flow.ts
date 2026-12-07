@@ -51,6 +51,10 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "plan-update", agents: ["plan"], artifact: "plan-update.json" },
 ];
 
+/**
+ * verify-done judged the final code, so its verdict replaces the last review's on the criteria.
+ * the PR stands
+ */
 export async function buildPhase(c: Ctx): Promise<Outcome> {
   const commands = await determineProjectCommands(c);
   const rules = await reviewRules(c);
@@ -66,7 +70,6 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   const classification = await classifyRisk({ ...c, start, rules });
   const reviewed = await reviewUntilClean({ ...c, commands, risk: classification.risk, start });
   const { done, evidence, fixReview } = await finalCheck({ ...c, commands, risk: classification.risk, start, round: reviewed.round });
-  // verify-done judged the final code, so its verdict replaces the last review's on the criteria.
   const review = {
     ...reviewed.review,
     toFix: [...reviewed.review.toFix, ...(fixReview?.toFix ?? [])],
@@ -79,7 +82,7 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   try {
     await updatePlan(c);
   } catch (error) {
-    return { ...outcome, reason: `plan update failed: ${error instanceof Error ? error.message : error}` }; // the PR stands
+    return { ...outcome, reason: `plan update failed: ${error instanceof Error ? error.message : error}` };
   }
   return outcome;
 }
@@ -147,13 +150,15 @@ function conventions({ run, agents }: Ctx): Promise<Conventions> {
 }
 
 // Answers what the code answers, asks me the rest, then the design note I approve. → preflight.json, entries in the decisions store
+/**
+ * A screenshot or video criterion is proven by its walkthrough and the look agent; a test is optional there.
+ */
 function preparePhase({ run, agents }: Ctx): Promise<Preflight> {
   return stage({
     run, name: "preflight", schema: Preflight,
     fn: () => preflight({ run, agents }),
     checks: ({ answered, asked, design }) => {
       const logged = readDecisions(run).filter((d) => d.phase === run.slug).length;
-      // A screenshot or video criterion is proven by its walkthrough and the look agent; a test is optional there.
       const untested = design.acceptance.filter((a) => !a.tests.length && a.evidence.kind !== "screenshot" && a.evidence.kind !== "video").map((a) => a.criterion);
       return [
         { check: "every question recorded", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` },
@@ -305,6 +310,9 @@ function review({ run, agents, commands, risk, from, start, round }: Ctx & { com
 }
 
 // One fix agent for everything the round surfaced; findings that would undo a decision go to tiebreak. → fix-<round>.json
+/**
+ * Unmet criteria alone may need no code change (a walkthrough step that was wrong): the next evidence run retries.
+ */
 function fix({ run, agents, review: found, from, round }: Ctx & { review: ReviewResult; from: Heads; round: number }): Promise<Fixed> {
   return stage({
     run, name: "fix", round, schema: Fixed,
@@ -316,7 +324,6 @@ function fix({ run, agents, review: found, from, round }: Ctx & { review: Review
     },
     checks: ({ before, after, dropped, unresolved }) => {
       const files = changed({ run, from: before, to: after });
-      // Unmet criteria alone may need no code change (a walkthrough step that was wrong): the next evidence run retries.
       return [{ check: "fix changed code", ok: files.length > 0 || dropped > 0 || unresolved.length > 0 || found.toFix.length === 0, note: `${files.length} file(s) changed${dropped ? `, ${dropped} dropped for a recorded decision` : ""}${unresolved.length ? `, proof still red: ${unresolved.map((f) => f.issue_identity).join(", ")}` : ""}` }];
     },
   });

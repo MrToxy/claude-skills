@@ -24,7 +24,7 @@ export function rulesFile({ repo }: { repo: string }): string {
 export function loadRules({ repo, base }: { repo: string; base: string }): Rules | null {
   moveLegacyRules({ repo });
   const text = setupFile({ repo, base, path: RULES_PATH });
-  if (text === null) return null;
+  if (text == null) return null;
   const parsed = Rules.safeParse(parseYaml(text) ?? []);
   if (!parsed.success) throw new Error(`${RULES_PATH} is not a list of { id, why, globs }: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
@@ -78,13 +78,15 @@ function saveRules({ repo: { name, host: repo }, rules, review }: { repo: Repo; 
 }
 
 // `just review-rules`: the interview on its own, before a first run, from the repo you run it in.
+/**
+ * The raw record (every file the agent read, every search, its prompt) goes here; the terminal gets the findings.
+ */
 async function main(): Promise<void> {
   const repo = git({ args: ["rev-parse", "--show-toplevel"], cwd: process.cwd() });
   if (!process.argv.includes("--force") && loadRules({ repo, base: "HEAD" })) {
     console.log(`${RULES_PATH} exists; --force interviews again`);
     return;
   }
-  // The raw record (every file the agent read, every search, its prompt) goes here; the terminal gets the findings.
   const dir = join(repo, ".factory", "review-rules-interview");
   mkdirSync(dir, { recursive: true });
   ignoreFactoryDir(repo);

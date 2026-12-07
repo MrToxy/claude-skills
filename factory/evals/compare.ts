@@ -54,13 +54,16 @@ Review of an earlier version of B found these problems, all fixed in B:
 3. Overall: is A better, comparable or worse than B?`,
 };
 
+/**
+ * same clone: both commits are there
+ */
 const main = async () => {
   const [id, worktree] = process.argv.slice(2);
   if (!id || !worktree) throw new Error("usage: tsx evals/compare.ts <case> <factory worktree>");
   const [c] = loadCases(id);
   const result = JSON.parse(readFileSync(join(worktree, ".factory", "result.json"), "utf8")) as { start: string };
   const a = git({ args: ["diff", result.start, "HEAD"], cwd: worktree });
-  const b = git({ args: ["diff", c.ref, c.shipped], cwd: worktree }); // same clone: both commits are there
+  const b = git({ args: ["diff", c.ref, c.shipped], cwd: worktree });
   const findings = readExpected(c).attention;
   const { data } = await runAgent({
     role: judge,

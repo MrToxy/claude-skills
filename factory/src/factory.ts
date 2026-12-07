@@ -32,7 +32,7 @@ async function main(): Promise<void> {
       resume: { type: "string" },
     },
   });
-  const budget = values.budget === undefined ? undefined : parseDuration(values.budget);
+  const budget = values.budget == null ? undefined : parseDuration(values.budget);
   const run = values.resume ? resumeRun({ workspace: resolve(values.resume), budget }) : await startRun({ values, positionals, budget });
   watchClock(run);
   line(`ui: https://factory.localhost/#${run.slug}`);
@@ -57,6 +57,10 @@ async function main(): Promise<void> {
 
 // A new run: extract the phase, check it names no repo outside the run, cut the workspace, record how it was started.
 // The workspace sits beside the clones: /work/<slug>/<name> in the VM, so ../<other repo> resolves as on the Mac.
+/**
+ * In the VM the run's state lives on the host from its first write (the outbox's runs/<slug>/), for the Mac's page.
+ * Drafted criteria reach me in preflight's design note.
+ */
 async function startRun({ values, positionals, budget }: {
   values: { base: string[]; repo: string[]; agent: string[]; "max-rounds": string; yes: boolean; "no-pr": boolean };
   positionals: string[];
@@ -77,14 +81,12 @@ async function startRun({ values, positionals, budget }: {
   const bases = resolveBases({ repos: entries, base: values.base, previous: {} });
   const { workspace, repos } = createWorkspace({ root: dirname(projectsDir()), slug, repos: entries.map((e) => ({ ...e, base: bases[e.name] })) });
   for (const r of repos) linkHarness({ repo: r.host, worktree: join(workspace, r.name) });
-  // In the VM the run's state lives on the host from its first write (the outbox's runs/<slug>/), for the Mac's page.
   if (process.env.FACTORY_STATE) {
     mkdirSync(join(process.env.FACTORY_STATE, slug), { recursive: true });
     symlinkSync(join(process.env.FACTORY_STATE, slug), join(workspace, ".factory"));
   }
 
   const run = createRun({ input: inputPath, slug, workspace, repos, maxRounds, budget, noPr: values["no-pr"], yes: values.yes, agent: values.agent });
-  // Drafted criteria reach me in preflight's design note.
   writeJson({ run, name: "phase.json", value: phase });
   return run;
 }

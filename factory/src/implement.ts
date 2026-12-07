@@ -9,6 +9,9 @@ import { limitWrites } from "./guard.ts";
 import { changed, clearScaffolding, commitAll, diff, discard, heads, isTest, sh, since, untracked, type Heads } from "./shell.ts";
 import { contractText, decisionsText, designText, readDesign, readPhase, runTools, type Run } from "./state.ts";
 
+/**
+ * An agent that ends its turn with a question in prose changes nothing; the review would then see an empty diff.
+ */
 export async function implementPhase({ run, agents, commands }: { run: Run; agents: Agents; commands: Commands }): Promise<Implemented> {
   const start = heads({ run });
   const { text } = await runAgent({
@@ -25,7 +28,6 @@ export async function implementPhase({ run, agents, commands }: { run: Run; agen
       gates: Object.entries(commands).map(([name, c]) => `in ${name}/: ${c.required.map((g) => `\`just --justfile '${c.justfile}' --working-directory . ${g}\``).join(", ")}`).join("; "),
     },
   });
-  // An agent that ends its turn with a question in prose changes nothing; the review would then see an empty diff.
   if (!commitAll({ run, message: `feat: ${readPhase(run).title}` }).length && !run.replan)
     throw new Error(`implement ended without changing any code. Its last words:\n${text.slice(-1500)}`);
   return { start, head: heads({ run }), replan: run.replan };

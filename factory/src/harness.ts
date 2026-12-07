@@ -33,6 +33,9 @@ const found = z.object({
 // What the phase needs running, against the harness: the agent finds or builds what is missing and loops on the
 // skill's proof; then the script runs its own proof, whose exit code is the verdict. Built pieces leave the VM only
 // once READY.
+/**
+ * A harness built here from nothing is untracked: kept out of the phase's commits like the main checkout's.
+ */
 export async function prepareHarness({ run, agents }: { run: Run; agents: Agents }): Promise<LocalStack> {
   const repo = harnessRepo(run);
   const code = join(run.workspace, repo.name);
@@ -60,7 +63,6 @@ export async function prepareHarness({ run, agents }: { run: Run; agents: Agents
   const outside = run.repos.flatMap((r) =>
     git({ args: ["status", "--porcelain", "--", ".", ...(r.name === repo.name ? [`:!${VERIFY_PATH}`] : [])], cwd: join(run.workspace, r.name) }).split("\n").filter(Boolean).map((l) => `${r.name}: ${l}`));
   if (outside.length) throw new Error(`the local-stack agent changed files outside the harness: ${outside.slice(0, 5).join(", ")}`);
-  // A harness built here from nothing is untracked: kept out of the phase's commits like the main checkout's.
   if (existsSync(home) && !tracked({ cwd: code })) gitExclude({ dir: code, pattern: `/${VERIFY_PATH}` });
   const changed = [
     ...changedFiles({ before: before.harness, after: digests({ dir: home }) }).map((f) => join(VERIFY_PATH, f)),
@@ -89,7 +91,7 @@ export function unrecorded({ needs, recipes, changed }: Pick<LocalStack, "needs"
   return needs.filter((n) => n.status === "built").flatMap((n) => {
     const entry = recipes.find((r) => r.need === n.need);
     if (!entry) return [`${n.need}: no recipe entry`];
-    if (entry.recipe === null) return entry.why.trim() ? [] : [`${n.need}: no recipe and no reason`];
+    if (entry.recipe == null) return entry.why.trim() ? [] : [`${n.need}: no recipe and no reason`];
     return changed.includes(entry.recipe) ? [] : [`${n.need}: ${entry.recipe} was not written by this stage`];
   });
 }

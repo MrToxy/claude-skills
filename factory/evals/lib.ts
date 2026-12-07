@@ -53,7 +53,11 @@ export const readRules = (c: Case): Rule[] => readYaml<Rule[]>(join(c.dir, "revi
 
 export const readExpected = (c: Case): Expected => readYaml<Expected>(join(c.dir, "expected.yml"));
 
-/** A worktree of the case's repo at `sha`, reset and cleaned of build output (node_modules kept). */
+/** A worktree of the case's repo at `sha`, reset and cleaned of build output (node_modules kept). *
+ * -x drops stale build output from the other sha (bisondesk resolves workspace packages
+ * through it); node_modules stays so setup is an incremental install, .factory (VM outboxes, plan stores) so
+ * earlier runs stay readable.
+ */
 export const checkout = ({ c, sha }: { c: Case; sha: string }): string => {
   const repoDir = ensureClone(c.repo);
 
@@ -70,9 +74,6 @@ export const checkout = ({ c, sha }: { c: Case; sha: string }): string => {
   }
 
   git({ args: ["reset", "--quiet", "--hard", sha], cwd: dir });
-  // -x drops stale build output from the other sha (bisondesk resolves workspace packages
-  // through it); node_modules stays so setup is an incremental install, .factory (VM outboxes, plan stores) so
-  // earlier runs stay readable.
   git({ args: ["clean", "-fdqx", "-e", "node_modules", "-e", "/.factory"], cwd: dir });
   return dir;
 };

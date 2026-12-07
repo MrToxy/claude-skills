@@ -88,19 +88,21 @@ const evalCase = ({ c, outDir }: { c: Case; outDir: string }): Score[] => {
 
 // The factory reads the review rules from the checkout's .claude/review-rules.yml (git-excluded, as a real repo's);
 // without it the run would stop to interview, which no one answers in an eval.
+/**
+ * --no-pr already skips the push; a dead push URL makes it impossible for an eval to reach the real repo.
+ * The last one: the launcher's, on the host (the VM prints its own path first).
+ */
 const runFactory = ({ c, outDir }: { c: Case; outDir: string }): Ran | { error: string } => {
   const dir = checkout({ c, sha: c.ref });
   mkdirSync(dirname(rulesFile({ repo: dir })), { recursive: true });
   copyFileSync(join(c.dir, "review-rules.yml"), rulesFile({ repo: dir }));
   gitExclude({ dir, pattern: `/${RULES_PATH}` });
   const base = c.ref;
-  // --no-pr already skips the push; a dead push URL makes it impossible for an eval to reach the real repo.
   git({ args: ["remote", "set-url", "--push", "origin", "no-push://evals"], cwd: dir });
   const log = join(outDir, `${c.id}-factory.log`);
   const args = [join(c.dir, "input.md"), c.phase, "--base", base, "--repo", dir, ...(ASK ? [] : ["--yes"]), "--no-pr"];
   if (!RESULT) sh({ command: [TSX, FACTORY, ...args].map(shellArg).join(" "), cwd: FACTORY_DIR, log });
 
-  // The last one: the launcher's, on the host (the VM prints its own path first).
   const resultPath = RESULT || [...readFileSync(log, "utf8").matchAll(/^FACTORY_RESULT (.+)$/gm)].at(-1)?.[1];
 
   if (!resultPath || !existsSync(resultPath)) {

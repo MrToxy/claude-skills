@@ -18,8 +18,10 @@ createServer((req, res) => {
   route(req, res).catch((error) => send({ res, status: 500, body: { error: String(error) } }));
 }).listen(UI_PORT, "127.0.0.1", () => console.log(`factory ui: https://factory.localhost (http://localhost:${UI_PORT})`));
 
+/**
+ * A page on another site can POST here too (no CORS preflight for a simple request); this one starts agents.
+ */
 async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  // A page on another site can POST here too (no CORS preflight for a simple request); this one starts agents.
   if (req.method === "POST" && req.headers.origin && !LOCAL.includes(req.headers.origin)) return send({ res, status: 403, body: { error: "not this page" } });
   const parts = (req.url ?? "/").split("?")[0].split("/").filter(Boolean).map(decodeURIComponent);
   if (!parts.length) return send({ res, status: 200, body: readFileSync(join(HERE, "ui", "index.html"), "utf8"), type: "text/html" });
@@ -53,8 +55,10 @@ function runs(): Known[] {
 }
 
 // A VM run's plan store is this Mac's ~/.factory/plans/ or prompts/, mounted at the VM's ~/.factory/.
+/**
+ * {} while run.json is half-written, as the spread of undefined gave before.
+ */
 function known({ dir, outbox }: { dir: string; outbox?: string }): Known {
-  // {} while run.json is half-written, as the spread of undefined gave before.
   const options = (readJson(join(dir, "run.json")) ?? {}) as RunOptions & { pid?: number; store?: string };
   if (!outbox) return { ...options, dir, store: options.store ?? dir };
   const store = /\/\.factory\/((plans|prompts)\/.+)$/.exec(options.store ?? "")?.[1];
@@ -146,10 +150,13 @@ function start(body: unknown) {
 }
 
 // Plain node, not tsx: tsx runs the script in a child process, so its pid would not be the run's.
+/**
+ * the child has its own copy
+ */
 function factory({ args, cwd, log }: { args: string[]; cwd: string; log: string }): number {
   const out = openSync(log, "a");
   const child = spawn(process.execPath, [join(HERE, "src", "factory.ts"), ...args], { cwd, detached: true, stdio: ["ignore", out, out] });
-  closeSync(out); // the child has its own copy
+  closeSync(out);
   child.unref();
   return child.pid ?? 0;
 }

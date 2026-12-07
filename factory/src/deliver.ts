@@ -17,6 +17,11 @@ const STEP_TIMEOUT_MS = 5 * 60_000;
 // writes that down as commands; the script clears what the agent captured and runs the commands itself, so a step
 // held only when its command exited 0 here, and every file under .factory/evidence/ comes from that run. With the
 // stack up, every step runs with its slot's env. unproven: what the last check found not proven, for the agent to prove.
+/**
+ * Each criterion's walkthrough starts where the agent's exploration left the browser; its first step opens a URL.
+ * Exit 0 without its capture: the command wrote it elsewhere (agent-browser resolves a relative path from its daemon's directory).
+ * A test's output is kept longer: verify-done looks for the test's name in it.
+ */
 export async function captureEvidence({ run, agents, start, stack, unproven }: { run: Run; agents: Agents; start: Heads; stack?: Stack; unproven: Unmet[] }): Promise<Evidence> {
   const browser = browserSession(run);
   const { data } = await runAgent({
@@ -33,19 +38,16 @@ export async function captureEvidence({ run, agents, start, stack, unproven }: {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const env = stack?.up ? stack.env : undefined;
-  // Each criterion's walkthrough starts where the agent's exploration left the browser; its first step opens a URL.
   const items = data.items.map((item) => {
       let red = false;
       const steps = item.steps.map((s) => {
         if (red) return { ...s, code: -1, out: "not run: an earlier step failed" };
         const r = runStep({ run, command: s.command, env });
-        // Exit 0 without its capture: the command wrote it elsewhere (agent-browser resolves a relative path from its daemon's directory).
         const lost = r.code === 0 && s.capture != null && !existsSync(join(run.workspace, s.capture));
         const result = lost ? { code: 1, out: `${r.out}\nexited 0 but ${s.capture} does not exist` } : r;
         red = result.code !== 0;
         return { ...s, ...result };
       });
-      // A test's output is kept longer: verify-done looks for the test's name in it.
       return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command, lines: 400, env }) })) };
   });
   return { items: onBase({ run, start, items, env }) };
@@ -164,6 +166,9 @@ function openPrUrl({ cwd, branch }: { cwd: string; branch: string }): string | n
 }
 
 // The top of the PR body: what I must look at, before /visual-pr's description.
+/**
+ * Images and video stay on the progress page: gh cannot upload them.
+ */
 function attention({ classification, review, demo, evidence }: { classification: Classification; review: Review; demo: Demo; evidence: Evidence }): string {
   const parts: string[] = [];
   if (classification.risk === "HIGH")
@@ -175,7 +180,6 @@ function attention({ classification, review, demo, evidence }: { classification:
   const gaps = review.dropped.filter((f) => f.dropped?.startsWith("untestable"));
   if (gaps.length)
     parts.push(`**Known gaps**: review findings no test could show, not fixed\n${gaps.map((f) => `- \`${f.file}:${f.line}\` ${f.issue_identity} (${f.severity}, ${f.by.join("+")}): ${f.rationale.replaceAll("\n", " ").slice(0, 300)}`).join("\n")}`);
-  // Images and video stay on the progress page: gh cannot upload them.
   parts.push(`**Evidence**\n${evidence.items.map((e) => `- ${e.criterion}\n  ${e.kind} \`${e.file}\`: ${e.excerpt.replaceAll("\n", " ").slice(0, 300)}\n  ${walked(e)}`).join("\n")}`);
   parts.push(`**Try it:** \`${demo.command}\`${demo.starts ? "" : " ⚠️ did not start cleanly"}\n${demo.howToTest.map((s) => `- ${s}`).join("\n")}`);
   return `${parts.join("\n\n")}\n\n---\n`;

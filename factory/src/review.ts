@@ -18,24 +18,26 @@ import { answer, contractText, decisionsText, designText, readDecisions, readDes
 // A reviewer told to find problems also finds ones that aren't there, and a second model shares that bias, so a
 // review finding is fixed only when a new test shows it failing. One no test can show goes on only as must-fix,
 // past a second model; below must-fix it is dropped, with why, in review-<n>.json. Convention findings cite a rule: fix.
+/**
+ * Every review model on every change: independent reviewers, and prove filters what one of them imagines.
+ * Later rounds review only the fix; the criteria are judged again by verify-done at the end.
+ * No evidence exists yet, so missing proof is expected here: only what shows a criterion broken goes to fix.
+ * Confirmers are every review model, even on LOW risk where one reviewed. One no other model confirmed goes to
+ * tiebreak; it is dropped only when tiebreak rejects it too.
+ */
 export async function reviewRound({ run, agents, commands, risk, from, start }: { run: Run; agents: Agents; commands: Commands; risk: "HIGH" | "LOW"; from: Heads; start: Heads }): Promise<Review> {
-  // Every review model on every change: independent reviewers, and prove filters what one of them imagines.
   const reviewers = agents.review.models;
   const reviewed = { from, head: heads({ run }) };
   const delta = diffOf({ run, from, to: reviewed.head });
-  // Later rounds review only the fix; the criteria are judged again by verify-done at the end.
   const [reviews, conventions, unmet] = await Promise.all([
     Promise.all(reviewers.map((spec) => review({ run, agents, spec, diff: delta }))),
     checkConventions({ run, agents, start: from }),
-    // No evidence exists yet, so missing proof is expected here: only what shows a criterion broken goes to fix.
     JSON.stringify(from) === JSON.stringify(start) ? verify({ run, agents, start }).then((u) => u.filter((x) => x.verdict === "fail")) : [],
   ]);
   const { agreed, single } = group(reviews);
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
   const { proven, untestable, unreproduced } = await prove({ run, agents, commands, findings: [...agreed, ...single].filter(keep) });
   const serious = untestable.filter((f) => f.severity === "must-fix");
-  // Confirmers are every review model, even on LOW risk where one reviewed. One no other model confirmed goes to
-  // tiebreak; it is dropped only when tiebreak rejects it too.
   const { confirmed, rejected } = await crossCheck({ run, agents, findings: serious.filter((f) => f.by.length === 1), diff: delta });
   const upheld = await tiebreak({ run, agents, findings: rejected, diff: delta });
   const kept = new Set(upheld.map(key));
@@ -68,6 +70,9 @@ const PROOF_TIMEOUT_MS = 5 * 60_000;
 // code: red → proven, the test stays for the fix; green, or no usable test → dropped, the file deleted. Proofs must
 // pass typecheck and lint as they are: later agents can't edit them, so one that breaks a gate would stop the run.
 // Bash can edit what the hook can't see: product code and existing tests are put back as reviewed.
+/**
+ * Base and the reviewed code were green, so the proofs broke it: the ones the output names, else all.
+ */
 async function prove({ run, agents, commands, findings }: { run: Run; agents: Agents; commands: Commands; findings: Finding[] }): Promise<{ proven: Finding[]; untestable: Finding[]; unreproduced: Finding[] }> {
   if (!findings.length) return { proven: [], untestable: [], unreproduced: [] };
   const cwd = run.workspace;
@@ -110,7 +115,6 @@ async function prove({ run, agents, commands, findings }: { run: Run; agents: Ag
     if (!out.proven.some((f) => f.proof!.file.startsWith(`${repo.name}/`))) break;
     const r = await just({ cwd: join(cwd, repo.name), justfile: commands[repo.name].justfile, recipe: check });
     if (r.code === 0) continue;
-    // Base and the reviewed code were green, so the proofs broke it: the ones the output names, else all.
     const named = out.proven.filter((f) => r.out.includes(basename(f.proof!.file)));
     const broken = new Set((named.length ? named : out.proven).map(key));
     for (const f of out.proven.filter((f) => broken.has(key(f)))) {
@@ -138,11 +142,14 @@ async function review({ run, agents, spec, diff }: { run: Run; agents: Agents; s
 }
 
 // Same file, lines within a hunk's reach, same identity or same line → the same issue.
+/**
+ * its own `by`: the raw finding keeps only its reviewer
+ */
 function group(reviews: Finding[][]): { agreed: Finding[]; single: Finding[] } {
   const merged: Finding[] = [];
   for (const f of reviews.flat()) {
     const twin = merged.find((m) => m.file === f.file && Math.abs(m.line - f.line) <= 5 && (m.issue_identity === f.issue_identity || m.line === f.line) && !m.by.includes(f.by[0]));
-    if (!twin) merged.push({ ...f, by: [...f.by] }); // its own `by`: the raw finding keeps only its reviewer
+    if (!twin) merged.push({ ...f, by: [...f.by] });
     else {
       twin.by.push(...f.by);
       if (rank(f.severity) > rank(twin.severity)) Object.assign(twin, { severity: f.severity, confidence: f.confidence });
@@ -307,6 +314,9 @@ function scriptResults(evidence: Evidence): string {
 
 // Every criterion was walked and every step held; every test the design names is in the diff, ran, passed, and
 // failed on base's product code.
+/**
+ * Only a red run shows the criterion broken; every other reason means nothing shows it either way.
+ */
 function untested({ run, start, evidence }: { run: Run; start: Heads; evidence: Evidence }): Unmet[] {
   const files = new Set(changed({ run, from: start }));
   return readDesign(run).acceptance.flatMap((a, i): Unmet[] => {
@@ -319,7 +329,6 @@ function untested({ run, start, evidence }: { run: Run; start: Heads; evidence: 
       const source = existsSync(join(run.workspace, file)) ? asWritten(readFileSync(join(run.workspace, file), "utf8")) : "";
       const ran = item?.tests.find((t) => t.file === file && t.name === name);
       const why = !files.has(file) || !source.includes(name) ? "it is not in this phase's diff" : testRan({ name, source, run: ran });
-      // Only a red run shows the criterion broken; every other reason means nothing shows it either way.
       return why ? [{ criterion: a.criterion, evidence: `the design names test "${name}" in ${file}; ${why}`, verdict: ran && ran.code !== 0 ? "fail" : "not-proven" }] : [];
     });
     return [...walk, ...tests];
@@ -502,6 +511,9 @@ function settleProofs({ run, findings, proofs, skipped }: { run: Run; findings: 
 // conflicts given: fix may report findings it skipped; without, it applies every one. A proof is the finding's spec:
 // fix can't write to it. A not-proven criterion needs evidence, not product code: testsOnly (nothing else to fix)
 // limits fix to test files.
+/**
+ * The hook covers Write and Edit; Bash can still change product code, so a tests-only fix's other changes are undone.
+ */
 async function callFix({ run, agents, findings, unmet, conflicts, proofs, testsOnly = false }: {
   run: Run; agents: Agents; findings: Finding[]; unmet: Unmet[]; conflicts?: Conflict[]; proofs: Set<string>; testsOnly?: boolean;
 }): Promise<void> {
@@ -525,7 +537,6 @@ async function callFix({ run, agents, findings, unmet, conflicts, proofs, testsO
     },
     vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), contract: contractText(run), findings: items.join("\n"), conventions: semanticRules({ run }) },
   });
-  // The hook covers Write and Edit; Bash can still change product code, so a tests-only fix's other changes are undone.
   if (!testsOnly) return;
   const product = changed({ run, from: "HEAD", to: null }).filter((f) => !isTest(f));
   for (const g of perRepo({ run, files: product })) git({ args: ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...g.files], cwd: g.cwd });
