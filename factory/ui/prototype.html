@@ -1,0 +1,1182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory Projects Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #1c1b1a;
+  --side: #161514;
+  --raise: #242321;
+  --hover: #2b2a27;
+  --line: #2f2d2a;
+  --line-strong: #3d3b37;
+  --fg: #ecebe8;
+  --fg-2: #aaa59e;
+  --fg-3: #8c877f;
+  --accent: #d97757;
+  --accent-strong: #b4532f;
+  --accent-soft: rgb(217 119 87 / 0.14);
+  --wait: #e3a740;
+  --wait-soft: rgb(227 167 64 / 0.1);
+  --ok: #62b673;
+  --bad: #e66b5f;
+  --bad-soft: rgb(230 107 95 / 0.1);
+  --scrim: rgb(0 0 0 / 0.5);
+  --overlay-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #fbfaf8; --side: #f2f0ec; --raise: #ffffff; --hover: #e9e6e1; --line: #e3dfd9; --line-strong: #d1ccc4;
+    --fg: #1f1e1c; --fg-2: #5c5751; --fg-3: #6f6a63;
+    --accent: #c15f3c; --accent-strong: #ad4f2d; --accent-soft: rgb(193 95 60 / 0.12);
+    --wait: #9a6100; --wait-soft: rgb(196 132 20 / 0.12); --ok: #2c8343; --bad: #c4392e; --bad-soft: rgb(196 57 46 / 0.08);
+    --scrim: rgb(0 0 0 / 0.25); --overlay-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fbfaf8; --side: #f2f0ec; --raise: #ffffff; --hover: #e9e6e1; --line: #e3dfd9; --line-strong: #d1ccc4;
+  --fg: #1f1e1c; --fg-2: #5c5751; --fg-3: #6f6a63;
+  --accent: #c15f3c; --accent-strong: #ad4f2d; --accent-soft: rgb(193 95 60 / 0.12);
+  --wait: #9a6100; --wait-soft: rgb(196 132 20 / 0.12); --ok: #2c8343; --bad: #c4392e; --bad-soft: rgb(196 57 46 / 0.08);
+  --scrim: rgb(0 0 0 / 0.25); --overlay-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 13px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+::selection { background: var(--accent-soft); color: var(--fg); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+h1, h2, h3, p { margin: 0; }
+a { color: inherit; }
+code { font: 12px/1.4 var(--mono); }
+.faint { color: var(--fg-3); }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.icon.sm { width: 14px; height: 14px; }
+
+/* Controls */
+[hidden] { display: none !important; }
+button, .btn { font: 500 13px/1 var(--sans); display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--raise); color: var(--fg); cursor: pointer; text-decoration: none; white-space: nowrap; transition: background-color 150ms, border-color 150ms, opacity 150ms; }
+button:hover, .btn:hover { background: var(--hover); }
+button.primary, .btn.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+button.primary:hover, .btn.primary:hover { background: color-mix(in srgb, var(--accent-strong) 88%, #fff); }
+button.ghost, .btn.ghost { background: transparent; border-color: transparent; color: var(--fg-2); }
+button.ghost:hover, .btn.ghost:hover { background: var(--hover); color: var(--fg); }
+button.icon-btn { width: 28px; padding: 0; justify-content: center; }
+button[aria-pressed="true"] { background: var(--hover); color: var(--fg); }
+button:disabled { opacity: 0.5; cursor: default; }
+input[type="text"], textarea, select { font: 400 13px/1.45 var(--sans); color: var(--fg); background: var(--raise); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 9px; width: 100%; transition: border-color 150ms; }
+input[type="text"]:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+textarea { resize: vertical; min-height: 60px; }
+::placeholder { color: var(--fg-3); }
+select { width: auto; height: 28px; padding: 0 8px; }
+label { display: grid; gap: 5px; font-weight: 500; color: var(--fg-2); font-size: 12px; }
+label.check { display: inline-flex; align-items: center; gap: 7px; color: var(--fg); font-size: 13px; font-weight: 400; }
+input[type="checkbox"] { accent-color: var(--accent-strong); margin: 0; }
+
+/* Status dots and pills */
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fg-3); }
+.dot.running, .dot.starting { background: var(--accent); animation: beat 1.6s ease-out infinite; }
+.dot.starting { background: transparent; border: 1.5px solid var(--accent); }
+.dot.waiting { background: var(--wait); }
+.dot.done, .dot.pr, .dot.no-pr { background: var(--ok); }
+.dot.failed, .dot.stopped { background: var(--bad); }
+.dot.replan { background: transparent; border: 1.5px solid var(--fg-2); }
+@keyframes beat { 0% { box-shadow: 0 0 0 0 var(--accent-soft); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--hover); color: var(--fg-2); white-space: nowrap; }
+.pill.waiting { background: var(--wait-soft); color: var(--wait); }
+.pill.failed, .pill.stopped { background: var(--bad-soft); color: var(--bad); }
+
+/* The stage track: one segment per stage, the same object in the sidebar and the run header. */
+.track { display: flex; gap: 2px; }
+.track i { flex: 1; height: 3px; border-radius: 2px; background: var(--line-strong); }
+.track i.done, .track i.passed { background: var(--fg-3); }
+.track i.skipped { background: var(--fg-3); opacity: 0.45; }
+.track i.running { background: var(--accent); }
+.track i.waiting { background: var(--wait); }
+.track i.failed, .track i.stopped { background: var(--bad); }
+.track.finished i.done, .track.finished i.passed, .track.finished i.skipped { background: var(--ok); opacity: 0.75; }
+
+/* Shell */
+.app { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; height: 100dvh; }
+.sidebar { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.side-head { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 10px 0 16px; flex: none; }
+.brand { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
+#runs { flex: 1; overflow-y: auto; padding: 4px 8px 12px; }
+.run-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; align-items: center; padding: 8px; border-radius: 6px; text-decoration: none; color: var(--fg); transition: background-color 150ms; }
+.run-row:hover { background: var(--hover); }
+.run-row[aria-current="true"] { background: var(--accent-soft); }
+.run-row .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-row .age { font-size: 12px; color: var(--fg-3); }
+.run-row .meta { grid-column: 2 / 4; font-size: 12px; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-row .meta .asks { color: var(--wait); font-weight: 500; }
+.run-row .track { grid-column: 2 / 4; margin-top: 5px; }
+#runs .sec { padding: 10px 8px 4px; font-size: 12px; font-weight: 500; color: var(--fg-3); }
+#runs .sec.waiting { color: var(--wait); }
+#runs .run-row { padding: 6px 8px; }
+#runs .run-row .pj { display: inline-flex; gap: 3px; vertical-align: -3px; margin-right: 6px; }
+#runs .run-row.past .title { font-weight: 400; color: var(--fg-2); }
+#runs details > .run-row { margin-left: 26px; }
+#runs summary { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; list-style: none; }
+#runs summary::-webkit-details-marker { display: none; }
+#runs summary:hover { background: var(--hover); }
+#runs summary .pname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#runs summary .sum { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+#runs details.idle summary .pname { color: var(--fg-3); font-weight: 400; }
+#runs .badge.xs { width: 18px; height: 18px; border-radius: 4px; font-size: 9.5px; background: var(--raise); }
+#runs .flag, #runs .live { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--wait); }
+#runs .live { background: var(--accent); animation: beat 1.6s ease-out infinite; }
+.side-empty { padding: 16px 8px; color: var(--fg-2); }
+.side-foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 8px 16px; border-top: 1px solid var(--line); flex: none; font-size: 12px; color: var(--fg-3); }
+.conn { display: inline-flex; align-items: center; gap: 6px; }
+.conn .dot { width: 6px; height: 6px; background: var(--ok); }
+.conn.down { color: var(--bad); }
+.conn.down .dot { background: var(--bad); }
+
+main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.topbar { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--line); flex: none; }
+.topbar .heading { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.topbar h1 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .sub { font-size: 12px; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .actions, .topbar .status { display: flex; align-items: center; gap: 6px; flex: none; }
+.only-narrow { display: none !important; }
+
+/* Run view */
+.rail { display: grid; gap: 6px; padding: 12px 20px 10px; border-bottom: 1px solid var(--line); flex: none; }
+.rail .now { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--fg-2); }
+.rail .now strong { color: var(--fg); font-weight: 500; font-size: 13px; }
+.rail .now .count { margin-left: auto; color: var(--fg-3); }
+.rail .track { cursor: pointer; padding: 4px 0; background: none; border: 0; height: auto; width: 100%; }
+.rail .track:hover { background: none; }
+.rail .track i { height: 4px; transition: transform 150ms; }
+.rail .track:hover i { transform: scaleY(1.6); }
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.app.panel-open .body { grid-template-columns: minmax(0, 1fr) 340px; }
+.stream { min-height: 0; display: flex; flex-direction: column; position: relative; }
+.ledger { flex: 1; overflow-y: auto; padding: 14px 20px 20px; font: 12px/1.65 var(--mono); color: var(--fg-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ledger .l.head { color: var(--fg); font-weight: 600; margin-top: 12px; }
+.ledger .l.head:first-child { margin-top: 0; }
+.ledger .l.steer { color: var(--accent); }
+.ledger .l.bad { color: var(--bad); }
+.ledger .l.good { color: var(--ok); }
+.ledger .l.faint, .ledger .tag { color: var(--fg-3); }
+.activity { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 20px; font: 12px var(--mono); color: var(--fg-3); }
+.activity:empty { display: none; }
+.activity svg { color: var(--accent); animation: spin 1s linear infinite; }
+.ledger-empty { font-family: var(--sans); font-size: 13px; color: var(--fg-3); padding-top: 24px; }
+.jump { position: absolute; left: 50%; transform: translateX(-50%); top: -40px; box-shadow: var(--overlay-shadow); border-radius: 999px; height: 26px; font-size: 12px; z-index: 2; }
+.dock-wrap { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 65%; }
+.dock { min-height: 0; overflow-y: auto; padding: 0 20px 16px; display: flex; flex-direction: column; gap: 10px; }
+
+.ask { border: 1px solid color-mix(in srgb, var(--wait) 45%, transparent); background: var(--wait-soft); border-radius: 8px; padding: 12px 14px; display: grid; gap: 10px; }
+.ask h3 .icon { color: var(--wait); margin-right: 8px; vertical-align: -3px; }
+.ask h3 { font-size: 13px; font-weight: 500; line-height: 1.5; }
+.ask .facts { display: grid; gap: 6px; font-size: 12px; color: var(--fg-2); }
+.ask .facts b { font-weight: 500; color: var(--fg); }
+.ask pre { margin: 0; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.5 var(--mono); max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask .buttons { display: flex; gap: 6px; justify-content: flex-end; }
+.ask textarea { background: var(--bg); min-height: 52px; }
+#pending { display: grid; gap: 10px; }
+.evidence { list-style: none; padding: 0; display: grid; gap: 10px; margin: 8px 0; }
+.evidence img, .evidence video { max-width: 100%; border: 1px solid var(--line, #ddd); border-radius: 6px; margin-top: 4px; }
+.evidence pre { max-height: 160px; overflow: auto; }
+.evidence .steps { margin: 4px 0 0; padding-left: 18px; font-size: 12px; }
+.usage { font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.calls { display: grid; gap: 2px; margin-top: 4px; }
+.calls details { margin: 0; }
+.calls summary { display: flex; width: 100%; gap: 8px; }
+.calls summary .usage { margin-left: auto; text-align: right; }
+.calls summary .faint, .calls summary strong { white-space: nowrap; }
+.calls .failed > summary { color: var(--bad); }
+.trace { display: grid; gap: 8px; margin: 6px 0 8px 16px; font-size: 12px; }
+.trace .tool .head { display: flex; gap: 8px; color: var(--fg-2); }
+.trace .tool .head .usage { margin-left: auto; }
+.trace .tool.error .head strong { color: var(--bad); }
+.totals { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+#pending:empty { display: none; }
+
+.composer { position: relative; border: 1px solid var(--line-strong); background: var(--raise); border-radius: 8px; transition: border-color 150ms; }
+.composer:focus-within { border-color: var(--accent); }
+.composer textarea { border: 0; background: transparent; resize: none; min-height: 0; padding: 10px 12px 4px; display: block; }
+.composer textarea:focus { border: 0; }
+.composer .bar { display: flex; align-items: center; gap: 8px; padding: 4px 6px 6px 12px; }
+.composer .who { flex: 1; min-width: 0; font-size: 12px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer .who.ok { color: var(--ok); }
+.composer .who.bad { color: var(--bad); }
+.composer .mentions { position: fixed; margin: 0; padding: 4px; list-style: none; min-width: 180px; background: var(--raise); border: 1px solid var(--line-strong); border-radius: 6px; font: 12px/1.4 var(--mono); z-index: 2; }
+.composer .mentions li { padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.composer .mentions li[aria-selected="true"] { background: var(--hover); color: var(--fg); }
+.composer button.send { width: 28px; padding: 0; justify-content: center; border-radius: 7px; }
+.ended { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); }
+.ended .what { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.ended .what strong { font-weight: 500; }
+.ended .what span { font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
+
+.panel { border-left: 1px solid var(--line); min-height: 0; display: none; flex-direction: column; background: var(--bg); }
+.app.panel-open .panel { display: flex; }
+.tabs { display: flex; gap: 2px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: none; }
+.tabs button { height: 26px; border-color: transparent; background: transparent; color: var(--fg-2); font-size: 12px; }
+.tabs button:hover { color: var(--fg); background: var(--hover); }
+.tabs button[aria-selected="true"] { background: var(--hover); color: var(--fg); }
+.panel-body { flex: 1; overflow-y: auto; padding: 8px 10px 24px; }
+.stage { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; padding: 9px 6px; border-radius: 6px; transition: background-color 600ms; }
+.stage.flash { background: var(--accent-soft); transition: none; }
+.stage .glyph { margin-top: 2px; color: var(--fg-3); display: flex; }
+.stage .glyph.done { color: var(--ok); }
+.stage .glyph.failed { color: var(--bad); }
+.stage .glyph.running { color: var(--accent); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.stage .name { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.stage .name strong { font-weight: 500; }
+.stage .name .t { margin-left: auto; font-size: 12px; color: var(--fg-3); }
+.stage .agents { font-size: 12px; color: var(--fg-3); }
+.stage.todo .name strong { color: var(--fg-3); font-weight: 400; }
+.stage .err { margin-top: 6px; font-size: 12px; color: var(--bad); overflow-wrap: anywhere; }
+.stage ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; font-size: 12px; }
+.stage li { display: flex; gap: 6px; align-items: flex-start; overflow-wrap: anywhere; }
+.stage li .icon { margin-top: 2px; }
+.stage li.ok .icon { color: var(--ok); }
+.stage li.no .icon { color: var(--bad); }
+details { margin-top: 6px; }
+summary { cursor: pointer; font-size: 12px; color: var(--fg-2); list-style: none; display: inline-flex; align-items: center; gap: 4px; }
+summary::-webkit-details-marker { display: none; }
+summary .icon { transition: transform 150ms; }
+details[open] > summary .icon { transform: rotate(90deg); }
+summary:hover { color: var(--fg); }
+.panel pre { margin: 6px 0 0; padding: 10px; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; font: 11.5px/1.5 var(--mono); overflow: auto; max-height: 360px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.decisions { font-size: 13px; line-height: 1.6; padding: 6px; }
+.decisions h2 { font-size: 13px; font-weight: 600; margin: 16px 0 4px; }
+.decisions h2:first-child { margin-top: 4px; }
+.decisions p { margin: 4px 0; color: var(--fg-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.decisions blockquote { margin: 8px 0; padding: 8px 10px; background: var(--accent-soft); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent { padding: 10px 6px; border-top: 1px solid var(--line); display: grid; gap: 3px; }
+.agent:first-child { border-top: 0; }
+.agent .top { display: flex; justify-content: space-between; gap: 8px; }
+.agent .top strong { font-weight: 500; }
+.agent .models { font-size: 12px; color: var(--fg-2); text-align: right; }
+.agent p { font-size: 12px; color: var(--fg-2); }
+.agent .tools { font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
+.facts-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; padding: 8px 6px; font-size: 12px; margin: 0; }
+.facts-list dt { color: var(--fg-3); }
+.facts-list dd { margin: 0; overflow-wrap: anywhere; }
+.panel-empty { padding: 16px 6px; color: var(--fg-3); }
+
+/* New run */
+.new { flex: 1; overflow-y: auto; padding: 48px 20px 32px; }
+.new-inner { max-width: 680px; margin: 0 auto; display: grid; gap: 28px; }
+.new h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.new .lead { margin-top: 6px; color: var(--fg-2); max-width: 62ch; }
+.start { border: 1px solid var(--line-strong); background: var(--raise); border-radius: 8px; transition: border-color 150ms; }
+.start:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }
+.start textarea[name="input"] { border: 0; background: transparent; font-size: 14px; min-height: 96px; padding: 14px 16px 8px; }
+.start .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px 10px 12px; }
+.start .bar .repo { flex: 1 1 240px; min-width: 0; width: auto; }
+.start .bar input { height: 28px; padding: 0 9px; background: var(--bg); font-size: 12px; }
+.start .bar .base { width: 110px; }
+.start .bar .go { display: flex; gap: 6px; margin-left: auto; }
+.start .opts { border-top: 1px solid var(--line); padding: 12px 16px 14px; display: grid; gap: 12px; }
+.start .opts[hidden] { display: none; }
+.start .opts textarea { min-height: 54px; background: var(--bg); font: 12px/1.5 var(--mono); }
+.start .opts .phase { max-width: 260px; }
+.start-error { color: var(--bad); font-size: 12px; min-height: 18px; margin-top: 8px; }
+.launch { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: grid; gap: 6px; }
+.launch + .launch { margin-top: 8px; }
+.launch .head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
+.launch .head strong { color: var(--fg); font-weight: 500; }
+.launch .input { overflow-wrap: anywhere; }
+.launch pre { margin: 0; padding: 10px; background: var(--raise); border-radius: 6px; font: 11.5px/1.5 var(--mono); max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-2); }
+.hint { color: var(--fg-3); font-size: 12px; }
+.hint code { color: var(--fg-2); }
+.blank { flex: 1; display: grid; place-items: center; color: var(--fg-3); padding: 24px; text-align: center; }
+
+.scrim { display: none; }
+
+@media (max-width: 1100px) {
+  .app.panel-open .body { grid-template-columns: minmax(0, 1fr); }
+  .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(380px, 92vw); z-index: 20; box-shadow: var(--overlay-shadow); }
+  .app.panel-open .scrim { display: block; position: fixed; inset: 0; background: var(--scrim); z-index: 15; }
+}
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .only-narrow { display: inline-flex !important; }
+  .sidebar { display: none; }
+  .app.nav-open .sidebar { display: flex; position: fixed; top: 0; left: 0; bottom: 0; width: min(300px, 85vw); z-index: 20; box-shadow: var(--overlay-shadow); }
+  .app.nav-open .scrim { display: block; position: fixed; inset: 0; background: var(--scrim); z-index: 15; }
+  .topbar { padding: 8px 10px; gap: 8px; }
+  .topbar .status .pill { display: none; }
+  .rail, .ledger { padding-left: 16px; padding-right: 16px; }
+  .dock { padding: 0 16px 16px; }
+  .new { padding: 24px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ── Prototype additions: projects, repo pick, multi-repo run ── */
+.side-nav { padding: 0 8px; flex: none; }
+.nav-row { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: 6px; color: var(--fg-2); text-decoration: none; transition: background-color 150ms, color 150ms; }
+.nav-row:hover { background: var(--hover); color: var(--fg); }
+.nav-row[aria-current="true"] { background: var(--accent-soft); color: var(--fg); }
+.nav-row .n { margin-left: auto; font-size: 12px; color: var(--fg-3); }
+.side-rule { height: 1px; background: var(--line); margin: 8px 16px 0; flex: none; }
+.repos-meta { display: inline-flex; gap: 4px; align-items: center; }
+.repos-meta .plus { color: var(--fg-3); }
+
+/* Projects */
+.page { flex: 1; overflow-y: auto; padding: 20px 20px 40px; }
+.page-inner { max-width: 880px; margin: 0 auto; display: grid; gap: 20px; }
+.toolbar { display: flex; align-items: center; gap: 8px; }
+.search { position: relative; flex: 1; max-width: 320px; }
+.search .icon { position: absolute; left: 9px; top: 7px; color: var(--fg-3); pointer-events: none; }
+.search input { padding-left: 30px; height: 30px; }
+.toolbar .where { margin-left: auto; font-size: 12px; color: var(--fg-3); }
+.toolbar .where code { color: var(--fg-2); }
+
+.owner { display: grid; gap: 2px; }
+.owner-label { display: flex; align-items: center; gap: 8px; padding: 4px 10px 6px; font-size: 12px; font-weight: 500; color: var(--fg-3); }
+.owner-label .n { font-weight: 400; }
+.proj { display: grid; grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 1.4fr) 92px 60px 64px; align-items: center; column-gap: 14px; padding: 8px 10px; border-radius: 6px; transition: background-color 150ms; }
+.proj:hover, .proj:focus-within { background: var(--hover); }
+.proj.fresh { background: var(--accent-soft); transition: background-color 1.6s ease-out; }
+.badge { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--raise); border: 1px solid var(--line-strong); color: var(--fg-2); text-transform: uppercase; }
+.proj .id { min-width: 0; display: grid; gap: 1px; }
+.proj .id strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj .id span { font-size: 12px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj .loc { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); }
+.proj .loc .icon { color: var(--fg-3); }
+.proj .loc .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font: 12px var(--mono); }
+.proj .loc .path bdi { direction: ltr; unicode-bidi: isolate; }
+.proj .branch { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-2); min-width: 0; }
+.proj .branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj .used { font-size: 12px; color: var(--fg-3); text-align: right; }
+.proj .row-actions { display: flex; gap: 2px; justify-content: flex-end; opacity: 0; transition: opacity 150ms; }
+.proj:hover .row-actions, .proj:focus-within .row-actions { opacity: 1; }
+.proj .row-actions button { width: 28px; padding: 0; justify-content: center; }
+.proj .rename { height: 26px; font-weight: 500; }
+.proj.broken .loc { color: var(--bad); }
+.proj.broken .loc .icon { color: var(--bad); }
+.list-head { display: grid; grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 1.4fr) 92px 60px 64px; column-gap: 14px; padding: 0 10px 6px; font-size: 12px; color: var(--fg-3); border-bottom: 1px solid var(--line); }
+.list-head span:nth-child(5) { text-align: right; }
+.empty-list { padding: 24px 10px; color: var(--fg-3); }
+
+/* Add project: an inline sheet above the list, never a modal. */
+.adder { border: 1px solid var(--line-strong); background: var(--raise); border-radius: 8px; display: grid; }
+.adder:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }
+.adder-head { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 12px 14px 0; }
+.adder-head h2 { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tiles { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tile { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-items: center; height: auto; padding: 10px 12px; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; color: var(--fg); font-weight: 500; }
+.tile:hover { border-color: var(--line-strong); background: var(--raise); }
+.tile[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.tile[aria-pressed="true"] .icon { color: var(--accent-strong); }
+.tile small { grid-column: 1 / -1; min-width: 0; white-space: normal; font-size: 11.5px; font-weight: 400; color: var(--fg-3); line-height: 1.4; }
+@media (max-width: 720px) { .tiles { grid-template-columns: 1fr; } }
+.adder-body { display: grid; gap: 12px; padding: 14px; }
+.adder-body input[type="text"] { background: var(--bg); font: 12px/1.45 var(--mono); height: 32px; }
+.field-row { display: flex; gap: 8px; align-items: flex-end; }
+.field-row label { flex: 1; }
+.field-row .name { flex: 0 0 200px; }
+.field-row select { width: 100%; height: 32px; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: 12px; color: var(--fg-2); min-height: 18px; }
+.checks li { display: flex; gap: 7px; align-items: flex-start; }
+.checks li .icon { margin-top: 1px; }
+.checks li.ok .icon { color: var(--ok); }
+.checks li.no { color: var(--bad); }
+.checks li.pending .icon { color: var(--fg-3); animation: spin 1s linear infinite; }
+.checks li code { color: var(--fg); }
+.conflict { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); font-size: 12px; color: var(--fg-2); }
+.conflict strong { color: var(--fg); font-weight: 500; }
+.conflict .choice { display: flex; gap: 6px; flex-wrap: wrap; }
+.adder-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+.adder-foot .hint { flex: 1; min-width: 0; }
+#runs .home-link { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--fg); text-decoration: none; }
+#runs .home-link:hover { background: var(--hover); }
+#runs .home-link[aria-current="true"] { background: var(--accent-soft); }
+#runs .home-link .pname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#runs .home-link .sum { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-3); }
+#runs .badge.xs .icon { width: 12px; height: 12px; }
+.proj.home a.id { color: inherit; text-decoration: none; }
+.proj.home a.id:hover strong { text-decoration: underline; }
+.home-page { gap: 28px; }
+.home-page section { display: grid; gap: 4px; }
+.home-page h2 { font-size: 13px; font-weight: 600; margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; }
+.home-page h2 .faint { font: 400 12px var(--mono); }
+.plan-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; column-gap: 10px; padding: 6px 10px; border-radius: 6px; }
+.plan-row:hover { background: var(--hover); }
+.plan-row .icon { color: var(--fg-3); }
+.plan-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-row .faint { font-size: 12px; }
+.hrun { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 10px; row-gap: 1px; align-items: center; padding: 8px 10px; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.hrun:hover { background: var(--hover); }
+.hrun .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrun > .faint:nth-of-type(3) { grid-column: 2; grid-row: 2; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrun > .faint:last-child { grid-column: 3; grid-row: 1; font-size: 12px; }
+.loads-list { list-style: none; margin: 0; padding: 0 10px; display: grid; gap: 6px; font-size: 12.5px; color: var(--fg-2); }
+.loads-list li { display: flex; gap: 8px; align-items: flex-start; }
+.loads-list .icon { color: var(--ok); margin-top: 2px; flex: none; }
+.hist { display: grid; grid-template-columns: 84px minmax(0, 1fr); padding: 4px 10px; font-size: 12px; }
+.hist code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.body.with-chat { grid-template-columns: minmax(0, 1fr) 360px; }
+.with-chat .mid { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.with-chat .mid .tabs { padding: 8px 16px; }
+.with-chat .pane { flex: 1; overflow-y: auto; padding: 18px 24px 32px; }
+.with-chat .pane[hidden] { display: none; }
+.with-chat .pane .ledger { padding: 0; overflow: visible; }
+.with-chat .facts { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px 16px; font-size: 12.5px; margin: 0 0 26px; }
+.with-chat .facts dt { color: var(--fg-3); }
+.with-chat .facts dd { margin: 0; color: var(--fg); }
+.with-chat .facts a { color: inherit; }
+.with-chat .plus { color: var(--ok); }
+.with-chat .minus { color: var(--bad); }
+.with-chat .h { font-size: 13px; font-weight: 600; display: flex; gap: 8px; align-items: baseline; margin-bottom: 8px; }
+.with-chat .h .faint { font-weight: 400; font-size: 12px; }
+.with-chat .find { display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.with-chat .find .dot { margin-top: 6px; }
+.with-chat .find .faint { font-size: 12px; }
+.with-chat .find code { overflow-wrap: anywhere; }
+.with-chat .stage-row { display: grid; grid-template-columns: 8px 120px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; font-size: 12.5px; border-top: 1px solid var(--line); }
+.with-chat .stage-row .faint { font-size: 12px; }
+.chat { border-left: 1px solid var(--line); min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.chat-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--fg-3); }
+.chat-head strong { color: var(--fg); font-size: 13px; font-weight: 600; }
+.chat .msgs { flex: 1; overflow-y: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
+.chat .msg { display: grid; gap: 3px; font-size: 13px; line-height: 1.5; }
+.chat .msg .who { font-size: 11.5px; color: var(--fg-3); display: flex; gap: 6px; }
+.chat .msg .who b { color: var(--fg-2); font-weight: 600; }
+.chat .msg.me { justify-items: end; }
+.chat .msg.me p { background: var(--accent-soft); border-radius: 10px 10px 2px 10px; padding: 7px 10px; max-width: 88%; }
+.chat .msg code { font-size: 11.5px; }
+.chat .mention { color: var(--accent-strong); font-weight: 500; }
+.chat .sys { font-size: 11.5px; color: var(--fg-3); display: flex; align-items: center; gap: 8px; }
+.chat .sys::before, .chat .sys::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.chat .decided { font-size: 12px; color: var(--ok); }
+.chat .composer { margin: 10px 12px 12px; }
+.chat .composer textarea { font: 13px/1.5 var(--sans); }
+@media (max-width: 900px) {
+  .body.with-chat { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 48%); }
+  .chat { border-left: 0; border-top: 1px solid var(--line); }
+  .with-chat .facts { grid-template-columns: 100px minmax(0, 1fr); }
+}
+.list-head.homes, .proj.home { grid-template-columns: 28px minmax(0, 1.4fr) 80px minmax(0, 1.2fr) 60px 32px; }
+.proj.home .badge .icon { color: var(--fg-2); }
+.proj.home .loads { min-width: 0; font-size: 12px; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj.home .loc { font-variant-numeric: tabular-nums; }
+.from { display: grid; gap: 8px; margin-bottom: 10px; }
+.from > label { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.from select { min-width: 200px; }
+.from .plans { display: flex; flex-wrap: wrap; gap: 6px; }
+.from .plans button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; font: 12px var(--mono); border: 1px solid var(--line); background: var(--bg); color: var(--fg-2); border-radius: 6px; }
+.from .plans button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+.from .loads-line { display: flex; gap: 7px; align-items: flex-start; font-size: 12px; color: var(--fg-2); }
+.from .loads-line .icon { color: var(--accent); margin-top: 1px; flex: none; }
+.picker { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.picker button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.picker code { font: 12px/1.45 var(--mono); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker code.none { font-family: var(--sans); color: var(--fg-3); }
+.cloning { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--fg-2); }
+.cloning .bar-track { flex: 1; height: 3px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
+.cloning .bar-track i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; transition: width 400ms ease-out; }
+
+/* New run: repos are picked, not typed */
+.start .bar .repos-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); }
+.start .bar .repos-pick .icon { color: var(--fg-3); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 9px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--bg); font-size: 12px; color: var(--fg); }
+.chip button { height: 18px; width: 18px; padding: 0; justify-content: center; border: 0; background: transparent; color: var(--fg-3); border-radius: 50%; }
+.chip button:hover { background: var(--hover); color: var(--fg); }
+.chip-add { height: 24px; font-size: 12px; border-style: dashed; color: var(--fg-2); background: transparent; }
+
+/* The repo pick: an approval card, amber because the launch waits on him. */
+.pick { display: grid; gap: 2px; }
+.pick-row { display: grid; grid-template-columns: 18px minmax(0, 150px) minmax(0, 1fr) 210px; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
+.pick-row + .pick-row { margin-top: 4px; }
+.pick-row.off { opacity: 0.55; }
+.pick-row.off .why { text-decoration: line-through; text-decoration-color: var(--fg-3); }
+.pick-row .repo { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-row .why { font-size: 12px; color: var(--fg-2); }
+.pick-row .why .quote { color: var(--fg-3); }
+.pick-row .base-sel { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-3); justify-self: end; min-width: 0; }
+.pick-row select { font: 12px var(--mono); height: 26px; width: 150px; background: var(--raise); }
+.pick-row.added .why { color: var(--fg-3); font-style: normal; }
+.pick-add { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--fg-2); }
+.pick-add select { height: 26px; font-size: 12px; }
+.ask .result { font-size: 12px; color: var(--fg-2); display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 2px; }
+.ask .result b { color: var(--fg); font-weight: 500; }
+.ask .result code { color: var(--fg); }
+.ask .buttons { align-items: center; }
+.ask .buttons .note { margin-right: auto; font-size: 12px; color: var(--fg-3); }
+.unlisted { font-size: 12px; color: var(--fg-2); padding: 8px 10px; border: 1px dashed var(--line-strong); border-radius: 6px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.unlisted strong { color: var(--fg); font-weight: 500; }
+
+/* Multi-repo run */
+.repo-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.repo-tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--hover); font-size: 12px; color: var(--fg-2); }
+.repo-tag .dot { width: 6px; height: 6px; }
+.repo-card { display: grid; gap: 4px; padding: 10px 6px; border-top: 1px solid var(--line); font-size: 12px; }
+.repo-card:first-child { border-top: 0; }
+.repo-card .top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.repo-card .top strong { font-weight: 500; }
+.repo-card .top a { margin-left: auto; }
+.repo-card .line { display: flex; gap: 6px; color: var(--fg-2); min-width: 0; align-items: center; }
+.repo-card .line .icon { color: var(--fg-3); }
+.repo-card .line code { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-card .gates { color: var(--fg-3); }
+.repo-card .gates b { color: var(--ok); font-weight: 500; }
+.pr-menu { position: relative; }
+.ledger .path { color: var(--fg); }
+
+/* Agent overrides: one row per override (agent, model, effort), with the agent's default beside it. */
+.ov { display: grid; gap: 6px; }
+.ov-label { font-size: 12px; font-weight: 500; color: var(--fg-2); }
+.ov-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto 28px; gap: 6px; align-items: center; }
+.ov-row select { width: 100%; height: 28px; background: var(--bg); font-size: 12px; }
+.ov-row .def { font-size: 12px; color: var(--fg-3); white-space: nowrap; padding: 0 4px; }
+.ov-row button { width: 28px; padding: 0; justify-content: center; }
+.ov-add { justify-self: start; height: 26px; font-size: 12px; color: var(--fg-2); }
+
+.proto-note { position: fixed; right: 12px; bottom: 12px; z-index: 30; font-size: 12px; color: var(--fg-3); background: var(--side); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; }
+
+@media (max-width: 1100px) {
+  .proj, .list-head { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 64px; }
+  .proj .branch, .proj .used, .list-head span:nth-child(4), .list-head span:nth-child(5) { display: none; }
+  .proj.home, .list-head.homes { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 32px; }
+  .proj.home .loc, .list-head.homes span:nth-child(3) { display: none; }
+  .list-head.homes span:nth-child(4) { display: block; }
+}
+@media (max-width: 760px) {
+  .page { padding: 16px 16px 40px; }
+  .proj { grid-template-columns: 28px minmax(0, 1fr) auto; row-gap: 2px; }
+  .proj .loc { grid-column: 2 / 4; grid-row: 2; }
+  .proj .row-actions { opacity: 1; grid-row: 1; grid-column: 3; }
+  .proj.home { grid-template-columns: 28px minmax(0, 1fr) auto; }
+  .proj.home .loads { grid-column: 2 / 4; grid-row: 2; }
+  .list-head { display: none; }
+  .toolbar { flex-wrap: wrap; }
+  .toolbar .where { width: 100%; margin-left: 0; }
+  .field-row { flex-direction: column; align-items: stretch; }
+  .field-row .name { flex: none; }
+  .pick-row { grid-template-columns: 18px minmax(0, 1fr); }
+  .pick-row .why, .pick-row .base-sel { grid-column: 2; justify-self: start; }
+  .proto-note { display: none; }
+  .ov-row { grid-template-columns: repeat(3, minmax(0, 1fr)) 28px; }
+  .ov-row .def { grid-column: 1 / -1; grid-row: 2; padding: 0; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" aria-label="Runs">
+    <div class="side-head">
+      <span class="brand">Factory</span>
+      <a class="btn ghost" href="#new"><svg class="icon sm"><use href="#i-plus"/></svg>New run</a>
+    </div>
+    <nav class="side-nav" aria-label="Sections">
+      <a class="nav-row" href="#projects" id="nav-projects"><svg class="icon sm"><use href="#i-folder"/></svg>Projects<span class="n" id="proj-count"></span></a>
+      <a class="nav-row" href="#homes" id="nav-homes"><svg class="icon sm"><use href="#i-home"/></svg>Homes<span class="n" id="home-count"></span></a>
+    </nav>
+    <div class="side-rule"></div>
+    <nav id="runs" aria-label="Runs by project"></nav>
+    <div class="side-foot">
+      <span class="conn" id="conn"><span class="dot"></span><span>Live</span></span>
+      <button class="ghost icon-btn" id="theme" title="Switch light / dark" aria-label="Switch light / dark"><svg class="icon sm"><use href="#i-contrast"/></svg></button>
+    </div>
+  </aside>
+  <main id="main"></main>
+  <div class="scrim" id="scrim"></div>
+</div>
+<div class="proto-note">Prototype · mock data</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></symbol>
+  <symbol id="i-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5M5 9v11h14V9"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+  <symbol id="i-clone" viewBox="0 0 24 24"><path d="M12 15V3M7 10l5 5 5-5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.17 6.81a2.83 2.83 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/></symbol>
+</svg>
+
+<script>
+// Prototype of the multi-repo factory UI. Mock data only; no server. Routes: #projects #new #pick #run
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const icon = (name, cls = "") => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const app = document.getElementById("app");
+const main = document.getElementById("main");
+const STAGES = 13;
+// Each agent's model and effort from its agents/<name>.md, shown beside an override.
+const AGENT_DEFAULTS = { implement: "opus · high", preflight: "opus · high", review: "opus · high + codex · high", fix: "sonnet · medium", verify: "codex · medium", classify: "opus · medium + codex · medium", evidence: "sonnet · medium", simplify: "sonnet · medium" };
+
+// What ~/factory/projects/ holds: one entry per GitHub repo, a link to a checkout or a clone.
+const projects = [
+  { name: "bisondesk", origin: "TheTruckCompany/bisondesk", kind: "link", path: "~/Documents/TheTruckCompany/bisondesk", branch: "main", used: "2h" },
+  { name: "bisondesk-client", origin: "TheTruckCompany/bisondesk-client", kind: "link", path: "~/Documents/TheTruckCompany/bisondesk-client", branch: "staging", used: "2h" },
+  { name: "signing-page", origin: "TheTruckCompany/signing-page", kind: "link", path: "~/Documents/TheTruckCompany/signing-page", branch: "main", used: "1d" },
+  { name: "websites-server", origin: "TheTruckCompany/websites-server", kind: "link", path: "~/Documents/TheTruckCompany/websites/server", branch: "main", used: "6d" },
+  { name: "website-ttc-v2", origin: "TheTruckCompany/website-ttc-v2", kind: "link", path: "~/Documents/TheTruckCompany/websites/ttc", branch: "main", used: "3w" },
+  { name: "website-mrlease", origin: "TheTruckCompany/website-mrlease", kind: "clone", path: "~/factory/projects/website-mrlease", branch: "main", used: "" },
+  { name: "hpabo", origin: "TheTruckCompany/website-hpabo", kind: "link", path: "~/Documents/TheTruckCompany/websites/hpabo", branch: "main", used: "", broken: true },
+  { name: "claude-skills", origin: "MrToxy/claude-skills", kind: "link", path: "~/Documents/Development/claude-skills", branch: "main", used: "5d" },
+];
+const homes = [
+  { name: "e-sign", path: "~/orca/projects/e-sign", git: "local git, 1219 commits", plans: ["cancel.md", "identity-verification-automation.md"], skills: ["esign-implement"], rules: true, used: "38m",
+    history: [["2026-12-07", "signer-cancel-review-round-1.md"], ["2026-12-05", "sdk-signing-status-pr.md"], ["2026-12-04", "idv-automation-p3-gates-client.md"], ["2026-11-19", "idv-verify-last.md"]] },
+  { name: "factory-toy-harness", path: "~/orca/projects/factory-toy-harness", git: "plain folder", plans: ["toy.md"], skills: [], rules: false, used: "1d" },
+];
+// Folders on this Mac the add sheet recognises, keyed by the path typed.
+const disk = {
+  "~/orca/signing-page": { origin: "TheTruckCompany/signing-page", branch: "main" },
+  "~/Documents/TheTruckCompany/websites/hpa-africa": { origin: "TheTruckCompany/website-hpa-africa", branch: "main" },
+  "~/Documents/Development/email-organizer-v2": { origin: "MrToxy/email-organizer-v2", branch: "main" },
+  "~/Documents/TheTruckCompany/signing-e2e-proof": { notGit: true },
+  "~/orca/projects/ny-planner": { home: { git: "local git, 84 commits", plans: ["phase-2.md", "budget.md", "calendar-sync.md"], skills: ["ny-implement"], rules: true } },
+  "~/orca/projects/weekend-planner": { home: { git: "plain folder", plans: [], skills: [], rules: false } },
+};
+const runs = {
+  waiting: [{ id: "pick", title: "Sold cross-tenant vehicles show as sold on HPA Bolivia", repos: [], meta: "picking repos", asks: 1, age: "now", at: 0 }],
+  running: [{ id: "run", title: "Signer can cancel a pending request", repos: ["bisondesk", "signing-page"], meta: "review · round 2", age: "38m", at: 8, home: "e-sign", plan: "cancel.md" }],
+  recent: [
+    { id: "x1", title: "Fines kanban: date to act", repos: ["bisondesk-client"], meta: "PR opened", age: "1d", at: STAGES, st: "pr" },
+    { id: "x2", title: "SDK: expose signing request status", repos: ["bisondesk", "bisondesk-client"], meta: "PR opened · 2 PRs", age: "2d", at: STAGES, st: "pr", home: "e-sign", plan: "identity-verification-automation.md" },
+    { id: "x3", title: "Lead form posts to the CRM", repos: ["websites-server", "website-ttc-v2"], meta: "PR opened · 2 PRs", age: "6d", at: STAGES, st: "pr" },
+    { id: "x4", title: "Factory: NOT READY stop", repos: ["claude-skills"], meta: "stopped at verify", age: "5d", at: 10, st: "failed" },
+  ],
+};
+// bisondesk → B, bisondesk-client → BC, website-ttc-v2 → TT
+const initials = (n) => { const w = n.replace(/^website-/, "").split(/[-_.]/).filter((x) => !/^v?\d+$/.test(x)); return (w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 1)).toUpperCase(); };
+const ui = { adder: null, filter: "", fresh: "", renaming: "", pick: null, home: "e-sign", plan: 0 };
+
+function route() {
+  const [h, arg] = (location.hash.slice(1) || "projects").split("/");
+  if (h !== ui.page) { ui.adder = null; ui.page = h; }
+  document.getElementById("nav-projects").setAttribute("aria-current", String(h === "projects"));
+  document.getElementById("nav-homes").setAttribute("aria-current", String(h === "homes"));
+  document.getElementById("proj-count").textContent = projects.length;
+  document.getElementById("home-count").textContent = homes.length;
+  if (h === "home") return void (renderRuns(h, arg), renderHome(arg));
+  renderRuns(h);
+  ({ projects: renderProjects, homes: renderHomes, new: renderNew, pick: renderPick, run: renderRun }[h] ?? renderProjects)();
+  app.classList.remove("nav-open");
+}
+
+function topbar({ title, sub = "", actions = "" }) {
+  return `<header class="topbar">
+    <button class="ghost icon-btn only-narrow" data-act="nav" aria-label="Runs">${icon("menu")}</button>
+    <div class="heading"><h1>${esc(title)}</h1>${sub ? `<div class="sub">${sub}</div>` : ""}</div>
+    <div class="actions">${actions}</div>
+  </header>`;
+}
+
+// Sidebar: what needs you (waiting, running) flat on top; below, each project folds its finished runs.
+function renderRuns(h, arg) {
+  const track = (r) => `<span class="track" aria-hidden="true">${Array.from({ length: STAGES }, (_, i) => `<i class="${i < r.at ? "passed" : i === r.at ? r.st : ""}"></i>`).join("")}</span>`;
+  const badge = (n) => `<span class="badge xs" aria-hidden="true">${esc(initials(n))}</span>`;
+  const row = (r, past) => `<a class="run-row ${past ? "past" : ""}" href="${r.id === "pick" ? "#pick" : "#run"}" aria-current="${h === r.id}">
+      <span class="dot ${r.st}"></span><span class="title">${esc(r.title)}</span><span class="age">${r.age}</span>
+      <span class="meta">${past ? "" : `${r.repos.length ? `<span class="pj">${r.repos.map(badge).join("")}</span>` : ""}${r.asks ? `<span class="asks">${r.asks} question</span> · ` : ""}`}${esc(r.meta)}</span>
+      ${past ? "" : track(r)}</a>`;
+  const now = [...runs.waiting.map((r) => ({ ...r, st: "waiting" })), ...runs.running.map((r) => ({ ...r, st: "running" }))];
+  const active = (p) => now.filter((r) => r.repos.includes(p.name));
+  const past = (p) => runs.recent.filter((r) => r.repos.includes(p.name));
+  const sum = (p) => {
+    const a = active(p), b = past(p);
+    const flag = a.some((r) => r.st === "waiting") ? `<span class="flag" title="Waiting on you"></span>` : a.length ? `<span class="live" title="Running"></span>` : "";
+    return `${flag}${[a.length ? `${a.length} active` : "", b.length ? `${b.length} done` : ""].filter(Boolean).join(" · ")}`;
+  };
+  const inHome = (x) => [...now, ...runs.recent].filter((r) => r.home === x.name);
+  const homeSum = (x) => { const a = inHome(x).filter((r) => now.includes(r)); return `${a.some((r) => r.st === "waiting") ? `<span class="flag"></span>` : a.length ? `<span class="live"></span>` : ""}${a.length ? `${a.length} active` : inHome(x).length ? `${inHome(x).length} done` : ""}`; };
+  document.getElementById("runs").innerHTML = `<div class="sec waiting">Now</div>${now.map((r) => row(r, false)).join("")}
+    <div class="sec">Homes</div>${homes.map((x) => `<a class="home-link" href="#home/${esc(x.name)}" aria-current="${h === "home" && arg === x.name}">
+      <span class="badge xs" aria-hidden="true">${icon("home", "sm")}</span><span class="pname">${esc(x.name)}</span><span class="sum">${homeSum(x)}</span></a>`).join("")}
+    <div class="sec">Projects</div>${projects.map((p) => `<details class="${past(p).length || active(p).length ? "" : "idle"}" ${past(p).length ? "open" : ""}>
+      <summary>${badge(p.name)}<span class="pname">${esc(p.name)}</span><span class="sum">${sum(p)}</span></summary>
+      ${past(p).map((r) => row(r, true)).join("")}
+    </details>`).join("")}`;
+}
+
+// ── Projects ───────────────────────────────────────────────────────────────
+function renderProjects() {
+  main.innerHTML = `${topbar({ title: "Projects", sub: `The repos a run can work in · <code>~/factory/projects</code>`,
+      actions: `<button class="primary" data-act="add" ${ui.adder ? "disabled" : ""}>${icon("plus", "sm")}Add project</button>` })}
+    <div class="page"><div class="page-inner">
+      <div id="adder-slot"></div>
+      <div class="toolbar">
+        <div class="search">${icon("search", "sm")}<input type="text" id="filter" placeholder="Filter projects" value="${esc(ui.filter)}" aria-label="Filter projects"></div>
+        <span class="where">${projects.filter((p) => p.kind === "link").length} linked · ${projects.filter((p) => p.kind === "clone").length} cloned</span>
+      </div>
+      <div id="list"></div>
+    </div></div>`;
+  renderAdder();
+  renderList();
+}
+
+function renderList() {
+  const q = ui.filter.toLowerCase();
+  const shown = projects.filter((p) => !q || `${p.name} ${p.origin} ${p.path}`.toLowerCase().includes(q));
+  const owners = [...new Set(shown.map((p) => p.origin.split("/")[0]))];
+  document.getElementById("list").innerHTML = shown.length ? `
+    <div class="list-head" aria-hidden="true"><span></span><span>Project</span><span>Where it lives</span><span>Default</span><span>Last run</span><span></span></div>
+    ${owners.map((o) => `<div class="owner" role="list" aria-label="${esc(o)}">
+      <div class="owner-label">${esc(o)}<span class="n">${shown.filter((p) => p.origin.startsWith(`${o}/`)).length}</span></div>
+      ${shown.filter((p) => p.origin.startsWith(`${o}/`)).map(projRow).join("")}
+    </div>`).join("")}`
+    : `<p class="empty-list">No project matches “${esc(ui.filter)}”.</p>`;
+}
+
+function projRow(p) {
+  const name = ui.renaming === p.name
+    ? `<input class="rename" type="text" value="${esc(p.name)}" data-rename="${esc(p.name)}" aria-label="Project name">`
+    : `<strong>${esc(p.name)}</strong>`;
+  return `<div class="proj ${p.broken ? "broken" : ""} ${ui.fresh === p.name ? "fresh" : ""}" role="listitem">
+    <span class="badge" aria-hidden="true">${esc(initials(p.name))}</span>
+    <span class="id">${name}<span>github.com/${esc(p.origin)}</span></span>
+    <span class="loc" title="${esc(p.path)}">${p.broken ? icon("alert", "sm") : icon(p.kind === "link" ? "link" : "clone", "sm")}${p.broken ? `<span>Folder missing · relink it</span>` : `<span class="path"><bdi>${esc(p.path)}</bdi></span>`}</span>
+    <span class="branch">${icon("branch", "sm")}<span>${esc(p.branch)}</span></span>
+    <span class="used">${p.used || "never"}</span>
+    <span class="row-actions">
+      ${p.broken ? `<button class="ghost" title="Point it at the folder's new place" aria-label="Relink ${esc(p.name)}" data-act="relink" data-name="${esc(p.name)}">${icon("link", "sm")}</button>` : `<button class="ghost" title="Rename" aria-label="Rename ${esc(p.name)}" data-act="rename" data-name="${esc(p.name)}">${icon("pencil", "sm")}</button>`}
+      <button class="ghost" title="${p.kind === "link" ? "Remove the link; the checkout stays" : "Remove the clone"}" aria-label="Remove ${esc(p.name)}" data-act="remove" data-name="${esc(p.name)}">${icon("trash", "sm")}</button>
+    </span>
+  </div>`;
+}
+
+// The add sheet: link a folder (the checkout he works in) or clone from GitHub. Code checks before it adds.
+// One add panel for both lists. A project is a repo a run changes; a home is a feature's working folder.
+function renderAdder() {
+  const slot = document.getElementById("adder-slot");
+  if (!ui.adder) return void (slot.innerHTML = "");
+  const a = ui.adder;
+  const local = a.mode === "link" || a.mode === "browse";
+  const is = (m) => a.mode === m;
+  const body = {
+    browse: `<div class="picker"><button type="button" data-act="browse">${icon("folder", "sm")}Choose folder…</button><code class="${a.value ? "" : "none"}">${a.value ? esc(a.value) : "Opens the Finder folder picker"}</code></div>`,
+    link: `<label>Folder<input type="text" id="adder-input" value="${esc(a.value)}" placeholder="${a.home ? "~/orca/projects/…" : "~/Documents/TheTruckCompany/…"}" autocomplete="off" spellcheck="false"></label>`,
+    clone: `<div class="field-row">
+            <label>GitHub repo<input type="text" id="adder-input" value="${esc(a.value)}" placeholder="TheTruckCompany/website-hpa-africa or a URL" autocomplete="off" spellcheck="false"></label>
+            <label class="name">Name<input type="text" id="adder-name" value="${esc(a.name)}" placeholder="from the repo" spellcheck="false"></label>
+          </div>`,
+    create: `<label>Name<input type="text" id="adder-input" value="${esc(a.value)}" placeholder="e-sign" autocomplete="off" spellcheck="false"></label>`,
+  }[a.mode];
+  const hint = {
+    browse: a.home ? "Linked where it is. Runs read its plans and write their history into it." : "The factory links your checkout: its branches, review rules and harness stay where you work.",
+    clone: `Cloned into <code>~/factory/projects/${esc(a.name || "…")}</code>.`,
+    create: `Created in <code>~/factory/homes/${esc(a.value || "…")}</code>. Local git, nothing on GitHub.`,
+  };
+  hint.link = hint.browse;
+  const tiles = a.home
+    ? [["browse", "folder", "Browse folder", "Pick a folder in Finder"], ["link", "link", "Enter a path", "Type where the folder lives"], ["create", "plus", "Create new", "Empty folder with plans/ and history/"]]
+    : [["browse", "folder", "Browse folder", "Pick a checkout in Finder"], ["link", "link", "Enter a path", "Type where the checkout lives"], ["clone", "clone", "Clone", "From GitHub into ~/factory/projects"]];
+  const noun = a.home ? "home" : "project";
+  slot.innerHTML = `<form class="adder" id="adder">
+    <div class="adder-head">
+      <h2>Add a ${noun}</h2>
+      <button type="button" class="ghost icon-btn close" data-act="close-adder" aria-label="Close">${icon("x", "sm")}</button>
+      <div class="tiles" role="group" aria-label="How">${tiles.map(([m, i, t, d]) => `<button type="button" class="tile" data-mode="${m}" aria-pressed="${is(m)}">${icon(i, "sm")}${t}<small>${d}</small></button>`).join("")}
+      </div>
+    </div>
+    <div class="adder-body">
+      ${body}
+      <ul class="checks" id="checks" aria-live="polite"></ul>
+      <div id="conflict"></div>
+    </div>
+    <div class="adder-foot">
+      <span class="hint" id="adder-hint">${hint[a.mode]}</span>
+      <button type="button" class="ghost" data-act="close-adder">Cancel</button>
+      <button class="primary" id="adder-go" disabled>${local ? `Link ${noun}` : is("clone") ? "Clone project" : "Create home"}</button>
+    </div>
+  </form>`;
+  check();
+  (document.getElementById("adder-input") ?? document.querySelector("[data-act=browse]")).focus();
+}
+
+// The checks code runs on the path or repo, shown as they resolve. Conflicts name both checkouts.
+function check() {
+  const a = ui.adder;
+  const list = document.getElementById("checks");
+  const go = document.getElementById("adder-go");
+  const conflictEl = document.getElementById("conflict");
+  conflictEl.innerHTML = "";
+  go.disabled = true;
+  const v = a.value.trim().replace(/\/$/, "");
+  if (a.cloning != null) return;
+  if (!v) return void (list.innerHTML = "");
+  const ok = (t) => `<li class="ok">${icon("check", "sm")}<span>${t}</span></li>`;
+  const no = (t) => `<li class="no">${icon("x", "sm")}<span>${t}</span></li>`;
+  if (a.home) {
+    const name = a.mode === "create" ? v : v.split("/").pop();
+    if (a.mode === "create" && !/^[\w.-]+$/.test(v)) return void (list.innerHTML = no("Letters, digits, dots, dashes"));
+    const dup = homes.find((h) => h.name === name || h.path === v);
+    if (dup) return void (list.innerHTML = no(`Already a home: <code>${esc(dup.name)}</code> at <code>${esc(dup.path)}</code>`));
+    if (a.mode === "create") {
+      list.innerHTML = ok(`New folder <code>~/factory/homes/${esc(v)}</code> with <code>plans/</code> and <code>history/</code>`) + ok("<code>git init</code>, no remote");
+      document.getElementById("adder-hint").innerHTML = `Created in <code>~/factory/homes/${esc(v)}</code>. Local git, nothing on GitHub.`;
+      a.found = { name: v, path: `~/factory/homes/${v}`, git: "local git", plans: [], skills: [], rules: false };
+    } else {
+      const f = disk[v];
+      if (!f) return void (list.innerHTML = no(`No folder at <code>${esc(v)}</code>`));
+      if (f.origin) return void (list.innerHTML = no(`A checkout of <code>${esc(f.origin)}</code>: add it under Projects. A home holds plans and history, not product code.`));
+      const h = f.home ?? { plans: [], skills: [], rules: false, git: "plain folder" };
+      list.innerHTML = ok(`Folder · ${esc(h.git)}`)
+        + ok(h.plans.length ? `${h.plans.length} plans in <code>plans/</code>` : "No <code>plans/</code> yet: created on the first run")
+        + (h.skills.length ? ok(`Skills for its runs: ${h.skills.map((s) => `<code>${esc(s)}</code>`).join(", ")}`) : "")
+        + (h.rules ? ok("Conventions: <code>conventions/rules.md</code>, added to every repo's review") : "");
+      a.found = { name, path: v, ...h };
+    }
+    go.disabled = false;
+  } else if (a.mode === "link" || a.mode === "browse") {
+    const f = disk[v];
+    if (!f) return void (list.innerHTML = no(`No folder at <code>${esc(v)}</code>`));
+    if (f.notGit || f.home) return void (list.innerHTML = no(f.home ? "Not a checkout of a GitHub repo. A folder of plans and history is a home: add it under Homes." : "Not a git repo. Link the repo folder itself, not a folder that holds repos."));
+    const dup = projects.find((p) => p.origin === f.origin);
+    list.innerHTML = ok("Git repo") + ok(`GitHub origin <code>${esc(f.origin)}</code>`) + ok(`Default branch <code>${esc(f.branch)}</code>`);
+    if (dup) {
+      conflictEl.innerHTML = `<div class="conflict">
+        <span><strong>${esc(dup.name)}</strong> is already a project, linked to <code>${esc(dup.path)}</code>. One checkout per repo: runs bring their branches back to it.</span>
+        <span class="choice"><button type="button" data-act="replace" data-name="${esc(dup.name)}">Use this folder instead</button><button type="button" class="ghost" data-act="close-adder">Keep ${esc(dup.path.split("/").slice(-2).join("/"))}</button></span>
+      </div>`;
+      return;
+    }
+    a.found = { ...f, name: f.origin.split("/")[1].replace(/^website-/, "") };
+    go.disabled = false;
+  } else {
+    const m = v.match(/(?:github\.com[/:])?([\w.-]+)\/([\w.-]+?)(?:\.git)?$/);
+    if (!m) return void (list.innerHTML = no("Expected owner/repo or a GitHub URL"));
+    const origin = `${m[1]}/${m[2]}`;
+    const dup = projects.find((p) => p.origin.toLowerCase() === origin.toLowerCase());
+    if (dup) return void (list.innerHTML = no(`Already a project: <code>${esc(dup.name)}</code> at <code>${esc(dup.path)}</code>`));
+    list.innerHTML = ok(`<code>github.com/${esc(origin)}</code>, readable with your gh login`);
+    a.name ||= m[2];
+    const nameEl = document.getElementById("adder-name");
+    if (!nameEl.value) nameEl.value = a.name;
+    document.getElementById("adder-hint").innerHTML = `Cloned into <code>~/factory/projects/${esc(a.name)}</code>.`;
+    a.found = { origin, branch: "main", name: a.name };
+    go.disabled = false;
+  }
+}
+
+function addProject() {
+  const a = ui.adder;
+  const f = a.found;
+  if (a.home) return finishAdd({ list: homes, item: { ...f, used: "" } });
+  if (a.mode === "link" || a.mode === "browse") return finishAdd({ list: projects, item: { name: f.name, origin: f.origin, kind: "link", path: a.value.trim(), branch: f.branch, used: "" } });
+  // Clone: progress in the foot, then the row lands in the list.
+  a.cloning = 0;
+  document.querySelector(".adder-foot").innerHTML = `<div class="cloning" style="flex:1">${icon("spin", "sm")}<span>Cloning <code>${esc(f.origin)}</code></span><span class="bar-track"><i id="clone-bar"></i></span></div>`;
+  document.querySelector(".adder-foot .icon").style.animation = "spin 1s linear infinite";
+  const step = () => {
+    a.cloning += 25;
+    const bar = document.getElementById("clone-bar");
+    if (bar) bar.style.width = `${a.cloning}%`;
+    if (a.cloning < 100) setTimeout(step, 450);
+    else setTimeout(() => finishAdd({ list: projects, item: { name: a.name, origin: f.origin, kind: "clone", path: `~/factory/projects/${a.name}`, branch: f.branch, used: "" } }), 300);
+  };
+  setTimeout(step, 200);
+}
+
+function finishAdd({ list, item }) {
+  list.push(item);
+  ui.adder = null;
+  ui.fresh = item.name;
+  route();
+  setTimeout(() => { ui.fresh = ""; document.querySelector(".proj.fresh")?.classList.remove("fresh"); }, 50);
+}
+
+// ── One home: where you go to work on a feature. Its plans start runs; its runs and history are here. ──
+function renderHome(name) {
+  const x = homes.find((y) => y.name === name);
+  if (!x) return void (location.hash = "homes");
+  const all = [...runs.waiting.map((r) => ({ ...r, st: "waiting" })), ...runs.running.map((r) => ({ ...r, st: "running" })), ...runs.recent];
+  const mine = all.filter((r) => r.home === x.name);
+  main.innerHTML = `${topbar({ title: x.name, sub: `<code>${esc(x.path)}</code> · ${esc(x.git)}`,
+      actions: `<button class="primary" data-act="start-plan" data-home="${esc(x.name)}" data-i="0">${icon("plus", "sm")}New run</button>` })}
+    <div class="page"><div class="page-inner home-page">
+      <section><h2>Plans <span class="faint">plans/</span></h2>
+        ${x.plans.length ? x.plans.map((pl, i) => { const last = mine.find((r) => r.plan === pl); return `<div class="plan-row">
+          ${icon("folder", "sm")}<code>${esc(pl)}</code>
+          <span class="faint">${last ? `${last.st === "running" ? "running" : last.st === "waiting" ? "waiting on you" : "last run"} · ${last.age}` : "no runs yet"}</span>
+          <button type="button" class="ghost" data-act="start-plan" data-home="${esc(x.name)}" data-i="${i}">Start run</button></div>`; }).join("") : `<p class="faint">No plans yet. Start a run from a description; its plan lands in <code>plans/</code>.</p>`}
+      </section>
+      <section><h2>Runs</h2>
+        ${mine.length ? mine.map((r) => `<a class="hrun" href="#run"><span class="dot ${r.st}"></span><span class="title">${esc(r.title)}</span><span class="faint">${r.repos.map(esc).join(" + ")} · ${esc(r.meta)}</span><span class="faint">${r.age}</span></a>`).join("") : `<p class="faint">No runs from this home yet.</p>`}
+      </section>
+      <section><h2>Every run from here loads</h2>
+        <ul class="loads-list">${[...x.skills.map((s) => `skill <code>${esc(s)}</code>`), x.rules ? "<code>conventions/rules.md</code>, on top of each repo's review rules" : "", "<code>CLAUDE.md</code>, in every agent prompt"].filter(Boolean).map((l) => `<li>${icon("check", "sm")}<span>${l}</span></li>`).join("")}</ul>
+      </section>
+      <section><h2>History <span class="faint">history/</span></h2>
+        ${(x.history ?? []).map(([d, f]) => `<div class="hist"><span class="faint">${d}</span><code>${esc(f)}</code></div>`).join("") || `<p class="faint">Empty. Each run writes its report here when it delivers.</p>`}
+      </section>
+    </div></div>`;
+}
+
+// ── Homes: a feature's working folder (plans, history, skills, conventions). A peer of the repos, never PR'd. ──
+function renderHomes() {
+  main.innerHTML = `${topbar({ title: "Homes", sub: "A feature's plans, history, skills and conventions · <code>~/factory/homes</code>",
+      actions: `<button class="primary" data-act="add-home" ${ui.adder ? "disabled" : ""}>${icon("plus", "sm")}Add home</button>` })}
+    <div class="page"><div class="page-inner">
+      <div id="adder-slot"></div>
+      <div class="list-head homes" aria-hidden="true"><span></span><span>Home</span><span>Plans</span><span>Loads into its runs</span><span>Last run</span><span></span></div>
+      <div role="list">${homes.map((h) => `<div class="proj home ${ui.fresh === h.name ? "fresh" : ""}" role="listitem">
+        <span class="badge" aria-hidden="true">${icon("home", "sm")}</span>
+        <a class="id" href="#home/${esc(h.name)}"><strong>${esc(h.name)}</strong><span>${esc(h.path)} · ${esc(h.git)}</span></a>
+        <span class="loc">${h.plans.length ? `${h.plans.length} plan${h.plans.length > 1 ? "s" : ""}` : `<span class="faint">none yet</span>`}</span>
+        <span class="loads">${[...h.skills.map((s) => `<code>${esc(s)}</code>`), h.rules ? "conventions" : ""].filter(Boolean).join(" · ") || `<span class="faint">nothing</span>`}</span>
+        <span class="used">${h.used || "never"}</span>
+        <span class="row-actions"><button class="ghost" title="Remove the link; the folder stays" aria-label="Remove ${esc(h.name)}" data-act="remove-home" data-name="${esc(h.name)}">${icon("trash", "sm")}</button></span>
+      </div>`).join("")}</div>
+    </div></div>`;
+  renderAdder();
+}
+
+// ── New run: no repo field; the factory picks repos from the plan, or he names them. ──
+function renderNew() {
+  main.innerHTML = `${topbar({ title: "New run" })}
+    <div class="new"><div class="new-inner">
+      <div>
+        <h2>What should the factory build?</h2>
+        <p class="lead">A plan file and the phase to take from it, or a description. The factory reads it, picks the repos it touches from your projects, and asks you to confirm before it creates any worktree.</p>
+      </div>
+      <form id="start">
+        <div class="from">
+          <label>Start from<select id="home-sel" aria-label="Home"><option value="">No home</option>${homes.map((h) => `<option ${ui.home === h.name ? "selected" : ""}>${esc(h.name)}</option>`).join("")}</select></label>
+          <div id="from-info"></div>
+        </div>
+        <div class="start">
+          <textarea name="input" id="input" required aria-label="Plan file or prompt" placeholder="~/Documents/TheTruckCompany/tech-5051-plan.md, or describe the change">~/Documents/TheTruckCompany/tech-5051-plan.md</textarea>
+          <div class="bar">
+            <span class="repos-pick" id="repos-pick">${icon("sparkle", "sm")}<span>Repos: picked from the plan</span></span>
+            <button type="button" class="ghost" data-act="choose">Choose repos</button>
+            <span class="go">
+              <button type="button" class="ghost" data-act="opts" aria-expanded="false">Options</button>
+              <button class="primary" title="Start run (⌘↵)">Start run</button>
+            </span>
+          </div>
+          <div class="opts" id="chooser" hidden>
+            <label>Repos for this run<span class="faint" style="font-weight:400">Skips the pick. Each repo starts from its default branch.</span></label>
+            <div class="chips" id="chips"></div>
+          </div>
+          <div class="opts" id="opts" hidden>
+            <label class="phase">Phase<input type="text" name="phase" value="Task 1" placeholder="e.g. Phase 2 (optional)"></label>
+            <div class="ov">
+              <span class="ov-label">Agent overrides</span>
+              <div class="ov-row">
+                <select aria-label="Agent" onchange="this.parentElement.querySelector('.def').textContent = 'default ' + AGENT_DEFAULTS[this.value]"><option>implement</option><option>preflight</option><option>review</option><option>fix</option><option>verify</option><option>classify</option><option>evidence</option><option>simplify</option></select>
+                <select aria-label="Model"><option>opus</option><option selected>sonnet</option><option>haiku</option><option>fable</option><option>codex</option></select>
+                <select aria-label="Effort"><option>low</option><option>medium</option><option selected>high</option><option>xhigh</option><option>max</option></select>
+                <span class="def">default opus · high</span>
+                <button type="button" class="ghost" aria-label="Remove override" onclick="this.closest('.ov-row').remove()"><svg class="icon sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+              </div>
+              <button type="button" class="ghost ov-add" onclick="const r=this.previousElementSibling; if(r) r.after(r.cloneNode(true))"><svg class="icon sm" aria-hidden="true"><use href="#i-plus"/></svg>Add override</button>
+            </div>
+            <label class="check"><input type="checkbox" name="noPr"> Stop before opening a PR</label>
+          </div>
+        </div>
+      </form>
+      <p class="hint">Once started, the pick waits for you under <b>Now</b>, here or in the terminal that ran <code>just phase</code>.</p>
+    </div></div>`;
+  renderStartFrom();
+}
+
+// A home fills the plan from its plans/ and says what its runs load; no home leaves the field free.
+function renderStartFrom() {
+  const h = homes.find((x) => x.name === ui.home);
+  const info = document.getElementById("from-info");
+  const input = document.getElementById("input");
+  if (!h) return void (info.innerHTML = `<span class="faint">Any plan file or a description. Run history stays in <code>~/.factory</code>.</span>`);
+  info.innerHTML = `${h.plans.length ? `<div class="plans" role="group" aria-label="Plan">${h.plans.map((p, i) => `<button type="button" data-plan="${i}" aria-pressed="${i === ui.plan}">${icon("folder", "sm")}${esc(p)}</button>`).join("")}</div>` : `<span class="faint">No plans in <code>${esc(h.path)}/plans</code> yet: describe the change below.</span>`}
+    <div class="loads-line">${icon("sparkle", "sm")}<span>Its runs load ${[...h.skills.map((s) => `skill <code>${esc(s)}</code>`), h.rules ? "<code>conventions/rules.md</code>" : "", "its <code>CLAUDE.md</code>"].filter(Boolean).join(" · ")}. History goes to <code>${esc(h.path)}/history</code>.</span></div>`;
+  if (h.plans.length) input.value = `${h.path}/plans/${h.plans[ui.plan]}`;
+}
+
+const chosen = new Set();
+function renderChips() {
+  const el = document.getElementById("chips");
+  const rest = projects.filter((p) => !chosen.has(p.name) && !p.broken);
+  el.innerHTML = `${[...chosen].map((n) => `<span class="chip">${esc(n)}<button type="button" aria-label="Remove ${esc(n)}" data-unchoose="${esc(n)}">${icon("x", "sm")}</button></span>`).join("")}
+    <select class="chip-add" id="chip-add" aria-label="Add a repo"><option value="">Add a repo…</option>${rest.map((p) => `<option>${esc(p.name)}</option>`).join("")}</select>`;
+  document.getElementById("repos-pick").innerHTML = chosen.size ? `${icon("folder", "sm")}<span>Repos: ${[...chosen].map(esc).join(", ")}</span>` : `${icon("sparkle", "sm")}<span>Repos: picked from the plan</span>`;
+}
+
+// ── The pick: the run is waiting on him, so it is an amber approval card, like any question. ──
+function renderPick() {
+  ui.pick ??= {
+    rows: [
+      { name: "bisondesk", on: true, why: "Task 2–4: sale state propagated through VehicleOriginalInfo; websites-sync decides DELETE vs UPSERT", base: "main", bases: ["main", "staging"] },
+      { name: "websites-server", on: true, why: "Task 1: indexer awaits sqs.send and keeps unlistAt only for listed documents", base: "main", bases: ["main"] },
+    ],
+    phase: "Task 1",
+  };
+  const p = ui.pick;
+  const on = p.rows.filter((r) => r.on);
+  const rest = projects.filter((x) => !p.rows.some((r) => r.name === x.name) && !x.broken);
+  main.innerHTML = `${topbar({ title: "Sold cross-tenant vehicles show as sold on HPA Bolivia", sub: "Starting · tech-5051-plan.md · Task 1",
+      actions: `<span class="pill waiting"><span class="dot waiting"></span>Waiting on you</span>` })}
+    <div class="new"><div class="new-inner">
+      <form class="ask question" id="pick-form">
+        <h3>${icon("ask", "sm")}Which repos does this phase work in?</h3>
+        <div class="facts"><div>Picked by the repos agent from the plan's <b>Repository:</b> lines and your ${projects.length} projects. Untick one to leave it out, or add one it missed.</div></div>
+        <div class="pick" role="list">
+          ${p.rows.map((r, i) => `<div class="pick-row ${r.on ? "" : "off"} ${r.added ? "added" : ""}" role="listitem">
+            <input type="checkbox" data-row="${i}" ${r.on ? "checked" : ""} aria-label="Include ${esc(r.name)}">
+            <span class="repo">${esc(r.name)}</span>
+            <span class="why">${r.added ? "Added by you" : esc(r.why)}</span>
+            <span class="base-sel">from<select data-base="${i}" aria-label="Base branch for ${esc(r.name)}" ${r.on ? "" : "disabled"}>${r.bases.map((b) => `<option ${b === r.base ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></span>
+          </div>`).join("")}
+          <div class="pick-add"><select id="pick-add" aria-label="Add a project to this run"><option value="">Add a project…</option>${rest.map((x) => `<option>${esc(x.name)}</option>`).join("")}</select></div>
+          <div class="unlisted">${icon("alert", "sm")}<span>The plan also names <strong>hpabo</strong>, whose folder moved.</span><a class="btn ghost" href="#projects">Relink in Projects</a></div>
+        </div>
+        <div class="result">
+          ${on.length ? `<span>Creates <b>${on.length} worktree${on.length > 1 ? "s" : ""}</b> on <code>factory/sold-cross-tenant-vehicles-2026…</code></span><span>One PR per repo that changes</span>` : `<span>Pick at least one repo.</span>`}
+        </div>
+        <div class="buttons">
+          <span class="note">Enter takes this pick</span>
+          <button type="button" data-act="cancel-pick">Cancel run</button>
+          <button class="primary" ${on.length ? "" : "disabled"}>Create worktrees</button>
+        </div>
+      </form>
+    </div></div>`;
+}
+
+// ── A multi-repo run: header names its repos; the Run tab holds one block per repo. ──
+// The run: runs on the left (sidebar), results in the middle, chat with the run on the right.
+function renderRun() {
+  const lines = [
+    ["head", "▶ review · round 2"],
+    ["", "[review] reading bisondesk/packages/core/src/signing/cancel.ts"],
+    ["", "[review] reading signing-page/src/pages/Sign/CancelDialog.tsx"],
+    ["", "[review:codex] finding: signing-page/src/api/signing.ts:41 sends the cancel without the session epoch"],
+    ["good", "  ✓ bisondesk · just typecheck"],
+    ["good", "  ✓ signing-page · just typecheck"],
+    ["", "[prove] wrote signing-page/src/api/signing.prove.test.ts, red on HEAD"],
+  ];
+  main.innerHTML = `${topbar({ title: "Signer can cancel a pending request", sub: "bisondesk + signing-page · factory/signer-cancel-20261207",
+      actions: `<span class="status"><span class="pill"><span class="dot running"></span>Running</span></span>` })}
+    <div class="rail"><div class="now"><strong>review</strong><span>round 2</span><span>4m 12s</span><span class="count">8 of ${STAGES} stages</span></div>
+      <span class="track">${Array.from({ length: STAGES }, (_, i) => `<i class="${i < 8 ? "passed" : i === 8 ? "running" : ""}" style="height:4px"></i>`).join("")}</span></div>
+    <div class="body with-chat">
+      <section class="mid">
+        <div class="tabs" role="tablist">${["Results", "Log", "Stages"].map((x, i) => `<button role="tab" data-act="run-tab" data-i="${i}" aria-selected="${i === 0}">${x}</button>`).join("")}</div>
+        <div class="pane">
+          <dl class="facts">
+            <dt>bisondesk</dt><dd>14 files <span class="plus">+312</span> <span class="minus">−41</span> · gates 4/4 green</dd>
+            <dt>signing-page</dt><dd>6 files <span class="plus">+128</span> <span class="minus">−9</span> · gates 3/4, lint red at base</dd>
+            <dt>Proof</dt><dd><code>signing.prove.test.ts</code> red on base, green on branch</dd>
+            <dt>PRs</dt><dd>2, opened after review</dd>
+            <dt>Home</dt><dd><a href="#home/e-sign">e-sign</a> · plan <code>cancel.md</code> · history to <code>e-sign/history</code></dd>
+          </dl>
+          <div class="h">Review <span class="faint">round 2 · 1 open</span></div>
+          ${[["waiting", "<code>signing-page/src/api/signing.ts:41</code> sends the cancel without the session epoch", "codex · fix runs next"], ["done", "Cancel of an already-signed request returned 200", "round 1 · fixed"]].map(([st, what, note]) => `<div class="find"><span class="dot ${st}"></span><div>${what}<div class="faint">${note}</div></div></div>`).join("")}
+        </div>
+        <div class="pane" hidden><div class="ledger">${lines.map(([k, t]) => `<div class="l ${k}">${esc(t).replace(/(bisondesk|signing-page)\/[\w./:-]+/g, (m) => `<span class="path">${m}</span>`).replace(/^\[([^\]]+)\]/, '<span class="tag">[$1]</span>')}</div>`).join("")}</div></div>
+        <div class="pane" hidden>
+          ${[["done", "implement", "20 files in 2 repos", "12m"], ["done", "prove", "red on base, green on branch", "3m"], ["running", "review", "round 2 · 1 finding", "4m"], ["", "fix", "next", ""]].map(([st, n, d, a]) => `<div class="stage-row"><span class="dot ${st}"></span><span>${n}</span><span class="faint">${d}</span><span class="faint">${a}</span></div>`).join("")}
+        </div>
+      </section>
+      <aside class="chat" aria-label="Chat with the run">
+        <div class="chat-head"><strong>Chat</strong><span>with the run · @agent steers one</span></div>
+        <div class="msgs">
+          <div class="sys">implement · done 41m ago</div>
+          <div class="msg"><span class="who"><b>preflight</b>32m</span><p>Should a signer cancel after one co-signer has signed? The plan doesn't say.</p></div>
+          <div class="msg me"><span class="who">you · 31m</span><p>No, only while nobody has signed.</p></div>
+          <div class="decided">✓ Recorded as decision p1.d3</div>
+          <div class="sys">review · round 2</div>
+          <div class="msg"><span class="who"><b>review</b>4m</span><p>One finding from codex: <code>signing.ts:41</code> sends the cancel without the session epoch. Fix runs next.</p></div>
+          <div class="msg me"><span class="who">you · 2m</span><p><span class="mention">@fix</span> check the epoch server-side too, not just in the client.</p></div>
+          <div class="msg"><span class="who"><b>fix</b>1m</span><p>Noted. The client sends the epoch, and bisondesk's <code>cancel.ts</code> rejects a stale one with 409.</p></div>
+        </div>
+        <div class="composer"><textarea rows="2" placeholder="Message the run, or @fix to steer one agent" aria-label="Message the run"></textarea><div class="bar"><span class="who">Goes to review, then fix</span><button class="primary">Send</button></div></div>
+      </aside>
+    </div>`;
+}
+
+// ── Events ──
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-act], [data-mode], [data-unchoose], [data-plan]");
+  if (!t) return;
+  const act = t.dataset.act;
+  if (t.dataset.mode) { ui.adder = { mode: t.dataset.mode, value: "", name: "", home: ui.adder.home }; return renderAdder(); }
+  if (t.dataset.unchoose) { chosen.delete(t.dataset.unchoose); return renderChips(); }
+  if (act === "nav") app.classList.toggle("nav-open");
+  if (act === "add") { ui.adder = { mode: "browse", value: "", name: "" }; renderProjects(); }
+  if (act === "add-home") { ui.adder = { mode: "browse", value: "", name: "", home: true }; renderHomes(); }
+  // Browse: the real UI asks the host to open the Finder folder picker; the prototype returns a known folder.
+  if (act === "browse") { ui.adder.value = ui.adder.home ? "~/orca/projects/ny-planner" : "~/orca/signing-page"; ui.adder.found = null; renderAdder(); }
+  if (act === "close-adder") { ui.adder = null; route(); }
+  if (act === "run-tab") { document.querySelectorAll(".mid [role=tab]").forEach((b) => b.setAttribute("aria-selected", b === t)); document.querySelectorAll(".mid .pane").forEach((x, i) => (x.hidden = i !== Number(t.dataset.i))); }
+  if (act === "start-plan") { ui.home = t.dataset.home; ui.plan = Number(t.dataset.i); location.hash = "new"; }
+  if (act === "remove-home") { homes.splice(homes.findIndex((x) => x.name === t.dataset.name), 1); route(); }
+  if (t.dataset.plan != null) { ui.plan = t.dataset.plan; renderStartFrom(); }
+  if (act === "replace") {
+    const p = projects.find((x) => x.name === t.dataset.name);
+    p.path = ui.adder.value.trim(); p.kind = "link";
+    ui.adder = null; ui.fresh = p.name; renderProjects(); setTimeout(() => document.querySelector(".proj.fresh")?.classList.remove("fresh"), 50);
+  }
+  if (act === "rename") { ui.renaming = t.dataset.name; renderList(); document.querySelector(".rename")?.select(); }
+  if (act === "relink") { ui.adder = { mode: "link", value: "", name: "" }; renderProjects(); }
+  if (act === "remove") {
+    const i = projects.findIndex((x) => x.name === t.dataset.name);
+    projects.splice(i, 1); renderProjects(); document.getElementById("proj-count").textContent = projects.length;
+  }
+  if (act === "opts") { const o = document.getElementById("opts"); o.hidden = !o.hidden; t.setAttribute("aria-expanded", String(!o.hidden)); }
+  if (act === "choose") { const c = document.getElementById("chooser"); c.hidden = !c.hidden; renderChips(); }
+  if (act === "cancel-pick") { ui.pick = null; location.hash = "new"; }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "filter") { ui.filter = e.target.value; renderList(); }
+  if (e.target.id === "adder-input") { ui.adder.value = e.target.value; ui.adder.found = null; check(); }
+  if (e.target.id === "adder-name") { ui.adder.name = e.target.value; document.getElementById("adder-hint").innerHTML = `Cloned into <code>~/factory/projects/${esc(ui.adder.name || "…")}</code>.`; }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "home-sel") { ui.home = e.target.value; ui.plan = 0; renderStartFrom(); }
+  if (e.target.id === "chip-add" && e.target.value) { chosen.add(e.target.value); renderChips(); }
+  if (e.target.dataset.row) { ui.pick.rows[e.target.dataset.row].on = e.target.checked; renderPick(); }
+  if (e.target.dataset.base) ui.pick.rows[e.target.dataset.base].base = e.target.value;
+  if (e.target.id === "pick-add" && e.target.value) {
+    const p = projects.find((x) => x.name === e.target.value);
+    ui.pick.rows.push({ name: p.name, on: true, added: true, base: p.branch, bases: [p.branch] });
+    renderPick();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.classList?.contains("rename")) {
+    if (e.key === "Enter") { const p = projects.find((x) => x.name === e.target.dataset.rename); p.name = e.target.value.trim() || p.name; ui.renaming = ""; renderList(); }
+    if (e.key === "Escape") { ui.renaming = ""; renderList(); }
+  }
+  if (e.key === "Escape" && ui.adder) { ui.adder = null; route(); }
+});
+document.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (e.target.id === "adder") addProject();
+  if (e.target.id === "start") location.hash = "pick";
+  if (e.target.id === "pick-form") { runs.waiting = []; location.hash = "run"; }
+});
+document.getElementById("theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+});
+document.getElementById("scrim").addEventListener("click", () => app.classList.remove("nav-open", "panel-open"));
+addEventListener("hashchange", () => { if (location.hash !== "#run") app.classList.remove("panel-open"); route(); });
+route();
+</script>
+</body>
+</html>
