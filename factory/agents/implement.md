@@ -11,6 +11,9 @@ Implement this phase in this repository.
 The design note you build to (approved; stay inside its non-goals, write the tests it names):
 {{design}}
 
+The verifier's contract: before any code, the verifier wrote per criterion the evidence it will require at the end. Build so each line can be shown:
+{{contract}}
+
 Conventions that need judgment:
 {{conventions}}
 
@@ -19,7 +22,7 @@ Decisions already made (follow them):
 
 How to work:
 - Follow the repo's CLAUDE.md/AGENTS.md, .claude/conventions.md (avoid list) and CONTEXT.md (domain terms) when present, the conventions below, and the patterns of the code next to yours. Lint conventions are checked after every edit; fix what the check reports.
-- Each acceptance criterion gets at least one test that fails without your change.
+- Each acceptance criterion gets at least one test that fails without your change: the verifier runs every named test against the base's product code too, and one that passes there counts for nothing.
 - The local harness (`.claude/skills/verify/`) is read-only to you, by any tool, Bash included: the local-stack stage built what this phase needs from it. Something missing there → the ask tool; never edit it, even where the design note says to.
 - Unsure about something the plan, code, ADRs and docs do not settle → the ask tool. Say what you checked and the default you'd pick; blocking when another answer would build something a user notices (which records, users or cases are in or out, what someone sees, what is stored or sent, the acceptance criteria), when it is a kind of record the request never mentions, or when your default departs from the plan; how the code is built is never blocking. Never ask what the code answers.
 - Every question goes through the ask tool, never as text at the end of your turn: nobody reads that text, and ending your turn ends the phase. An answer that asks for more (an explanation, a comparison, a second opinion) → do it, then ask again with the ask tool, the result in the question.

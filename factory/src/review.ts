@@ -5,14 +5,14 @@ import { basename, join, normalize } from "node:path";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { runAgent, type Agents, type AgentSpec } from "./agents.ts";
-import { finding, type Commands, type Evidence, type Finding, type Review, type Unmet } from "./artifacts.ts";
+import { finding, type Commands, type Contract, type Evidence, type Finding, type Review, type Unmet } from "./artifacts.ts";
 import { semanticRules } from "./conventions.ts";
 import { just } from "./gates.ts";
 import { limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
-import { clearScaffolding, git, head, isProof, sh, tail, untracked } from "./shell.ts";
-import { decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
+import { clearScaffolding, git, head, isProof, isTest, sh, tail, untracked } from "./shell.ts";
+import { answer, contractText, decisionsText, designText, readDecisions, readDesign, readPhase, record, runTools, type Conflict, type Recorded, type Run } from "./state.ts";
 
 // One round: reviewers on the delta (`from`), conventions on the whole phase, verifier on the latest criteria.
 // A reviewer told to find problems also finds ones that aren't there, and a second model shares that bias, so a
@@ -27,7 +27,8 @@ export async function reviewRound({ run, agents, commands, risk, from, start }: 
   const [reviews, conventions, unmet] = await Promise.all([
     Promise.all(reviewers.map((spec) => review({ run, agents, spec, diff: delta }))),
     checkConventions({ run, agents, start: from }),
-    from === start ? verify({ run, agents, start }) : [],
+    // No evidence exists yet, so missing proof is expected here: only what shows a criterion broken goes to fix.
+    from === start ? verify({ run, agents, start }).then((u) => u.filter((x) => x.verdict === "fail")) : [],
   ]);
   const { agreed, single } = group(reviews);
   const keep = (f: Finding) => f.severity !== "nit" || f.by.length > 1;
@@ -264,8 +265,13 @@ function writeConventionsCache(report: z.infer<typeof conventionsReport>): void 
 }
 
 const verification = z.object({
-  criteria: z.array(z.object({ criterion: z.string(), met: z.boolean(), evidence: z.string().describe("file:line, test name, or command output that shows it") })),
+  criteria: z.array(z.object({
+    criterion: z.string(),
+    status: z.enum(["met", "fail", "not-proven"]).describe("fail: something shows it broken; not-proven: the contract's evidence is missing, skipped, or passes without the change"),
+    evidence: z.string().describe("file:line, test name, or command output that shows it; for not-proven, what is missing"),
+  })),
   crossed: z.array(z.object({ nonGoal: z.string(), where: z.string().describe("file:line in the diff") })).describe("Non-goals the change does anyway"),
+  gaming: z.array(z.object({ what: z.string(), where: z.string().describe("file:line") })).describe("Ways the diff makes a check pass without the behaviour: a skipped, deleted or weakened test or assertion, a mock that replaces the code under test, a hardcoded value or provider that answers the test"),
   done: z.object({ met: z.boolean(), evidence: z.string() }).nullable().describe("Whether the phase meets the design note's Done; null when not asked"),
 });
 
@@ -290,21 +296,22 @@ function scriptResults(evidence: Evidence): string {
   ].join("\n")).join("\n");
 }
 
-// Every criterion was walked and every step held; every test the design names is in the diff, ran, and passed.
+// Every criterion was walked and every step held; every test the design names is in the diff, ran, passed, and
+// failed on base's product code.
 function untested({ run, start, evidence }: { run: Run; start: string; evidence: Evidence }): Unmet[] {
   const changed = new Set(git({ args: ["diff", "--name-only", start, "HEAD"], cwd: run.worktree }).split("\n"));
   return readDesign(run).acceptance.flatMap((a, i): Unmet[] => {
     const item = evidence.items[i];
     const red = item?.steps.find((s) => s.code !== 0);
-    const walk = !item?.steps.length
-      ? [{ criterion: a.criterion, evidence: "the evidence walkthrough has no steps for it" }]
-      : red ? [{ criterion: a.criterion, evidence: `walkthrough step "${red.say}" exited ${red.code}: \`${red.command}\`\n${tail({ text: red.out, lines: 10 })}` }] : [];
-    const tests = a.tests.flatMap(({ file, name }) => {
+    const walk: Unmet[] = !item?.steps.length
+      ? [{ criterion: a.criterion, evidence: "the evidence walkthrough has no steps for it", verdict: "not-proven" }]
+      : red ? [{ criterion: a.criterion, evidence: `walkthrough step "${red.say}" exited ${red.code}: \`${red.command}\`\n${tail({ text: red.out, lines: 10 })}`, verdict: "fail" }] : [];
+    const tests = a.tests.flatMap(({ file, name }): Unmet[] => {
       const source = existsSync(join(run.worktree, file)) ? asWritten(readFileSync(join(run.worktree, file), "utf8")) : "";
-      const why = !changed.has(file) || !source.includes(name)
-        ? "it is not in this phase's diff"
-        : testRan({ name, source, run: item?.tests.find((t) => t.file === file && t.name === name) });
-      return why ? [{ criterion: a.criterion, evidence: `the design names test "${name}" in ${file}; ${why}` }] : [];
+      const ran = item?.tests.find((t) => t.file === file && t.name === name);
+      const why = !changed.has(file) || !source.includes(name) ? "it is not in this phase's diff" : testRan({ name, source, run: ran });
+      // Only a red run shows the criterion broken; every other reason means nothing shows it either way.
+      return why ? [{ criterion: a.criterion, evidence: `the design names test "${name}" in ${file}; ${why}`, verdict: ran && ran.code !== 0 ? "fail" : "not-proven" }] : [];
     });
     return [...walk, ...tests];
   });
@@ -317,13 +324,16 @@ export function asWritten(source: string): string {
 
 const SKIPPED = /\b(?:it|test|describe|context)\.(?:skip|todo)\b|\bx(?:it|test|describe)\b|\.skip\(|@pytest\.mark\.skip|@Disabled\b|\bt\.Skip\(/;
 
-// Why a named test doesn't count as run, or null when it does: its command exited 0, printed its name, and no line
-// of its file that names it marks it skipped. Runner output for "skipped" differs by runner; the source does not.
-export function testRan({ name, source, run }: { name: string; source: string; run?: { code: number; out: string } }): string | null {
+// Why a named test doesn't count as proof, or null when it does: its command exited 0, printed its name, no line of
+// its file that names it marks it skipped, and it did not pass on base's product code too (a test that passes without
+// the change proves nothing). Runner output for "skipped" differs by runner; the source does not. No base run: an
+// evidence file from before base runs.
+export function testRan({ name, source, run }: { name: string; source: string; run?: { code: number; out: string; base?: { code: number } } }): string | null {
   if (!run) return "the evidence walkthrough never ran it";
   if (run.code !== 0) return `its run exited ${run.code}`;
   if (!run.out.includes(name)) return "its run's output never names it, so it may not have run";
   if (source.split("\n").some((l) => l.includes(name) && SKIPPED.test(l))) return "it is marked skipped in its file";
+  if (run.base?.code === 0) return "it passes on base's product code too, so it does not show the change";
   return null;
 }
 
@@ -345,7 +355,7 @@ async function look({ run, agents, evidence }: { run: Run; agents: Agents; evide
       .filter(isImage).filter((f) => existsSync(join(run.worktree, f)));
     return [{ index: i, criterion: a.criterion, what: a.evidence.what, images }];
   });
-  const blind = visual.filter((v) => !v.images.length).map((v) => ({ criterion: v.criterion, evidence: "no screenshot was captured for it, so no one looked" }));
+  const blind = visual.filter((v) => !v.images.length).map((v): Unmet => ({ criterion: v.criterion, evidence: "no screenshot was captured for it, so no one looked", verdict: "not-proven" }));
   const judged = visual.filter((v) => v.images.length);
   if (!judged.length) return blind;
   const { data } = await runAgent({
@@ -357,16 +367,17 @@ async function look({ run, agents, evidence }: { run: Run; agents: Agents; evide
   });
   return [
     ...blind,
-    ...judged.flatMap((v) => {
+    ...judged.flatMap((v): Unmet[] => {
       const verdict = data.criteria.find((c) => c.index === v.index);
-      if (!verdict) return [{ criterion: v.criterion, evidence: "look returned no verdict for it" }];
-      return verdict.met ? [] : [{ criterion: v.criterion, evidence: `screenshot: ${verdict.saw}` }];
+      if (!verdict) return [{ criterion: v.criterion, evidence: "look returned no verdict for it", verdict: "not-proven" }];
+      return verdict.met ? [] : [{ criterion: v.criterion, evidence: `screenshot: ${verdict.saw}`, verdict: "fail" }];
     }),
   ];
 }
 
-// The verifier checks every acceptance criterion (latest version) against the whole phase diff. judgeDone: also the
-// design note's Done, asked only at verify-done, once the gates are green on the final code.
+// The verifier checks every acceptance criterion (latest version) against the whole phase diff and its own contract,
+// and flags ways the diff games a check. judgeDone: also the design note's Done, asked only at verify-done, once the
+// gates are green on the final code.
 async function verify({ run, agents, start, evidence = "Not captured yet: judge from the code and tests.", label = "verify", judgeDone = false }: {
   run: Run; agents: Agents; start: string; evidence?: string; label?: string; judgeDone?: boolean;
 }): Promise<Unmet[]> {
@@ -377,17 +388,48 @@ async function verify({ run, agents, start, evidence = "Not captured yet: judge 
     cwd: run.worktree,
     schema: verification,
     vars: {
-      start, phase: phaseText(readPhase(run)), design: designText(design), evidence, decisions: decisionsText({ run }),
+      start, phase: phaseText(readPhase(run)), design: designText(design), contract: contractText(run), evidence, decisions: decisionsText({ run }),
       done: judgeDone
         ? `Also judge Done, the design note's "what done means" beyond the criteria. Every gate the run requires is green on this code. The factory commits each stage itself: how the work is committed or branched is not part of Done, and never a reason it is unmet. Return done: met or not, with the evidence.`
         : "Return done: null.",
     },
   });
   return [
-    ...data.criteria.filter((c) => !c.met).map((c) => ({ criterion: c.criterion, evidence: c.evidence })),
-    ...data.crossed.map((c) => ({ criterion: `non-goal crossed: ${c.nonGoal}`, evidence: c.where })),
-    ...(judgeDone && !data.done?.met ? [{ criterion: `done: ${design.done}`, evidence: data.done?.evidence ?? "the verifier returned no verdict on Done" }] : []),
+    ...data.criteria.flatMap((c): Unmet[] => (c.status === "met" ? [] : [{ criterion: c.criterion, evidence: c.evidence, verdict: c.status }])),
+    ...data.crossed.map((c): Unmet => ({ criterion: `non-goal crossed: ${c.nonGoal}`, evidence: c.where, verdict: "fail" })),
+    ...data.gaming.map((g): Unmet => ({ criterion: `check gamed: ${g.what}`, evidence: g.where, verdict: "fail" })),
+    ...(judgeDone && !data.done?.met ? [{ criterion: `done: ${design.done}`, evidence: data.done?.evidence ?? "the verifier returned no verdict on Done", verdict: "fail" as const }] : []),
   ];
+}
+
+const contracted = z.object({
+  clauses: z.array(z.object({
+    index: z.number().describe("The criterion's number in the design note"),
+    requires: z.array(z.string()),
+    question: z.object({ question: z.string(), checked: z.array(z.string()), default: z.string().describe("The evidence you would require if nobody answers") }).nullable(),
+  })),
+});
+
+// The verifier's contract, from the approved design note before any code: per criterion, the evidence it will require
+// at verify-done. A clause it finds ambiguous goes to me; with the answers recorded, it writes the contract once more,
+// and a clause still in question stays open. → contract.json
+export async function writeContract({ run, agents }: { run: Run; agents: Agents }): Promise<Contract> {
+  const draft = async () => (await runAgent({
+    role: agents.contract,
+    label: "contract",
+    cwd: run.worktree,
+    schema: contracted,
+    vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), decisions: decisionsText({ run }) },
+  })).data;
+  const first = await draft();
+  const questions = first.clauses.flatMap((c) => (c.question ? [c.question] : []));
+  for (const question of questions) await answer({ run, question: { ...question, blocking: true } });
+  const last = questions.length ? await draft() : first;
+  return {
+    clauses: readDesign(run).acceptance.map((a, i) => ({ criterion: a.criterion, requires: last.clauses.find((c) => c.index === i + 1)?.requires ?? [] })),
+    asked: questions.length,
+    open: last.clauses.flatMap((c) => (c.question ? [c.question.question] : [])),
+  };
 }
 
 // One fix agent for everything this round surfaced. A finding that would undo a recorded decision is skipped and
@@ -397,7 +439,7 @@ async function verify({ run, agents, start, evidence = "Not captured yet: judge 
 export async function fixFindings({ run, agents, review: r, from }: { run: Run; agents: Agents; review: Review; from: string }): Promise<{ dropped: number; unresolved: Finding[] }> {
   const proofs = new Map(r.toFix.flatMap((f) => (f.proof ? [[f.proof.file, readFileSync(join(run.worktree, f.proof.file), "utf8")] as const] : [])));
   const conflicts: Conflict[] = [];
-  await callFix({ run, agents, findings: r.toFix, unmet: r.unmet, conflicts, proofs: new Set(proofs.keys()) });
+  await callFix({ run, agents, findings: r.toFix, unmet: r.unmet, conflicts, proofs: new Set(proofs.keys()), testsOnly: !r.toFix.length && r.unmet.every((u) => u.verdict === "not-proven") });
   const all = readDecisions(run);
   const disputed: (Disputed & { decision: Recorded; why: string })[] = [];
   const unrecorded: Finding[] = [];
@@ -449,18 +491,29 @@ function settleProofs({ run, findings, proofs, skipped }: { run: Run; findings: 
 }
 
 // conflicts given: fix may report findings it skipped; without, it applies every one. A proof is the finding's spec:
-// fix can't write to it.
-async function callFix({ run, agents, findings, unmet, conflicts, proofs }: { run: Run; agents: Agents; findings: Finding[]; unmet: Unmet[]; conflicts?: Conflict[]; proofs: Set<string> }): Promise<void> {
+// fix can't write to it. A not-proven criterion needs evidence, not product code: testsOnly (nothing else to fix)
+// limits fix to test files.
+async function callFix({ run, agents, findings, unmet, conflicts, proofs, testsOnly = false }: {
+  run: Run; agents: Agents; findings: Finding[]; unmet: Unmet[]; conflicts?: Conflict[]; proofs: Set<string>; testsOnly?: boolean;
+}): Promise<void> {
   const items = [
     ...findings.map((f, i) => `- [${i}] ${f.file}:${f.line} [${f.severity}, ${f.by.join("+")}] ${f.issue_identity}: ${f.rationale}${f.fix ? `\n  fix: ${f.fix}` : ""}${f.proof ? `\n  proof (red now, must pass after your fix; don't change it): \`${f.proof.command}\`` : ""}`),
-    ...unmet.map((u) => `- acceptance criterion not met: ${u.criterion}\n  verifier: ${u.evidence}`),
+    ...unmet.map((u) => u.verdict === "fail"
+      ? `- acceptance criterion not met: ${u.criterion}\n  verifier: ${u.evidence}`
+      : `- acceptance criterion not proven (the code may be right; add or correct the test that shows it, one that fails without the change; don't change product code for it): ${u.criterion}\n  verifier: ${u.evidence}`),
   ];
   await runAgent({
     role: agents.fix,
     label: conflicts ? "fix" : "fix:upheld",
     cwd: run.worktree,
     mcpServers: runTools({ run, by: "fix", conflicts }),
-    hooks: { PreToolUse: [limitWrites({ cwd: run.worktree, allow: ({ path }) => !proofs.has(path), why: "A proof test is the finding's spec: make it pass by fixing the code." })] },
-    vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
+    hooks: {
+      PreToolUse: [limitWrites({
+        cwd: run.worktree,
+        allow: ({ path }) => !proofs.has(path) && (!testsOnly || isTest(path)),
+        why: testsOnly ? "Every item is a criterion not proven: write the tests that show it, not product code." : "A proof test is the finding's spec: make it pass by fixing the code.",
+      })],
+    },
+    vars: { phase: phaseText(readPhase(run)), design: designText(readDesign(run)), contract: contractText(run), findings: items.join("\n"), conventions: semanticRules({ cwd: run.worktree }) },
   });
 }

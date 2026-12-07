@@ -41,6 +41,16 @@ export const Design = z.object({
 });
 export type Design = z.infer<typeof Design>;
 
+// contract.json: per criterion, the evidence the verifier will require at verify-done, written by the verifier from
+// the approved design note before any code exists, so the builder can't shape the bar around what was easy to prove.
+// asked: how many clauses it found ambiguous, which went to me; open: the questions it still had after my answers.
+export const Contract = z.object({
+  clauses: z.array(z.object({ criterion: z.string(), requires: z.array(z.string()) })),
+  asked: z.number(),
+  open: z.array(z.string()),
+});
+export type Contract = z.infer<typeof Contract>;
+
 // preflight.json: how many open questions the sources answered, how many went to me (the decisions store has
 // them), and the design note I approved.
 export const Preflight = z.object({ answered: z.number(), asked: z.number(), design: Design });
@@ -114,10 +124,12 @@ export const Fixed = Change.extend({ dropped: z.number().default(0), unresolved:
 export type Fixed = z.infer<typeof Fixed>;
 
 // review-<round>.json: what goes to fix, what a second model rejected, which criteria are unmet.
+// An unmet criterion is a fail (something shows it broken) or not-proven (nothing shows it either way: missing,
+// skipped or green-on-base evidence), which calls for evidence, not product code. Default: older review-N.json.
 export const Review = z.object({
   toFix: z.array(Finding),
   dropped: z.array(Finding),
-  unmet: z.array(z.object({ criterion: z.string(), evidence: z.string() })),
+  unmet: z.array(z.object({ criterion: z.string(), evidence: z.string(), verdict: z.enum(["fail", "not-proven"]).default("fail") })),
   // What each reviewer raised before findings were merged and filtered, and the commits the round read.
   raw: z.array(Finding).optional(),
   reviewed: z.object({ from: z.string(), head: z.string() }).optional(),
@@ -146,10 +158,11 @@ const walked = z.object({
 export const Walkthrough = z.object({ items: z.array(walked.extend({ steps: z.array(step), tests: z.array(namedTest) })) });
 
 // evidence-<round>.json: the walkthrough as the script ran it, each step and test with its exit code and output tail.
-// A step after a red one is not run (code -1). Defaults: older evidence-N.json, from before the script ran steps.
+// A step after a red one is not run (code -1). base: a test green here, run again with the phase's product files as
+// they were at start; absent when it was red here, or in older evidence-N.json. Defaults: from before the script ran steps.
 const ran = { code: z.number(), out: z.string() };
 export const Evidence = z.object({
-  items: z.array(walked.extend({ steps: z.array(step.extend(ran)).default([]), tests: z.array(namedTest.extend(ran)).default([]) })),
+  items: z.array(walked.extend({ steps: z.array(step.extend(ran)).default([]), tests: z.array(namedTest.extend({ ...ran, base: z.object(ran).optional() })).default([]) })),
 });
 export type Evidence = z.infer<typeof Evidence>;
 

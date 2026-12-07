@@ -3,35 +3,37 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { z } from "zod";
 import { runAgent, type Agents } from "./agents.ts";
-import { Walkthrough, type Classification, type Demo, type Evidence, type Review } from "./artifacts.ts";
+import { Walkthrough, type Classification, type Demo, type Evidence, type Review, type Unmet } from "./artifacts.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { browserSession, harnessText, type Stack } from "./harness.ts";
-import { gh, git, sh, tail } from "./shell.ts";
-import { approve, decisionsText, designText, readDesign, readPhase, record, type Run } from "./state.ts";
+import { gh, git, isTest, sh, tail } from "./shell.ts";
+import { approve, contractText, decisionsText, designText, readDesign, readPhase, record, type Run } from "./state.ts";
 
 const STEP_TIMEOUT_MS = 5 * 60_000;
 
 // The proof the design note asks for, from the final code. The agent uses the change as its consumer would and
 // writes that down as commands; the script clears what the agent captured and runs the commands itself, so a step
 // held only when its command exited 0 here, and every file under .factory/evidence/ comes from that run. With the
-// stack up, every step runs with its slot's env.
-export async function captureEvidence({ run, agents, start, stack }: { run: Run; agents: Agents; start: string; stack?: Stack }): Promise<Evidence> {
+// stack up, every step runs with its slot's env. unproven: what the last check found not proven, for the agent to prove.
+export async function captureEvidence({ run, agents, start, stack, unproven }: { run: Run; agents: Agents; start: string; stack?: Stack; unproven: Unmet[] }): Promise<Evidence> {
   const browser = browserSession(run);
   const { data } = await runAgent({
     role: agents.evidence,
     label: "evidence",
     cwd: run.worktree,
     schema: Walkthrough,
-    vars: { start, design: designText(readDesign(run)), harness: harnessText({ run, stack }), browser },
+    vars: {
+      start, design: designText(readDesign(run)), contract: contractText(run), harness: harnessText({ run, stack }), browser,
+      unproven: unproven.map((u) => `- ${u.criterion}: ${u.evidence}`).join("\n") || "None: this is the first check.",
+    },
   });
   const dir = join(run.dir, "evidence");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const env = stack?.up ? stack.env : undefined;
   // Each criterion's walkthrough starts where the agent's exploration left the browser; its first step opens a URL.
-  return {
-    items: data.items.map((item) => {
+  const items = data.items.map((item) => {
       let red = false;
       const steps = item.steps.map((s) => {
         if (red) return { ...s, code: -1, out: "not run: an earlier step failed" };
@@ -44,8 +46,27 @@ export async function captureEvidence({ run, agents, start, stack }: { run: Run;
       });
       // A test's output is kept longer: verify-done looks for the test's name in it.
       return { ...item, steps, tests: item.tests.map((t) => ({ ...t, ...runStep({ run, command: t.command, lines: 400, env }) })) };
-    }),
-  };
+  });
+  return { items: onBase({ run, start, items, env }) };
+}
+
+// Each test that passed, run again with the phase's product files as they were at start (its tests kept): one that
+// passes there too doesn't show the change. Last, after every step, since a running stack may reload the files. Only
+// the worktree's files move, never the index, and they are put back even when a run throws.
+export function onBase({ run, start, items, env }: { run: Run; start: string; items: Evidence["items"]; env?: Record<string, string> }): Evidence["items"] {
+  const diff = (filter: string) => git({ args: ["diff", "--name-only", "--no-renames", `--diff-filter=${filter}`, start, "HEAD"], cwd: run.worktree }).split("\n").filter((f) => f && !isTest(f));
+  const [kept, added, removed] = [diff("M"), diff("A"), diff("D")];
+  const files = kept.length + added.length + removed.length;
+  if (!files || !items.some((i) => i.tests.some((t) => t.code === 0))) return items;
+  line(`  base: ${files} product file(s) back to ${start.slice(0, 7)}`);
+  try {
+    if (kept.length || removed.length) git({ args: ["restore", `--source=${start}`, "--worktree", "--", ...kept, ...removed], cwd: run.worktree });
+    for (const f of added) rmSync(join(run.worktree, f), { force: true });
+    return items.map((i) => ({ ...i, tests: i.tests.map((t) => (t.code === 0 ? { ...t, base: runStep({ run, command: t.command, env }) } : t)) }));
+  } finally {
+    if (kept.length || added.length) git({ args: ["restore", "--source=HEAD", "--worktree", "--", ...kept, ...added], cwd: run.worktree });
+    for (const f of removed) rmSync(join(run.worktree, f), { force: true });
+  }
 }
 
 function runStep({ run, command, lines = 40, env }: { run: Run; command: string; lines?: number; env?: Record<string, string> }): { code: number; out: string } {
@@ -127,7 +148,7 @@ function attention({ classification, review, demo, evidence }: { classification:
   if (classification.risk === "HIGH")
     parts.push(`> [!WARNING]\n> **HIGH risk — review these first**\n${classification.reviewMap.map((e) => `> - \`${e.file}:${e.lines[0]}-${e.lines[1]}\` — ${e.rules.join(", ")}: ${e.why}`).join("\n")}`);
   if (review.unmet.length)
-    parts.push(`> [!CAUTION]\n> **Acceptance criteria not met**\n${review.unmet.map((u) => `> - ${u.criterion} — ${u.evidence}`).join("\n")}`);
+    parts.push(`> [!CAUTION]\n> **Acceptance criteria not met**\n${review.unmet.map((u) => `> - ${u.verdict === "not-proven" ? "_not proven:_ " : ""}${u.criterion} — ${u.evidence}`).join("\n")}`);
   if (review.toFix.length)
     parts.push(`> [!CAUTION]\n> **Unresolved findings after the last round**\n${review.toFix.map((f) => `> - \`${f.file}:${f.line}\` ${f.issue_identity} (${f.by.join("+")})`).join("\n")}`);
   const gaps = review.dropped.filter((f) => f.dropped?.startsWith("untestable"));

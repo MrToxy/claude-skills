@@ -10,7 +10,7 @@ import { harnessFiles, limitWrites } from "./guard.ts";
 import { line } from "./ledger.ts";
 import { phaseText } from "./phase.ts";
 import { commitAll, git, live, tail } from "./shell.ts";
-import { designText, readDesign, readPhase, runTools, type Run } from "./state.ts";
+import { contractText, designText, readDesign, readPhase, runTools, type Run } from "./state.ts";
 import { gitExclude, stamp } from "./vm.ts";
 
 // The repo's local harness follows the local-stack skill beside the factory: FEATURES.md (what it offers),
@@ -47,6 +47,7 @@ export async function prepareHarness({ run, agents }: { run: Run; agents: Agents
       skill: skillBody({ name: "local-stack" }),
       phase: phaseText(readPhase(run)),
       design: designText(readDesign(run)),
+      contract: contractText(run),
       home,
       skilldir: LOCAL_STACK,
       worktree: run.worktree,

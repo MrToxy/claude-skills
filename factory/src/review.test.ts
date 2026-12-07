@@ -32,6 +32,13 @@ describe("testRan", () => {
     const file = `${source({ line: `it("${NAME}", () => {});` })}it.skip("something else", () => {});\n`;
     assert.equal(testRan({ name: NAME, source: file, run: passed }), null);
   });
+  it("refuses a test that passes on base's product code too", () => {
+    assert.match(testRan({ name: NAME, source: source({ line: `it("${NAME}", () => {});` }), run: { ...passed, base: { code: 0 } } }) ?? "", /passes on base/);
+  });
+
+  it("counts a test that fails on base's product code", () => {
+    assert.equal(testRan({ name: NAME, source: source({ line: `it("${NAME}", () => {});` }), run: { ...passed, base: { code: 1 } } }), null);
+  });
 });
 
 describe("asWritten", () => {

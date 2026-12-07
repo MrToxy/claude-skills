@@ -9,6 +9,12 @@ Prove this phase's acceptance criteria by using the change the way its consumer 
 
 {{design}}
 
+The verifier's contract: per criterion, the evidence it will require. Your walkthrough produces each line of it that is a walk, a capture or a log:
+{{contract}}
+
+Not proven at the last check (prove these: a step or capture that was missing, a test that never ran):
+{{unproven}}
+
 1. Explore first: drive the running app or the code until you know the exact steps and what each one shows.
 2. Then write each criterion's walkthrough, in the design's order, as steps. A step is one shell command, run from the worktree root, that exits 0 only when the step held. After you return, the script deletes everything in .factory/evidence/ and runs your commands itself, in order, from the state your exploration left. Its exit codes decide, not your account:
    - Make each check a command that fails when the criterion fails: `agent-browser --session {{browser}} wait --text "Saved"`, `wait --url "**/orders/*"`, `curl -sf … | jq -e '.status == "paid"'`, `cmd > .factory/evidence/3-log.txt 2>&1 && grep -q "done" .factory/evidence/3-log.txt`. A command that always exits 0 proves nothing.

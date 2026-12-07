@@ -3,7 +3,7 @@ import { join, matchesGlob } from "node:path";
 import type { Agents, Stage } from "./agents.ts";
 import {
   Classification, Commands, Conventions, Demo, Evidence, Fixed, GatesRun, Implemented, LocalStack, PlanUpdate, Pr, Preflight, Review, ReviewRules, Simplified,
-  type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult, type ReviewRules as ReviewRulesRun,
+  Contract, type Classification as Risk, type Commands as ProjectCommands, type Review as ReviewResult, type ReviewRules as ReviewRulesRun, type Unmet,
 } from "./artifacts.ts";
 import { classify, DIFF_ARGS, type Rule } from "./classify.ts";
 import { interviewRules, loadRules } from "./rules.ts";
@@ -13,7 +13,7 @@ import { gatesUntilGreen, hasRecipe, prepareGates } from "./gates.ts";
 import { prepareHarness, unrecorded, withHarness } from "./harness.ts";
 import { implementPhase, simplifyChange } from "./implement.ts";
 import { preflight } from "./phase.ts";
-import { fixFindings, reviewRound, verifyDone } from "./review.ts";
+import { fixFindings, reviewRound, verifyDone, writeContract } from "./review.ts";
 import { commitAll, git, head, isTest } from "./shell.ts";
 import { line } from "./ledger.ts";
 import { answer, readDecisions, readDesign, stage, type Checked, type Run } from "./state.ts";
@@ -33,6 +33,7 @@ export const STAGES: { stage: string; agents: Stage[]; artifact: string }[] = [
   { stage: "review-rules", agents: ["review-rules"], artifact: "review-rules.json" },
   { stage: "conventions", agents: ["conventions-build"], artifact: "conventions.json" },
   { stage: "preflight", agents: ["preflight"], artifact: "preflight.json" },
+  { stage: "contract", agents: ["contract"], artifact: "contract.json" },
   { stage: "local-stack", agents: ["local-stack"], artifact: "local-stack.json" },
   { stage: "implement", agents: ["implement"], artifact: "implement.json" },
   { stage: "gates.implement", agents: ["fix-gate"], artifact: "gates.implement.json" },
@@ -54,6 +55,7 @@ export async function buildPhase(c: Ctx): Promise<Outcome> {
   const { rules } = await reviewRules(c);
   await conventions(c);
   await preparePhase(c);
+  await contract(c);
   await localStack(c);
   const { start, replan } = await implement({ ...c, commands });
   if (replan) return stopForReplan({ run: c.run, replan });
@@ -139,6 +141,21 @@ function preparePhase({ run, agents }: Ctx): Promise<Preflight> {
       return [
         { check: "every question recorded", ok: logged >= answered + asked, note: `${logged} logged, ${answered} answered + ${asked} asked` },
         { check: "every criterion without a screenshot or video has a test", ok: untested.length === 0, note: untested.join("; ") || `${design.acceptance.length} criteria` },
+      ];
+    },
+  });
+}
+
+// The verifier's contract: per criterion, the evidence verify-done will require, set before any code. → contract.json
+function contract({ run, agents }: Ctx): Promise<Contract> {
+  return stage({
+    run, name: "contract", schema: Contract,
+    fn: () => writeContract({ run, agents }),
+    checks: ({ clauses, open }) => {
+      const empty = clauses.filter((c) => !c.requires.length).map((c) => c.criterion);
+      return [
+        { check: "every criterion has required evidence", ok: empty.length === 0, note: empty.join("; ") || `${clauses.length} criteria` },
+        { check: "no clause left ambiguous", ok: !open.length, note: open.join("; ") || "none" },
       ];
     },
   });
@@ -286,24 +303,24 @@ function fix({ run, agents, review: found, from, round }: Ctx & { review: Review
 // of what that fix changed, and one more look; still unmet goes to the PR, which opens as a draft. The review's
 // findings are not fixed: they go to the PR as unresolved. → evidence-<n>.json, verify-done-<n>.json
 async function finalCheck({ run, agents, commands, risk, start, round }: Ctx & { commands: ProjectCommands; risk: Risk["risk"]; start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence; fixReview?: ReviewResult }> {
-  const first = await check({ run, agents, start, round: 1 });
+  const first = await check({ run, agents, start, round: 1, unproven: [] });
   if (!first.done.unmet.length) return first;
   const fixed = await fix({ run, agents, review: first.done, from: start, round: round + 1 });
   await gates({ run, agents, commands, after: "fix", round: round + 1 });
   const fixReview = codeChanged({ run, from: fixed.before }).length ? await review({ run, agents, commands, risk, from: fixed.before, start, round: round + 1 }) : undefined;
   // No fix follows, so its proofs don't stay in the worktree.
   for (const f of fixReview?.toFix ?? []) if (f.proof) rmSync(join(run.worktree, f.proof.file), { force: true });
-  return { ...(await check({ run, agents, start, round: 2 })), fixReview };
+  return { ...(await check({ run, agents, start, round: 2, unproven: first.done.unmet.filter((u) => u.verdict === "not-proven") })), fixReview };
 }
 
 // The script's run of the walkthrough, then verify-done. A red step is an unmet criterion, not a failed stage: only a
 // walkthrough whose steps all held must have left its main capture.
-async function check({ run, agents, start, round }: Ctx & { start: string; round: number }): Promise<{ done: ReviewResult; evidence: Evidence }> {
+async function check({ run, agents, start, round, unproven }: Ctx & { start: string; round: number; unproven: Unmet[] }): Promise<{ done: ReviewResult; evidence: Evidence }> {
   const evidence = await stage({
     run, name: "evidence", round, schema: Evidence,
     fn: async () => {
       await askUnprovenUi({ run, start });
-      return withHarness({ run, fn: (stack) => captureEvidence({ run, agents, start, stack }) });
+      return withHarness({ run, fn: (stack) => captureEvidence({ run, agents, start, stack, unproven }) });
     },
     checks: ({ items }) => {
       const held = items.filter((e) => e.steps.length && e.steps.every((s) => s.code === 0));

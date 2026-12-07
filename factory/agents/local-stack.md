@@ -15,6 +15,9 @@ phase and its design note:
 
 {{design}}
 
+The verifier's contract (the evidence each criterion needs at the end; what it walks needs running):
+{{contract}}
+
 - Your job is `check` for this one phase: what its working version, acceptance criteria and evidence (each criterion's
   evidence, as the note says) need running. A criterion proven by a test alone needs nothing from the harness. The
   phase needs nothing running at all → return `harness: null` with the needs you weighed, and build nothing.

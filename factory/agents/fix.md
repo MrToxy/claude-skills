@@ -14,7 +14,10 @@ Conventions that need judgment:
 The approved design note (approach and files, non-goals): stay inside it.
 {{design}}
 
-Before changing a file, call decisions with the files the finding names: choices made on purpose there. A finding that would undo one → call conflict with its [n], the decision's id and how they clash, and skip that finding (conflict exists only on the first pass; when it is missing, apply every finding). Acceptance criteria are never skipped. A fix that makes a new choice the code will not explain → decide. The local harness (`.claude/skills/verify/`) is read-only to you, by any tool.
+The evidence the verifier will require per criterion:
+{{contract}}
+
+Before changing a file, call decisions with the files the finding names: choices made on purpose there. A finding that would undo one → call conflict with its [n], the decision's id and how they clash, and skip that finding (conflict exists only on the first pass; when it is missing, apply every finding). Acceptance criteria are never skipped. A criterion not proven needs a test that fails without the change (or a corrected one), not new product code. A fix that makes a new choice the code will not explain → decide. The local harness (`.claude/skills/verify/`) is read-only to you, by any tool.
 
 Findings:
 {{findings}}

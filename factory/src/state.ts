@@ -7,7 +7,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { stringify as toYaml } from "yaml";
 import { z } from "zod";
 import { steer } from "./agents.ts";
-import { Design, REVIEW_PATH, Rules, RULES_PATH } from "./artifacts.ts";
+import { type Contract, Design, REVIEW_PATH, Rules, RULES_PATH } from "./artifacts.ts";
 import { owned } from "./guard.ts";
 import { attach, busy, event, idle, line, scope, waiting } from "./ledger.ts";
 import { head } from "./shell.ts";
@@ -235,6 +235,14 @@ async function propose({ run, title, body }: { run: Run; title: string; body: st
   if (run.yes) return "";
   const pending = { kind: "question", question: title, body, checked: [], default: "approve", actions: { choices: [{ label: "Approve", value: "" }], steer: "What to change" } };
   return (await ask({ run, pending, text: `\n── ${title} ──\n${body}\n`, question: "enter = approve, or what to change: " })).trim();
+}
+
+// The verifier's contract (contract.json) as prompt text: per criterion, the evidence verify-done will require.
+export function contractText(run: Pick<Run, "dir">): string {
+  const file = join(run.dir, "contract.json");
+  if (!existsSync(file)) return "None yet.";
+  const { clauses } = JSON.parse(readFileSync(file, "utf8")) as Contract;
+  return clauses.map((c, i) => [`${i + 1}. ${c.criterion}`, ...c.requires.map((r) => `   - ${r}`)].join("\n")).join("\n");
 }
 
 export function designText(design: Design): string {
