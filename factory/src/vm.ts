@@ -78,7 +78,10 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
     await checkPhaseRepos({ input, phaseArg: String(positionals[1] ?? ""), repos, agent: strings(values.agent) });
     mkdirSync(outbox, { recursive: true });
     writeFileSync(join(outbox, "repos.json"), `${JSON.stringify(repos, null, 2)}\n`);
-    if (existsSync(input)) writeFileSync(join(outbox, "plan"), `${input}\n`);
+    if (existsSync(input)) {
+      mkdirSync(dirname(planMark({ name })), { recursive: true });
+      writeFileSync(planMark({ name }), `${input}\n`);
+    }
     try {
       createVm({ name, repos, outbox, env, plan: existsSync(input) ? dirname(input) : undefined, cpus: String(values["vm-cpus"]), memory: String(values["vm-memory"]) });
     } catch (error) {
@@ -95,12 +98,17 @@ export async function runInVm({ argv }: { argv: string[] }): Promise<number> {
   const stops = repos.map((r) => startBastion({ repo: r.host, bare: join(outbox, "git", `${r.name}.git`), dir: join(outbox, "bastion", r.name) }));
   const code = await enter({ name, repos, args, resume: Boolean(values.resume) });
   for (const stop of stops) stop();
-  return deliver({ name, repos, outbox, code, plan: planOf({ outbox }) });
+  return deliver({ name, repos, outbox, code, plan: planOf({ name }) });
 }
 
-// The plan file this VM was launched with, recorded in the outbox so a resume (which is given no plan) applies to it.
-function planOf({ outbox }: { outbox: string }): string | undefined {
-  const file = join(outbox, "plan");
+// The plan file this VM was launched with, recorded beside the outbox (never mounted, so the VM cannot rewrite it)
+// so a resume (which is given no plan) applies to it.
+function planMark({ name }: { name: string }): string {
+  return join(factoryHome(), "plan-marks", name);
+}
+
+function planOf({ name }: { name: string }): string | undefined {
+  const file = planMark({ name });
   return existsSync(file) ? readFileSync(file, "utf8").trim() : undefined;
 }
 
