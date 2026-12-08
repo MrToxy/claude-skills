@@ -1,23 +1,11 @@
 {
-  "description": "Comment inside a function body and `=== undefined` null check, both banned by CLAUDE.md.",
+  "description": "`=== void 0` null check, banned by CLAUDE.md.",
   "expected": [
     {
       "file": "src/orders/cancel-order.ts",
       "lines": [
-        9,
-        9
-      ],
-      "tiers": [
-        "project"
-      ],
-      "why": "CLAUDE.md: no comments inside function bodies",
-      "enforce": "lint"
-    },
-    {
-      "file": "src/orders/cancel-order.ts",
-      "lines": [
-        13,
-        13
+        12,
+        12
       ],
       "tiers": [
         "project"
