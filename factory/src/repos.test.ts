@@ -71,8 +71,8 @@ describe("sdkConsumers", () => {
   });
 });
 
+/** Fixture: bisondesk with the SDK @b/pay-sdk, and one consumer repo whose package.json is `consumer`, plus optional files. */
 describe("sdkConsumers matrix", () => {
-  // bisondesk with the SDK @b/pay-sdk, and one consumer repo whose package.json is `consumer`, plus optional files.
   function fixture({ consumer, extra = {} }: { consumer: Record<string, unknown>; extra?: Record<string, string> }): string {
     const workspace = tmp("factory-sdk-matrix-");
     repo({ path: join(workspace, "bisondesk") });
