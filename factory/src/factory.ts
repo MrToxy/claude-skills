@@ -6,7 +6,7 @@ import { buildPhase, progress, type Outcome } from "./flow.ts";
 import { idle, line, waited } from "./ledger.ts";
 import { linkHarness } from "./harness.ts";
 import { extractPhase } from "./phase.ts";
-import { createWorkspace, outsideRepos, projectsDir, resolveBases, type Repo } from "./repos.ts";
+import { createWorkspace, linkSkills, outsideRepos, projectsDir, resolveBases, type Repo } from "./repos.ts";
 import { git, heads } from "./shell.ts";
 import { createRun, resumeRun, saveRepos, watchSteering, writeJson, type Run } from "./state.ts";
 import { runInVm, stamp } from "./vm.ts";
@@ -80,6 +80,7 @@ async function startRun({ values, positionals, budget }: {
   const slug = `${phase.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}-${stamp()}`;
   const bases = resolveBases({ repos: entries, base: values.base, previous: {} });
   const { workspace, repos } = createWorkspace({ root: dirname(projectsDir()), slug, repos: entries.map((e) => ({ ...e, base: bases[e.name] })) });
+  linkSkills({ workspace, repos: repos.map((r) => r.name) });
   for (const r of repos) linkHarness({ repo: r.host, worktree: join(workspace, r.name) });
   if (process.env.FACTORY_STATE) {
     mkdirSync(join(process.env.FACTORY_STATE, slug), { recursive: true });

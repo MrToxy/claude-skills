@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { z } from "zod";
 import { spawnSync } from "node:child_process";
 import { runAgent, type Agents } from "./agents.ts";
-import { CHECKS, type Check, type Commands, type RepoCommands } from "./artifacts.ts";
+import { CHECKS, type Check, type Commands, type GatesRun, type RepoCommands } from "./artifacts.ts";
 import { newViolations, violationsText } from "./conventions.ts";
 import { changed, commitAll, discard, heads, isProof, live, tail, type Heads, type Run as RunResult } from "./shell.ts";
 import { line } from "./ledger.ts";
@@ -71,11 +71,14 @@ async function allowRed({ run, repo, check, out }: { run: Run; repo: Repo; check
 // output tail and the repo it is in. Exit code decides. Every repo is checked again after any fix: a change in one
 // can break another. The same check still red: the next attempt continues the last one's session, so it sees what
 // it already tried. A prove test Bash changed (the hook can't see Bash) is put back before each commit.
-export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { run: Run; gates: Commands; agents: Agents; attempts?: number }): Promise<{ green: Check[]; fixes: number; head: Heads }> {
+export async function gatesUntilGreen({ run, gates, agents, attempts = 3 }: { run: Run; gates: Commands; agents: Agents; attempts?: number }): Promise<GatesRun> {
   let last = null as { red: string; sessionId: string | null } | null;
   for (let attempt = 1; ; attempt++) {
     const red = await firstRed({ run, gates });
-    if (!red) return { green: [...new Set(Object.values(gates).flatMap((g) => g.required))], fixes: attempt - 1, head: heads({ run }) };
+    if (!red) {
+      const now = heads({ run });
+      return Object.fromEntries(run.repos.map((r) => [r.name, { green: gates[r.name].required, fixes: attempt - 1, head: now[r.name] }]));
+    }
     if (attempt > attempts) throw new Error(`gate ${red.check} in ${red.repo} still red after ${attempts} fix attempts:\n${tail({ text: red.out, lines: 40 })}`);
     const id = `${red.repo}:${red.check}`;
     const { sessionId } = await runAgent({

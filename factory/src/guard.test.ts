@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -131,5 +131,48 @@ describe("checkWrites", () => {
     const before = snapshot({ cwd: worktree, editsHarness: true });
     writeFileSync(join(harness, "mocks", "pay.ts"), "export const declines = 'sometimes';\n");
     checkWrites({ cwd: worktree, before, label: "local-stack", editsHarness: true });
+  });
+});
+
+// The main checkout (where the untracked review rules live) of the workspace's index-th repo.
+function hostOf({ ws, index }: { ws: string; index: number }): string {
+  return (JSON.parse(readFileSync(join(ws, ".factory", "run.json"), "utf8")) as { repos: { host: string }[] }).repos[index].host;
+}
+
+describe("workspace guard", () => {
+  it("denies the workspace agent writing either repo's review rules and REVIEW.md, allows code in both", async () => {
+    const ws = workspace();
+    for (const name of ["alpha", "beta"]) {
+      assert.match((await denied({ cwd: ws, file: `${name}/.claude/review-rules.yml` })) ?? "", /a person edits it/);
+      assert.match((await denied({ cwd: ws, file: `${name}/REVIEW.md` })) ?? "", /a person edits it/);
+      assert.equal(await denied({ cwd: ws, file: `${name}/src/app.ts` }), null);
+    }
+  });
+
+  it("denies an absolute path through a symlink to a repo's review rules", async () => {
+    const ws = workspace();
+    symlinkSync(join(hostOf({ ws, index: 1 }), ".claude"), join(ws, "link"));
+    assert.match((await denied({ cwd: ws, file: join(ws, "link", "review-rules.yml") })) ?? "", /a person edits it/);
+  });
+
+  it("stops the run when Bash rewrote the other repo's review rules from the workspace", () => {
+    const ws = workspace();
+    const before = snapshot({ cwd: ws });
+    writeFileSync(join(hostOf({ ws, index: 1 }), ".claude", "review-rules.yml"), "- id: x\n");
+    assert.throws(() => checkWrites({ cwd: ws, before, label: "fix" }), /changed the repo's checks.*review-rules\.yml/);
+  });
+
+  it("stops the run when Bash deleted a repo's review rules", () => {
+    const ws = workspace();
+    const before = snapshot({ cwd: ws });
+    rmSync(join(hostOf({ ws, index: 0 }), ".claude", "review-rules.yml"));
+    assert.throws(() => checkWrites({ cwd: ws, before, label: "fix" }), /changed the repo's checks/);
+  });
+
+  it("stops the run when Bash created REVIEW.md in a repo", () => {
+    const ws = workspace();
+    const before = snapshot({ cwd: ws });
+    writeFileSync(join(ws, "beta", "REVIEW.md"), "# mine\n");
+    assert.throws(() => checkWrites({ cwd: ws, before, label: "fix" }), /REVIEW\.md/);
   });
 });

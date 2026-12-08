@@ -71,8 +71,10 @@ export const Implemented = z.object({
 });
 export type Implemented = z.infer<typeof Implemented>;
 
-// gates.<after>[-<round>].json: every required check green, after this many fix agents.
-export const GatesRun = z.object({ green: z.array(z.enum(CHECKS)), fixes: z.number(), head: Heads });
+// gates.<after>[-<round>].json, per repo: every required check green, after this many fix agents (one pool for the
+// run: a fix may have touched any repo), at this commit.
+export const GatesRun = z.record(z.string(), z.object({ green: z.array(z.enum(CHECKS)), fixes: z.number(), head: z.string() }));
+export type GatesRun = z.infer<typeof GatesRun>;
 
 // simplify.json, fix-<round>.json: the commit before and after the agent's change.
 export const Change = z.object({ before: Heads, after: Heads });

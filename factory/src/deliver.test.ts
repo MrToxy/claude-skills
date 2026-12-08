@@ -84,7 +84,8 @@ describe("onBase", () => {
 });
 
 // bisondesk changes its pay SDK, web (a consumer of it) changes too, api changes nothing.
-function workspace(): { run: Run; start: Heads; log: string } {
+// `changed`: the repos the phase commits to; `reverted`: those it commits to and then puts back, so base and HEAD match.
+function workspace({ changed = ["bisondesk", "web"], reverted = [] }: { changed?: string[]; reverted?: string[] } = {}): { run: Run; start: Heads; log: string } {
   const root = mkdtempSync(join(tmpdir(), "factory-prs-"));
   const ws = join(root, "pay");
   const files: Record<string, Record<string, string>> = {
@@ -110,15 +111,20 @@ function workspace(): { run: Run; start: Heads; log: string } {
     git({ cwd: repo, args: ["checkout", "-q", "-b", "factory/pay"] });
     start[name] = git({ cwd: repo, args: ["rev-parse", "HEAD"] });
   }
-  for (const [name, file] of [["bisondesk", "packages/pay-sdk/index.ts"], ["web", "app.ts"]]) {
-    writeFileSync(join(ws, name, file), "changed\n");
+  const edits: Record<string, string> = { bisondesk: "packages/pay-sdk/index.ts", web: "app.ts", api: "server.ts" };
+  for (const name of [...changed, ...reverted]) {
+    writeFileSync(join(ws, name, edits[name]), "changed\n");
     git({ cwd: join(ws, name), args: ["commit", "-q", "-am", "phase"] });
   }
+  for (const name of reverted) git({ cwd: join(ws, name), args: ["revert", "--no-edit", "HEAD"] });
   const r = run({ workspace: ws, names: ["bisondesk", "web", "api"] });
   mkdirSync(r.dir, { recursive: true });
   writeFileSync(join(r.dir, "phase.json"), JSON.stringify({ title: "Pay", goal: "Take payments", acceptance: [], context: "" }));
   const log = join(root, "gh.log");
   process.env.GH_LOG = log;
+  process.env.RUN_DIR = r.dir;
+  delete process.env.FAIL_CREATE;
+  delete process.env.OPEN_PR;
   return { run: r, start, log };
 }
 
@@ -136,8 +142,14 @@ describe("openPrs", () => {
       name: "gh",
       body: `repo=$(basename "$PWD"); echo "$repo $*" >> "$GH_LOG"
 case "$1 $2" in
-  "pr create") echo "https://github.com/o/$repo/pull/1" ;;
-  "pr view") [ "$5" = body ] && echo "visual-pr body for $repo" || exit 1 ;;
+  "pr create")
+    [ "$repo" = "$FAIL_CREATE" ] && exit 1
+    cp "$RUN_DIR/pr.json" "$GH_LOG.$repo.saved" 2>/dev/null
+    echo "https://github.com/o/$repo/pull/1" ;;
+  "pr view")
+    if [ "$5" = body ]; then echo "visual-pr body for $repo"
+    elif [ "$repo" = "$OPEN_PR" ]; then echo "https://github.com/o/$repo/pull/9"
+    else exit 1; fi ;;
   "pr edit") cp "$5" "$GH_LOG.$repo.md" ;;
 esac`,
     });
@@ -152,7 +164,7 @@ esac`,
     demo: { command: "just demo", howToTest: [], starts: true, output: "" } as Demo,
     evidence: { items: [] } as Evidence,
   };
-  const calls = ({ log, verb }: { log: string; verb: string }) => readFileSync(log, "utf8").split("\n").filter((l) => l.includes(` pr ${verb} `));
+  const calls = ({ log, verb }: { log: string; verb: string }) => (existsSync(log) ? readFileSync(log, "utf8") : "").split("\n").filter((l) => l.includes(` pr ${verb} `));
 
   it("opens no PR for a repo with no changes", async () => {
     const { run, start, log } = workspace();
@@ -182,6 +194,76 @@ esac`,
 
     assert.deepEqual(calls({ log, verb: "create" }).map((l) => l.split(" ")[0]), ["web"]);
     assert.deepEqual(prs.map((p) => p.url), ["https://github.com/o/bisondesk/pull/7", "https://github.com/o/web/pull/1"]);
+  });
+
+  it("opens each PR from its repo with that repo's base and branch, and saves one before the next opens", async () => {
+    const { run, start, log } = workspace();
+
+    await openPrs({ run, agents, start, ...shown });
+
+    const creates = calls({ log, verb: "create" });
+    assert.match(creates[0], /^bisondesk pr create --base main --head factory\/pay /);
+    assert.match(creates[1], /^web pr create --base main --head factory\/pay /);
+    assert.deepEqual(JSON.parse(readFileSync(`${log}.web.saved`, "utf8")).prs.map((p: { repo: string }) => p.repo), ["bisondesk"]);
+  });
+
+  it("gives each body its sibling, the merge order with the SDK first, and the heads verified", async () => {
+    const { run, start, log } = workspace();
+    run.repos.reverse();
+
+    await openPrs({ run, agents, start, ...shown });
+
+    const body = readFileSync(`${log}.bisondesk.md`, "utf8");
+    assert.match(body, /1\. bisondesk: https:\/\/github.com\/o\/bisondesk\/pull\/1 \(this PR\)\n2\. web: https:\/\/github.com\/o\/web\/pull\/1/);
+    for (const name of ["bisondesk", "web", "api"])
+      assert.match(body, new RegExp(`- ${name}: \`${git({ cwd: join(run.workspace, name), args: ["rev-parse", "HEAD"] }).slice(0, 12)}\``));
+  });
+
+  it("opens nothing and pushes nothing when no repo changed, or a repo's final diff is empty", async () => {
+    for (const setup of [{ changed: [] }, { changed: [], reverted: ["bisondesk"] }]) {
+      const { run, start, log } = workspace(setup);
+
+      const { prs } = await openPrs({ run, agents, start, ...shown });
+
+      assert.deepEqual(prs, []);
+      assert.deepEqual(calls({ log, verb: "create" }), []);
+      for (const name of ["bisondesk", "web"]) assert.equal(git({ cwd: join(run.workspace, name), args: ["ls-remote", "--heads", "origin", "factory/pay"] }), "");
+    }
+  });
+
+  it("resumes after a create failed: the recorded PR survives and only the missing one opens", async () => {
+    const { run, start, log } = workspace();
+    process.env.FAIL_CREATE = "web";
+    await assert.rejects(() => openPrs({ run, agents, start, ...shown }));
+    assert.deepEqual(JSON.parse(readFileSync(join(run.dir, "pr.json"), "utf8")).prs.map((p: { repo: string }) => p.repo), ["bisondesk"]);
+    assert.ok(!existsSync(join(run.dir, "pr-final")), "a partial pr.json is not a finished stage");
+    delete process.env.FAIL_CREATE;
+    const before = calls({ log, verb: "create" }).length;
+
+    const { prs } = await openPrs({ run, agents, start, ...shown });
+
+    assert.deepEqual(calls({ log, verb: "create" }).slice(before).map((l) => l.split(" ")[0]), ["web"]);
+    assert.deepEqual(prs.map((p) => p.repo), ["bisondesk", "web"]);
+  });
+
+  it("recovers a PR GitHub created before its URL was saved, without creating another", async () => {
+    const { run, start, log } = workspace();
+    process.env.OPEN_PR = "web";
+
+    const { prs } = await openPrs({ run, agents, start, ...shown });
+
+    assert.deepEqual(calls({ log, verb: "create" }).map((l) => l.split(" ")[0]), ["bisondesk"]);
+    assert.equal(prs.find((p) => p.repo === "web")?.url, "https://github.com/o/web/pull/9");
+    assert.equal(JSON.parse(readFileSync(join(run.dir, "pr.json"), "utf8")).prs.length, 2);
+  });
+
+  it("creates nothing when every PR is already recorded", async () => {
+    const { run, start, log } = workspace();
+    writeFileSync(join(run.dir, "pr.json"), JSON.stringify({ prs: ["bisondesk", "web"].map((repo) => ({ repo, url: `https://github.com/o/${repo}/pull/5` })) }));
+
+    await openPrs({ run, agents, start, ...shown });
+
+    assert.deepEqual(calls({ log, verb: "create" }), []);
   });
 
   it("opens the SDK consumer's PR as a draft with the re-pin line", async () => {

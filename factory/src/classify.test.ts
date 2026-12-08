@@ -50,3 +50,23 @@ describe("inRepo", () => {
     assert.equal(inRepo({ rule: "dependencies", file: "b/package.json", lines: [1, 2], by: "x" }), true);
   });
 });
+
+describe("workspaceRules across repos", () => {
+  it("keeps two repos' same-id, same-path rules apart and applies each !glob only in its repo", () => {
+    const rules = workspaceRules({
+      rules: {
+        a: [{ id: "auth", why: "a", globs: ["src/auth/**", "!**/*.test.*"] }],
+        b: [{ id: "auth", why: "b", globs: ["src/auth/**"] }],
+      },
+    });
+
+    assert.deepEqual(rules.map((r) => r.id), ["a:auth", "b:auth"]);
+    assert.equal(covers({ globs: rules[0].globs, file: "a/src/auth/x.test.ts" }), false);
+    assert.equal(covers({ globs: rules[1].globs, file: "b/src/auth/x.test.ts" }), true);
+    assert.equal(covers({ globs: rules[1].globs, file: "a/src/auth/x.ts" }), false);
+  });
+
+  it("returns no rules for no repos", () => {
+    assert.deepEqual(workspaceRules({ rules: {} }), []);
+  });
+});

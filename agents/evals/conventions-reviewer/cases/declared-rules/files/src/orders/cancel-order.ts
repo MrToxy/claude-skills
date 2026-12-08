@@ -4,13 +4,13 @@ import type { Order } from './types.js';
 
 export const CANCELLABLE_STATUSES = ['open'] as const;
 
-/** Cancelling twice is a no-op. */
 export const cancelOrder = (tenantId: string, orderId: string, reason?: string): Order => {
   const order = getOrderOrFail(tenantId, orderId);
+  // Cancelling twice is a no-op.
   if (order.status === 'cancelled') {
     return order;
   }
-  if (reason == null) {
+  if (reason === undefined) {
     throw new Error('A cancellation needs a reason');
   }
   const cancelled: Order = { ...order, status: 'cancelled' };

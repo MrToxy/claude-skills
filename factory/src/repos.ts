@@ -32,7 +32,8 @@ export function catalog({ dir = projectsDir() }: { dir?: string } = {}): Entry[]
       problems.push(`${path} is not a git repo`);
       continue;
     }
-    const url = sh({ cmd: "git remote get-url origin", cwd: host }).out.trim();
+    const got = sh({ cmd: "git remote get-url origin", cwd: host });
+    const url = got.code === 0 ? got.out.trim() : "";
     const origin = githubSlug(url);
     if (!origin) {
       problems.push(`${path} has no GitHub origin (${url || "no origin"})`);
@@ -164,6 +165,24 @@ export function createWorkspace({ root, slug, repos }: { root: string; slug: str
     git({ args: ["worktree", "add", "-q", "-b", branch, join(workspace, r.name), r.base], cwd: r.host });
   }
   return { workspace, repos: repos.map((r) => ({ ...r, branch })) };
+}
+
+// Claude finds skills under its cwd's .claude/skills, and the shared stages run in the workspace: link each repo's
+// skills there. Two repos with a skill of the same name stop the run.
+export function linkSkills({ workspace, repos }: { workspace: string; repos: string[] }): void {
+  const target = join(workspace, ".claude", "skills");
+  const owner = new Map<string, string>();
+  for (const name of repos) {
+    const dir = join(workspace, name, ".claude", "skills");
+    if (!existsSync(dir)) continue;
+    for (const skill of readdirSync(dir)) {
+      const first = owner.get(skill);
+      if (first) throw new Error(`Skill ${skill} is in both ${first} and ${name}. Rename one, or leave one of the repos out of the run.`);
+      owner.set(skill, name);
+      mkdirSync(target, { recursive: true });
+      symlinkSync(join(dir, skill), join(target, skill));
+    }
+  }
 }
 
 // `just project add <url|path>`: clone a GitHub URL into the projects folder, or link a checkout that exists.
