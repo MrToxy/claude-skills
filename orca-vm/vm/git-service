@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset $(git rev-parse --local-env-vars)
+service=$1 slug=${2#/}
+slug=$(tr '[:upper:]' '[:lower:]' <<<"${slug%/}")
+slug=${slug%.git}
+mirror=/host-git/$slug.git
+[[ "$slug" =~ ^[a-z0-9._-]+/[a-z0-9._-]+$ && -d "$mirror" ]] || { echo "orca-vm: $slug is not a repo of this VM: add it on the Mac, in ~/.config/orca-vm/config.json" >&2; exit 1; }
+case $service in
+  git-upload-pack)
+    node /host/bin/client.mjs fetch "$slug" >&2
+    exec git-upload-pack "$mirror"
+    ;;
+  git-receive-pack)
+    out=$HOME/.orca-vm/push/$slug.git
+    if [[ ! -d "$out" ]]; then
+      git init -q --bare "$out"
+      echo "$mirror/objects" >"$out/objects/info/alternates"
+      git --git-dir "$out" config orca-vm.repo "$slug"
+      ln -s /host/bin/pre-receive "$out/hooks/pre-receive"
+    fi
+    exec git-receive-pack "$out"
+    ;;
+esac
+exit 1

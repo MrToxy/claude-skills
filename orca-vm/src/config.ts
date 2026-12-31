@@ -1,0 +1,63 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type Aws = { profile: string; region: string; downloads: string[] };
+export type Config = {
+  cpus: number;
+  memory: string;
+  disk: string;
+  dockerDisk: string;
+  carry: string[];
+  protectedBranches: string[];
+  repos: Record<string, { with?: string[]; account?: string }>;
+  aws?: Aws;
+};
+export type Repo = { slug: string; path: string; account: string };
+export type Vm = { name: string; orcaPort: number; brokerPort: number; token: string; repos: Repo[] };
+export type Owned = Record<string, Record<string, string>>;
+
+export const HOME = homedir();
+export const STATE = process.env.ORCA_VM_HOME ?? join(HOME, ".orca-vm");
+export const CONFIG_FILE = process.env.ORCA_VM_CONFIG ?? join(HOME, ".config/orca-vm/config.json");
+
+const DEFAULTS: Config = {
+  cpus: 6,
+  memory: "10G",
+  disk: "60G",
+  dockerDisk: "40G",
+  carry: [".implement", ".conventions"],
+  protectedBranches: ["main", "master", "develop"],
+  repos: {},
+};
+
+export const readConfig = (): Config => ({ ...DEFAULTS, ...(existsSync(CONFIG_FILE) ? readJson<Partial<Config>>(CONFIG_FILE) : {}) });
+
+export const vmDir = (name: string) => {
+  if (!/^[A-Za-z0-9][\w-]{0,100}$/.test(name)) throw new Error(`bad VM name: ${name}`);
+  return join(STATE, "vms", name);
+};
+export const mirrorDir = (slug: string) => join(STATE, "git", `${slug}.git`);
+
+export const readVm = (name: string) => readJson<Vm>(join(vmDir(name), "vm.json"));
+export const writeVm = (vm: Vm) => writeJson({ file: join(vmDir(vm.name), "vm.json"), value: vm });
+
+export const readOwned = (name: string): Owned => {
+  const file = join(vmDir(name), "owned.json");
+  return existsSync(file) ? readJson<Owned>(file) : {};
+};
+
+export const setOwned = ({ name, repo, branch, sha }: { name: string; repo: string; branch: string; sha: string | null }) => {
+  const owned = readOwned(name);
+  const branches = { ...owned[repo] };
+  if (sha == null) delete branches[branch];
+  else branches[branch] = sha;
+  writeJson({ file: join(vmDir(name), "owned.json"), value: { ...owned, [repo]: branches } });
+};
+
+export const readJson = <T>(file: string): T => JSON.parse(readFileSync(file, "utf8")) as T;
+
+export const writeJson = ({ file, value }: { file: string; value: unknown }) => {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+};

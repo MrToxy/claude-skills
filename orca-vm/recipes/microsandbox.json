@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "microsandbox",
+  "name": "microsandbox VM",
+  "description": "A disposable VM on this Mac, with your repos, rules and skills at the same paths and no real token inside.",
+  "create": "\"$HOME/.local/bin/orca-vm\" create",
+  "suspend": "\"$HOME/.local/bin/orca-vm\" suspend",
+  "resume": "\"$HOME/.local/bin/orca-vm\" resume",
+  "destroy": "\"$HOME/.local/bin/orca-vm\" destroy"
+}

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+url=${2:-$1}
+case $url in
+  https://github.com/* | https://*@github.com/*) ;;
+  *) exec "$(git --exec-path)/git-remote-https.real" "$@" ;;
+esac
+while IFS= read -r line; do
+  case $line in
+    capabilities) printf 'connect\n\n' ;;
+    "connect "*) echo; exec /host/bin/git-service "${line#connect }" "${url#*github.com/}" ;;
+    *) exit 0 ;;
+  esac
+done

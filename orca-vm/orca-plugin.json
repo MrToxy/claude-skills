@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 2,
+  "id": "orca-vm",
+  "name": "microsandbox workspaces",
+  "version": "0.1.0",
+  "execution": "declarative",
+  "description": "Runs each workspace in its own microsandbox VM. No real token enters it; git, gh and aws go through a broker on the Mac.",
+  "engines": { "orca": ">=1.4.246" },
+  "contributes": { "vmRecipes": [{ "path": "recipes/microsandbox.json" }] },
+  "capabilities": []
+}

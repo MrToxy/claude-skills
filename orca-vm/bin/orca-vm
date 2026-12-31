@@ -1,0 +1,4 @@
+#!/bin/sh
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+self=$(readlink "$0" || echo "$0")
+exec node --no-warnings "$(dirname "$self")/../src/cli.ts" "$@"

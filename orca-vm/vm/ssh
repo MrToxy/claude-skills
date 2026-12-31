@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+args=("$@")
+while (($#)); do
+  case $1 in
+    git@github.com | github.com)
+      read -r service path <<<"${*:2}"
+      exec /host/bin/git-service "$service" "$(tr -d "'" <<<"$path")"
+      ;;
+  esac
+  shift
+done
+exec /usr/bin/ssh "${args[@]}"

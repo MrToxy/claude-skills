@@ -1,0 +1,77 @@
+# orca-vm
+
+Every Orca workspace in its own microsandbox VM on this Mac. The agent in it runs without prompts; what it can reach is limited by the VM and by a broker on the Mac.
+
+An Orca plugin adds a **microsandbox VM** choice under "Run on", for every repo. Nothing is added to the repos. Whatever runs in the workspace, `/implement` and its workers included, runs in that one VM and needs no change.
+
+## Once
+
+Needs Node 24+, `gh` signed in, and microsandbox (`brew install superradcompany/tap/microsandbox`).
+
+```sh
+ln -s "$PWD/bin/orca-vm" ~/.local/bin/orca-vm       # from this folder
+claude setup-token                                  # then store what it prints; skip if Factory already did
+security add-generic-password -U -s factory-claude -a factory -w
+orca plugin install "$PWD"                          # shows a fingerprint; run it again with --approve <fingerprint>
+```
+
+In Orca: Settings → Experimental → Cloud VM. The first workspace builds the VM image inside a microsandbox VM, about 5 minutes, and so does the first one after each Orca update. Old images: `msb image ls`, `msb image rm`.
+
+## What is in the VM
+
+| | |
+| --- | --- |
+| Repos | Cloned from GitHub at the same path as on the Mac. Commits that exist only on the Mac are not there: push them first. |
+| `.implement/`, `.conventions/` | Copied from each checkout (`carry` in the config). |
+| `~/.claude` rules, agents and skills, `~/.conventions` | Copied. Of `settings.json` only the model, style, `deny` rules and `CLAUDE_CODE_*` settings; no hooks or plugins. |
+| Never copied | `.env*`, `secrets`, `credentials*`, links inside carried folders, `~/brain`, any login. |
+| Tools | Claude Code, Codex, Orca, Docker, Chromium, `agent-browser`, pnpm through Corepack, just, ripgrep. Not `consult-llm`. |
+
+## What it can reach
+
+- **Claude, ChatGPT, npm:** the VM holds placeholders. microsandbox puts the real token in on requests to that token's own host.
+- **Network:** the public internet, and one port on the Mac, the broker's. No other port on the Mac, no LAN.
+- **git:** `origin` stays `https://github.com/…`. Fetches and pushes go through the broker, for the VM's repos only.
+- **Pushes:** a VM may push, rewrite and delete branches it created itself. Any other branch, a protected or default branch, and tags are refused. To hand one over: `orca-vm allow <vm> <branch>`.
+- **gh:** reads in the VM's repos; create, edit, comment on, stack and attach to pull requests of its own branches; reply to review comments; rerun its own checks. GraphQL only to read one pull request or issue of those repos, which Orca's own panel needs. Never merge, close, approve or another repo.
+- **aws:** the account id and the downloads the config lists.
+
+HTTPS from inside a Docker container in the VM fails until the container trusts `/.msb/tls/ca.pem`: microsandbox reads HTTPS to put the tokens in.
+
+Do not put secrets in Orca's Project Settings → Secrets & environment for these workspaces: Orca hands them to the agent as plain variables.
+
+What this does not stop: the agent can send code it can read to the internet, and a pushed branch runs the repo's CI with the repo's secrets.
+
+## Config
+
+`~/.config/orca-vm/config.json`, all optional:
+
+```json
+{
+  "cpus": 6, "memory": "10G", "disk": "60G", "dockerDisk": "40G",
+  "carry": [".implement", ".conventions"],
+  "protectedBranches": ["main", "master", "develop"],
+  "repos": { "acme/server": { "with": ["/Users/me/code/web"], "account": "me" } },
+  "aws": { "profile": "dev", "region": "eu-west-1", "downloads": ["s3://packages-*/sdks/*/*.tgz"] }
+}
+```
+
+`with` names checkouts that come along when a workspace of that repo opens. Without `account`, the first `gh` login that can push is used.
+
+## Day to day
+
+```sh
+orca-vm ls              # VMs, their repos, the branches each may push
+orca-vm log <vm>        # every git, gh and aws call, with what was refused and why
+orca-vm broker <vm>     # start the broker again if the VM says it does not answer
+```
+
+Suspend stops the VM and keeps its disk. Destroy first saves what is not on GitHub to `~/.orca-vm/kept/<date>-<vm>.tar`: per repo a git bundle of unpushed commits, with uncommitted work under `uncommitted/<worktree>`, and the files changed in the carried folders. If that fails, nothing is destroyed. To take work back:
+
+```sh
+tar -xf <file>.tar && git fetch ./<repo>.bundle '+refs/heads/*:refs/heads/from-vm/*'
+```
+
+## Tests
+
+`npm test`: the gh and aws rules, and pushes against a local stand-in for GitHub.

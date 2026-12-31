@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node /host/bin/client.mjs gh "$@"
