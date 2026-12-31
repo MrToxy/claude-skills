@@ -25,7 +25,7 @@ In Orca: Settings → Experimental → Cloud VM. The first workspace builds the 
 | `.implement/`, `.conventions/` | Copied from each checkout (`carry` in the config). If the folder is its own git repo, what it ignores stays behind. |
 | `~/.claude` rules, agents and skills, `~/.conventions` | Copied. Of `settings.json` only the model, style, `deny` rules and `CLAUDE_CODE_*` settings; no hooks or plugins. |
 | Never copied | `.env*`, `secrets`, `credentials*`, links inside carried folders, `~/brain`, any login. |
-| Tools | Claude Code, Codex, Orca, Docker, Chromium, `agent-browser`, pnpm through Corepack, just, ripgrep. Not `consult-llm`. |
+| Tools | Claude Code, Codex, Orca, Docker, Chromium, `agent-browser`, pnpm through Corepack, just, ripgrep, `consult-llm` with your config minus any keys: its `codex-cli` and `claude-cli` backends work, API-key ones do not. |
 
 ## What it can reach
 

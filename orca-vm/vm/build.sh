@@ -20,6 +20,12 @@ export DEBIAN_FRONTEND=noninteractive
   ln -s /opt/orca/bin/orca-ide /usr/local/bin/orca-ide
   ln -s /opt/orca/bin/orca-ide /usr/local/bin/orca
 
+  consult="consult-llm-linux-$arch"
+  base="https://github.com/raine/consult-llm/releases/download/v3.0.44"
+  curl -fsSLO "$base/$consult.tar.gz" -O "$base/$consult.sha256"
+  sha256sum --check --strict "$consult.sha256"
+  tar -xzf "$consult.tar.gz" -C /usr/local/bin --no-same-owner consult-llm
+
   usermod -aG docker node
   mv /usr/lib/git-core/git-remote-https /usr/lib/git-core/git-remote-https.real
   ln -s /host/bin/git-remote-https /usr/lib/git-core/git-remote-https

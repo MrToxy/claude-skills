@@ -18,6 +18,7 @@ export const stage = async ({ vm, carry, codexAccount }: { vm: Vm; carry: string
   cpSync(join(import.meta.dirname, "../vm"), join(mount, "bin"), { recursive: true });
   for (const part of HOME_PARTS) copyFollowingLinks({ from: join(HOME, part), to: join(mount, "home", part) });
   stageAgentConfig({ home: join(mount, "home"), codexAccount });
+  stageConsultConfig(join(mount, "home"));
   for (const { slug, path } of vm.repos) for (const name of carry) await copyCarried({ from: join(path, name), to: join(mount, "carry", slug, name) });
   const repos = await Promise.all(vm.repos.map(async (repo) => ({ ...repo, ...(await readIdentity(repo)) })));
   const { name, orcaPort, brokerPort, token } = vm;
@@ -65,6 +66,14 @@ const buildCodexConfig = (account: string) => {
     `http_headers = { "ChatGPT-Account-Id" = "${account}" }`,
     "",
   ].join("\n");
+};
+
+const stageConsultConfig = (home: string) => {
+  const part = ".config/consult-llm";
+  const file = join(HOME, part, "config.yaml");
+  if (!existsSync(file)) return;
+  mkdirSync(join(home, part), { recursive: true });
+  writeFileSync(join(home, part, "config.yaml"), readFileSync(file, "utf8").replace(/^.*(api_?key|token\b|secret).*\n?/gim, ""));
 };
 
 const readIdentity = async ({ path }: Repo) => {
