@@ -57,7 +57,9 @@ const readFiles = (args) => {
 };
 
 const aws = async () => {
-  const answer = await call({ route: "/aws", headers: nameCall(argv.join(" ")), body: JSON.stringify({ argv }) });
+  const path = argv[argv.indexOf("--body") + 1];
+  const body = argv.includes("--body") && existsSync(path) ? readFileSync(path).toString("base64") : undefined;
+  const answer = await call({ route: "/aws", headers: nameCall(argv.join(" ")), body: JSON.stringify({ argv, body }) });
   if (answer.file != null) {
     const words = argv.filter((arg, i) => !arg.startsWith("--") && !["--region", "--profile", "--query", "--output"].includes(argv[i - 1]));
     const [, , source, destination] = words;

@@ -35,6 +35,7 @@ In Orca: Settings → Experimental → Cloud VM. The first workspace builds the 
 - **Pushes:** a VM may push, rewrite and delete branches it created itself. Any other branch, a protected or default branch, and tags are refused. To hand one over: `orca-vm allow <vm> <branch>`.
 - **gh:** reads in the VM's repos; create, edit, comment on, stack and attach to pull requests of its own branches; reply to review comments; rerun its own checks. GraphQL only to read one pull request or issue of those repos, which Orca's own panel needs. Never merge, close, approve or another repo.
 - **aws:** the account id and the downloads the config lists.
+- **Publishing:** refused until you run `orca-vm allow-publish <vm>` on the Mac. That covers one version of the packages under `aws.publish.uploads`, for 30 minutes, with every login in `aws.publish.profiles`. A version that exists is never replaced. The log keeps each package's checksum. The VM builds the package, so review the code first.
 
 **Docker** runs inside the VM, with Compose and BuildKit. microsandbox re-signs HTTPS to put the tokens in, so `vm/runc` gives every container and build step its certificate, through a mount under `/dev` and variables for OpenSSL, curl, Python, Node, git, apt and Java. Images are not changed. A program in a container that reads none of those still fails on HTTPS.
 
@@ -52,7 +53,8 @@ What this does not stop: the agent can send code it can read to the internet, an
   "carry": [".implement", ".conventions"],
   "protectedBranches": ["main", "master", "develop"],
   "repos": { "acme/server": { "with": ["/Users/me/code/web"], "account": "me" } },
-  "aws": { "profile": "dev", "region": "eu-west-1", "downloads": ["s3://packages-*/sdks/*/*.tgz"] }
+  "aws": { "profile": "dev", "region": "eu-west-1", "downloads": ["s3://packages-*/sdks/*/*.tgz"],
+           "publish": { "profiles": ["dev", "prod"], "uploads": ["s3://packages-*/sdks/*/*.tgz"] } }
 }
 ```
 
@@ -63,6 +65,7 @@ What this does not stop: the agent can send code it can read to the internet, an
 ```sh
 orca-vm ls              # VMs, their repos, the branches each may push
 orca-vm log <vm>        # every git, gh and aws call, with what was refused and why
+orca-vm allow-publish <vm>  # one publish, see above
 orca-vm broker <vm>     # start the broker again if the VM says it does not answer
 ```
 

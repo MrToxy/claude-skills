@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -7,10 +7,12 @@ import { planAws } from "./aws.ts";
 import { mirrorDir, readConfig, readOwned, readVm } from "./config.ts";
 import { planGh, type Need } from "./gh.ts";
 import { pushUpdates, refreshMirror, type Update } from "./github.ts";
+import { claimVersion, settleUpload } from "./publish.ts";
 import { run } from "./run.ts";
 
 export type Answer = { code: number; stdout: string; stderr: string; file?: string };
 type GhCall = { argv: string[]; repo: string | null; branch: string | null; cwd: string; files: Record<string, string> };
+type AwsCall = { argv: string[]; body?: string };
 type Tokens = Record<string, string>;
 
 const FRESH_MS = 3000;
@@ -33,7 +35,7 @@ export const startBroker = ({ name, tokens }: { name: string; tokens: Tokens }) 
   const answer = async (request: IncomingMessage): Promise<Answer> => {
     const route = request.url ?? "";
     if (route === "/gh") return answerGh({ name, call: await readBody<GhCall>(request), allowed, tokens });
-    if (route === "/aws") return answerAws((await readBody<{ argv: string[] }>(request)).argv);
+    if (route === "/aws") return answerAws({ name, call: await readBody<AwsCall>(request) });
     const repo = String(request.headers["x-repo"] ?? "").toLowerCase();
     if (!allowed.includes(repo)) return say(`${repo} is not a repo of this VM`);
     if (route === "/fetch") {
@@ -124,18 +126,31 @@ const checkOwn = async ({ name, repo, need, env }: { name: string; repo: string;
   return found.isCrossRepository === false && own.includes(String(found.headRefName)) ? { number: String(found.number) } : { why: `#${found.number} is not a pull request of this VM` };
 };
 
-const answerAws = async (argv: string[]): Promise<Answer> => {
-  const plan = planAws({ argv, aws: readConfig().aws });
+const answerAws = async ({ name, call }: { name: string; call: AwsCall }): Promise<Answer> => {
+  const plan = planAws({ argv: call.argv, aws: readConfig().aws });
   if (!plan.ok) return say(plan.why);
-  if (plan.download == null) return run({ file: "aws", args: plan.args });
+  if (plan.download == null && plan.upload == null) return run({ file: "aws", args: plan.args });
   const folder = mkdtempSync(join(tmpdir(), "orca-vm-aws-"));
   try {
-    const file = join(folder, "download");
+    const file = join(folder, "package");
+    if (plan.upload != null) return await upload({ name, file, args: plan.args, body: call.body, ...plan.upload });
     const result = await run({ file: "aws", args: plan.args.toSpliced(4, 0, file) });
     return result.code === 0 ? { ...result, file: readFileSync(file).toString("base64") } : result;
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+};
+
+const upload = async ({ name, file, args, body, target, version }: { name: string; file: string; args: string[]; body?: string; target: string; version: string }) => {
+  if (body == null) return say("the package was not sent");
+  const why = claimVersion({ name, version });
+  if (why != null) return say(why);
+  const content = Buffer.from(body, "base64");
+  writeFileSync(file, content);
+  const result = await run({ file: "aws", args: [...args, "--body", file] });
+  settleUpload({ name, isUploaded: result.code === 0 });
+  if (result.code === 0) console.log(`${new Date().toISOString()} published ${target} sha256:${createHash("sha256").update(content).digest("hex")}`);
+  return result;
 };
 
 const buildGhEnv = (token: string): NodeJS.ProcessEnv => ({

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type Aws = { profile: string; region: string; downloads: string[] };
+export type Aws = { profile: string; region: string; downloads: string[]; publish?: { profiles: string[]; uploads: string[] } };
+export type Grant = { expiresAt: number; version?: string; uploaded: number };
 export type Config = {
   cpus: number;
   memory: string;
@@ -54,6 +55,10 @@ export const setOwned = ({ name, repo, branch, sha }: { name: string; repo: stri
   else branches[branch] = sha;
   writeJson({ file: join(vmDir(name), "owned.json"), value: { ...owned, [repo]: branches } });
 };
+
+const grantFile = (name: string) => join(vmDir(name), "publish.json");
+export const readGrant = (name: string) => (existsSync(grantFile(name)) ? readJson<Grant>(grantFile(name)) : undefined);
+export const setGrant = ({ name, grant }: { name: string; grant: Grant }) => writeJson({ file: grantFile(name), value: grant });
 
 export const readJson = <T>(file: string): T => JSON.parse(readFileSync(file, "utf8")) as T;
 
