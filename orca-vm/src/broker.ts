@@ -1,12 +1,14 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream";
+import { createGunzip } from "node:zlib";
 import { planAws } from "./aws.ts";
 import { mirrorDir, readConfig, readOwned, readVm } from "./config.ts";
 import { planGh, type Need } from "./gh.ts";
-import { pushUpdates, refreshMirror, type Update } from "./github.ts";
+import { pushUpdates, refreshMirror, sendPack, type Update } from "./github.ts";
 import { claimVersion, settleUpload } from "./publish.ts";
 import { run } from "./run.ts";
 
@@ -16,6 +18,7 @@ type AwsCall = { argv: string[]; body?: string };
 type Tokens = Record<string, string>;
 
 const FRESH_MS = 3000;
+const GIT_FETCH = /^\/git\/([a-z0-9._-]+\/[a-z0-9._-]+)\.git\/(info\/refs\?service=git-upload-pack|git-upload-pack)$/;
 const JSON_LIMIT = 200 * 1024 * 1024;
 const say = (stderr: string): Answer => ({ code: 1, stdout: "", stderr: `orca-vm: ${stderr}\n` });
 
@@ -38,10 +41,6 @@ export const startBroker = ({ name, tokens }: { name: string; tokens: Tokens }) 
     if (route === "/aws") return answerAws({ name, call: await readBody<AwsCall>(request) });
     const repo = String(request.headers["x-repo"] ?? "").toLowerCase();
     if (!allowed.includes(repo)) return say(`${repo} is not a repo of this VM`);
-    if (route === "/fetch") {
-      await inOrder({ repo, work: async () => Date.now() - (fetchedAt[repo] ?? 0) < FRESH_MS || (await refreshMirror({ slug: repo, token: tokens[repo] }), (fetchedAt[repo] = Date.now())) });
-      return { code: 0, stdout: "", stderr: "" };
-    }
     if (route === "/push") {
       const updates = JSON.parse(Buffer.from(String(request.headers["x-updates"]), "base64").toString()) as Update[];
       const { protectedBranches } = readConfig();
@@ -51,10 +50,30 @@ export const startBroker = ({ name, tokens }: { name: string; tokens: Tokens }) 
     return say(`no such call: ${route}`);
   };
 
+  const answerFetch = async ({ request, response, repo, service }: { request: IncomingMessage; response: ServerResponse; repo: string; service: string }) => {
+    if (!allowed.includes(repo)) throw new Error(`${repo} is not a repo of this VM`);
+    const isListing = service.startsWith("info/refs");
+    if (isListing) {
+      await inOrder({ repo, work: async () => Date.now() - (fetchedAt[repo] ?? 0) < FRESH_MS || (await refreshMirror({ slug: repo, token: tokens[repo] }), (fetchedAt[repo] = Date.now())) });
+    }
+    response.writeHead(200, { "content-type": `application/x-git-upload-pack-${isListing ? "advertisement" : "result"}`, "cache-control": "no-cache" });
+    const input = isListing ? undefined : request.headers["content-encoding"] === "gzip" ? pipeline(request, createGunzip(), () => {}) : request;
+    await sendPack({ slug: repo, isListing, protocol: String(request.headers["git-protocol"] ?? ""), input, output: response });
+  };
+
   const server = createServer(async (request, response) => {
     const given = Buffer.from(request.headers.authorization ?? "");
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
       response.writeHead(401).end();
+      return;
+    }
+    const [, repo, service] = GIT_FETCH.exec(request.url ?? "") ?? [];
+    if (repo != null) {
+      const error = await answerFetch({ request, response, repo, service }).catch((reason: Error) => reason);
+      if (error != null || service.startsWith("info/refs")) console.log(`${new Date().toISOString()} ${error == null ? "ok     " : "refused"} fetch ${repo}${error == null ? "" : ` | ${error.message.slice(0, 300)}`}`);
+      if (error == null) return;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(403, { "content-type": "text/plain" }).end(`orca-vm: ${error.message}\n`);
       return;
     }
     const result = await answer(request).catch((error: Error) => say(error.message));

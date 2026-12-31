@@ -85,6 +85,14 @@ export const refreshMirror = async ({ slug, token, triesLeft = 3 }: Access & { t
   return refreshMirror({ slug, token, triesLeft: triesLeft - 1 });
 };
 
+/** Answers a git client's fetch over HTTP from the mirror. */
+export const sendPack = async ({ slug, isListing, protocol, input, output }: { slug: string; isListing: boolean; protocol: string; input?: Readable; output: NodeJS.WritableStream }) => {
+  if (isListing) output.write("001e# service=git-upload-pack\n0000");
+  const args = ["upload-pack", "--stateless-rpc", ...(isListing ? ["--advertise-refs"] : []), mirrorDir(slug)];
+  const { code, stderr } = await run({ file: "git", args, env: { ...gitEnv(), GIT_PROTOCOL: protocol }, input, stdoutTo: output });
+  if (code !== 0) throw new Error(`sending ${slug} failed: ${stderr.trim()}`);
+};
+
 const remoteOf = (slug: string) => `${GITHUB}/${slug}.git`;
 
 const gitEnv = (token?: string): NodeJS.ProcessEnv => ({

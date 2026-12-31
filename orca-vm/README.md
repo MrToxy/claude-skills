@@ -31,7 +31,7 @@ In Orca: Settings → Experimental → Cloud VM. The first workspace builds the 
 
 - **Claude, ChatGPT, npm:** the VM holds placeholders. microsandbox puts the real token in on requests to that token's own host.
 - **Network:** the public internet, and one port on the Mac, the broker's. No other port on the Mac, no LAN.
-- **git:** `origin` stays `https://github.com/…`. Fetches and pushes go through the broker, for the VM's repos only.
+- **git:** `origin` stays `https://github.com/…`. Fetches and pushes go through the broker, over HTTP, for the VM's repos only.
 - **Pushes:** a VM may push, rewrite and delete branches it created itself. Any other branch, a protected or default branch, and tags are refused. To hand one over: `orca-vm allow <vm> <branch>`.
 - **gh:** reads in the VM's repos; create, edit, comment on, stack and attach to pull requests of its own branches; reply to review comments; rerun its own checks. GraphQL only to read one pull request or issue of those repos, which Orca's own panel needs. Never merge, close, approve or another repo.
 - **aws:** the account id and the downloads the config lists.
@@ -77,4 +77,10 @@ tar -xf <file>.tar && git fetch ./<repo>.bundle '+refs/heads/*:refs/heads/from-v
 
 ## Tests
 
-`npm test`: the gh and aws rules, and pushes against a local stand-in for GitHub.
+`npm test`: the gh and aws rules, and fetches and pushes against a local stand-in for GitHub.
+
+`npm run test:provider`: starts a real VM and checks what `src/provider.ts` asks of every provider: commands, hidden secrets, Docker, reachability, sleep, removal.
+
+## Another provider
+
+Where the VM runs is behind `Provider` in `src/provider.ts`. The only one so far is `src/providers/microsandbox-local.ts`. To add one, implement the type, list it in `PROVIDERS`, and run `PROVIDER=<name> npm run test:provider`.

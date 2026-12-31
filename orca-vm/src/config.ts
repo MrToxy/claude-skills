@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { ProviderName } from "./provider.ts";
 
 export type Aws = { profile: string; region: string; downloads: string[]; publish?: { profiles: string[]; uploads: string[] } };
 export type Grant = { expiresAt: number; version?: string; uploaded: number };
@@ -15,9 +17,10 @@ export type Config = {
   aws?: Aws;
 };
 export type Repo = { slug: string; path: string; account: string };
-export type Vm = { name: string; orcaPort: number; brokerPort: number; token: string; repos: Repo[] };
+export type Vm = { name: string; provider: ProviderName; brokerPort: number; token: string; repos: Repo[] };
 export type Owned = Record<string, Record<string, string>>;
 
+export const ORCA_PORT = 6768;
 export const HOME = homedir();
 export const STATE = process.env.ORCA_VM_HOME ?? join(HOME, ".orca-vm");
 export const CONFIG_FILE = process.env.ORCA_VM_CONFIG ?? join(HOME, ".config/orca-vm/config.json");
@@ -66,3 +69,12 @@ export const writeJson = ({ file, value }: { file: string; value: unknown }) => 
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 };
+
+export const findFreePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const server = createServer().once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });

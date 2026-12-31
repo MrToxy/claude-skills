@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { HOME, readJson, vmDir, writeJson, type Repo, type Vm } from "./config.ts";
 import { must, run } from "./run.ts";
@@ -10,21 +10,19 @@ const HOME_PARTS = [".claude/CLAUDE.md", ".claude/DESIGN.md", ".claude/agents", 
 const KEPT_SETTINGS = ["model", "outputStyle", "attribution", "effortLevel"];
 const LEFT_OUT = /^(\.env.*|node_modules|\.git|\.DS_Store|credentials.*|secrets)$/;
 
-export const mountDir = (name: string) => join(vmDir(name), "mount");
+export const stageDir = (name: string) => join(vmDir(name), "staged");
 
-export const stage = async ({ vm, carry, codexAccount }: { vm: Vm; carry: string[]; codexAccount?: string }) => {
-  const mount = mountDir(vm.name);
-  rmSync(mount, { recursive: true, force: true });
-  cpSync(join(import.meta.dirname, "../vm"), join(mount, "bin"), { recursive: true });
-  for (const part of HOME_PARTS) copyFollowingLinks({ from: join(HOME, part), to: join(mount, "home", part) });
-  stageAgentConfig({ home: join(mount, "home"), codexAccount });
-  stageConsultConfig(join(mount, "home"));
-  for (const { slug, path } of vm.repos) for (const name of carry) await copyCarried({ from: join(path, name), to: join(mount, "carry", slug, name) });
+type Staged = { vm: Vm; carry: string[]; codexAccount?: string; orcaUrl: string; brokerUrl: string };
+
+export const stage = async ({ vm, carry, codexAccount, orcaUrl, brokerUrl }: Staged) => {
+  const folder = stageDir(vm.name);
+  cpSync(join(import.meta.dirname, "../vm"), join(folder, "bin"), { recursive: true });
+  for (const part of HOME_PARTS) copyFollowingLinks({ from: join(HOME, part), to: join(folder, "home", part) });
+  stageAgentConfig({ home: join(folder, "home"), codexAccount });
+  stageConsultConfig(join(folder, "home"));
+  for (const { slug, path } of vm.repos) for (const name of carry) await copyCarried({ from: join(path, name), to: join(folder, "carry", slug, name) });
   const repos = await Promise.all(vm.repos.map(async (repo) => ({ ...repo, ...(await readIdentity(repo)) })));
-  const { name, orcaPort, brokerPort, token } = vm;
-  const file = join(mount, "vm.json");
-  writeJson({ file, value: { name, orcaPort, brokerPort, token, home: HOME, carry, repos } });
-  chmodSync(file, 0o644);
+  writeJson({ file: join(folder, "vm.json"), value: { name: vm.name, orcaUrl, brokerUrl, token: vm.token, home: HOME, carry, repos } });
 };
 
 const copyFollowingLinks = ({ from, to }: { from: string; to: string }) => {

@@ -4,11 +4,23 @@ unset $(git rev-parse --local-env-vars)
 service=$1 slug=${2#/}
 slug=$(tr '[:upper:]' '[:lower:]' <<<"${slug%/}")
 slug=${slug%.git}
-mirror=/host-git/$slug.git
-[[ "$slug" =~ ^[a-z0-9._-]+/[a-z0-9._-]+$ && -d "$mirror" ]] || { echo "orca-vm: $slug is not a repo of this VM: add it on the Mac, in ~/.config/orca-vm/config.json" >&2; exit 1; }
+cfg=/host/vm.json
+mirror=$HOME/.orca-vm/git/$slug.git
+jq -e --arg slug "$slug" 'any(.repos[]; .slug == $slug)' $cfg >/dev/null || { echo "orca-vm: $slug is not a repo of this VM: add it on the Mac, in ~/.config/orca-vm/config.json" >&2; exit 1; }
 case $service in
   git-upload-pack)
-    node /host/bin/client.mjs fetch "$slug" >&2
+    broker=$(jq -r .brokerUrl $cfg)
+    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$broker.extraHeader" GIT_CONFIG_VALUE_0="Authorization: Bearer $(jq -r .token $cfg)"
+    mkdir -p "$mirror"
+    (
+      flock 9
+      if [[ ! -f "$mirror/config" ]]; then
+        git clone -q --mirror "$broker/git/$slug.git" "$mirror"
+        git --git-dir "$mirror" config gc.auto 0
+      else
+        git --git-dir "$mirror" fetch -q --prune origin
+      fi
+    ) 9>"$mirror.lock" >&2
     exec git-upload-pack "$mirror"
     ;;
   git-receive-pack)

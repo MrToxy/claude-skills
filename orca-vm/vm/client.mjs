@@ -1,15 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { request as requestHttp } from "node:http";
+import { request as requestHttps } from "node:https";
 import { dirname, join, resolve } from "node:path";
 
-const { token, brokerPort } = JSON.parse(readFileSync("/host/vm.json", "utf8"));
+const { token, brokerUrl } = JSON.parse(readFileSync("/host/vm.json", "utf8"));
 const [what, ...argv] = process.argv.slice(2);
 
 const main = async () => {
   if (what === "gh") return gh();
   if (what === "aws") return aws();
-  if (what === "fetch") return finish(await call({ route: "/fetch", headers: { "x-repo": argv[0], ...nameCall(argv[0]) } }));
   if (what === "push") {
     const updates = readFileSync(argv[1], "utf8");
     return finish(await call({ route: "/push", headers: { "x-repo": argv[0], "x-updates": toBase64(updates), ...nameCall(`${argv[0]} ${JSON.parse(updates).map(({ ref }) => ref)}`) }, body: readFileSync(argv[2]) }));
@@ -74,7 +74,8 @@ const aws = async () => {
 const call = ({ route, headers = {}, body = "" }) =>
   new Promise((done) => {
     const fail = (why) => done({ code: 1, stdout: "", stderr: `orca-vm: the broker on the Mac does not answer (${why}). On the Mac: orca-vm broker <vm>\n` });
-    const sent = request({ host: "host.microsandbox.internal", port: brokerPort, path: route, method: "POST", headers: { authorization: `Bearer ${token}`, "content-length": Buffer.byteLength(body), ...headers } }, (response) => {
+    const request = brokerUrl.startsWith("https:") ? requestHttps : requestHttp;
+    const sent = request(`${brokerUrl}${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-length": Buffer.byteLength(body), ...headers } }, (response) => {
       const parts = [];
       response.on("data", (part) => parts.push(part));
       response.on("error", (error) => fail(error.message));

@@ -62,7 +62,7 @@ mkdir -p $run && rm -f $run/recipe.json
 root=$(jq -r '.repos[0].path' $cfg)
 cd "$root"
 as_node ORCA_INSTANCE_ID="$(jq -r .name $cfg)" setsid nohup orca-ide serve --port 6768 --bind 0.0.0.0 --project-root "$root" \
-  --pairing-address "ws://127.0.0.1:$(jq -r .orcaPort $cfg)" --recipe-json >$run/recipe.json 2>$run/serve.log </dev/null &
+  --pairing-address "$(jq -r .orcaUrl $cfg)" --recipe-json >$run/recipe.json 2>$run/serve.log </dev/null &
 for _ in $(seq 60); do
   if jq -e .pairingCode $run/recipe.json >/dev/null 2>&1; then
     jq -r '.repos[].path' $cfg | while read -r path; do

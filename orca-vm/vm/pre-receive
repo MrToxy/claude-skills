@@ -8,6 +8,6 @@ jq -Rn '[inputs | split(" ") | {from: .[0], to: .[1], ref: .[2]}]' <"$tmp/lines"
 {
   awk '$2 !~ /^0+$/ {print $2}' "$tmp/lines"
   echo --not
-  git --git-dir "/host-git/$slug.git" for-each-ref --format='%(objectname)'
+  git --git-dir "$HOME/.orca-vm/git/$slug.git" for-each-ref --format='%(objectname)'
 } | git pack-objects -q --revs --stdout >"$tmp/pack"
 node /host/bin/client.mjs push "$slug" "$tmp/updates" "$tmp/pack"
