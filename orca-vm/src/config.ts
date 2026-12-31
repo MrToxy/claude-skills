@@ -13,11 +13,12 @@ export type Config = {
   dockerDisk: string;
   carry: string[];
   protectedBranches: string[];
-  repos: Record<string, { with?: string[]; account?: string }>;
+  repos: Record<string, { with?: string[]; account?: string; skip?: string[] }>;
   aws?: Aws;
 };
 export type Repo = { slug: string; path: string; account: string };
-export type Vm = { name: string; provider: ProviderName; brokerPort: number; token: string; repos: Repo[] };
+/** `folder`: where the workspace opens, when that folder lives only on this Mac. */
+export type Vm = { name: string; provider: ProviderName; brokerPort: number; token: string; repos: Repo[]; folder?: string };
 export type Owned = Record<string, Record<string, string>>;
 
 export const ORCA_PORT = 6768;

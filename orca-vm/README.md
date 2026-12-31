@@ -58,13 +58,27 @@ What this does not stop: the agent can send code it can read to the internet, an
 }
 ```
 
-`with` names checkouts that come along when a workspace of that repo opens. Without `account`, the first `gh` login that can push is used.
+`with` names checkouts that come along when a workspace of that repo opens. For a folder that is not on GitHub, the key is its path, see below. Without `account`, the first `gh` login that can push is used.
+
+## Folders that live only on this Mac
+
+A project without a GitHub remote, such as a folder of plans and notes that belongs to several repos, is copied into the VM when the workspace opens. It needs no config unless repos come along or something is too big:
+
+```json
+"repos": { "/Users/me/notes": { "with": ["/Users/me/code/server", "/Users/me/code/web"], "skip": ["history/**/*.png"] } }
+```
+
+- **Copied:** everything but what a `.gitignore` or `skip` names and what is never copied anyway. Files hidden only by `.git/info/exclude` do go in. Over 1 GB it stops and asks for `skip`.
+- **Brought back** on suspend, on destroy, and with `orca-vm pull <vm>`: new and changed files of every worktree and branch, into the same folder. You commit them there.
+- **Held for review** in `~/.orca-vm/kept/<vm>-review`, with a notification: files that also changed on the Mac, and changes to dot files, existing scripts, `package.json`, `CLAUDE.md` and `AGENTS.md`, because those steer or run on the Mac.
+- **Deleted in the VM:** stays on the Mac and is named in the output.
 
 ## Day to day
 
 ```sh
 orca-vm ls              # VMs, their repos, the branches each may push
 orca-vm log <vm>        # every git, gh and aws call, with what was refused and why
+orca-vm pull <vm>       # bring changed notes back now, see above
 orca-vm allow-publish <vm>  # one publish, see above
 orca-vm broker <vm>     # start the broker again if the VM says it does not answer
 ```
@@ -77,7 +91,7 @@ tar -xf <file>.tar && git fetch ./<repo>.bundle '+refs/heads/*:refs/heads/from-v
 
 ## Tests
 
-`npm test`: the gh and aws rules, and fetches and pushes against a local stand-in for GitHub.
+`npm test`: the gh and aws rules, and fetches and pushes against a local stand-in for GitHub, and folders going in and coming back.
 
 `npm run test:provider`: starts a real VM and checks what `src/provider.ts` asks of every provider: commands, hidden secrets, Docker, reachability, sleep, removal.
 

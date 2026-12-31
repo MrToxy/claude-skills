@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startBroker } from "./broker.ts";
 import { readConfig, readOwned, readVm, setOwned, STATE, vmDir } from "./config.ts";
+import { bringBack } from "./folder.ts";
 import { readRemoteSha } from "./github.ts";
 import { allowPublish } from "./publish.ts";
 import { must } from "./run.ts";
@@ -17,6 +18,7 @@ const HELP = `orca-vm: each Orca workspace in its own microsandbox VM
     orca-vm log <vm>                      every git, gh and aws call the VM made
     orca-vm allow <vm> <branch> [<repo>]  let a VM push a branch it did not create
     orca-vm allow-publish <vm>            let a VM publish one version of the packages, in the next 30 minutes
+    orca-vm pull <vm>                     bring back what a VM changed in a folder that lives only on this Mac
     orca-vm broker <vm>                   start the broker of a running VM again`;
 
 const [command = "help", ...args] = process.argv.slice(2);
@@ -30,6 +32,7 @@ const main = async () => {
   if (command === "ls") return list();
   if (command === "log") return console.log(readFileSync(join(vmDir(args[0] ?? ""), "broker.log"), "utf8"));
   if (command === "broker") return startBrokerProcess(readVm(args[0] ?? ""));
+  if (command === "pull") return bringBack(readVm(args[0] ?? ""));
   if (command === "allow") return allow({ name: args[0] ?? "", branch: args[1], slug: args[2]?.toLowerCase() });
   if (command === "allow-publish") return approvePublish(args[0] ?? "");
   console.log(HELP);
@@ -54,7 +57,9 @@ const list = () => {
   for (const name of existsSync(folder) ? readdirSync(folder) : []) {
     console.log(name);
     const owned = readOwned(name);
-    for (const { slug, account } of readVm(name).repos) console.log(`  ${slug} as ${account}: ${Object.keys(owned[slug] ?? {}).join(", ") || "nothing pushed"}`);
+    const { folder: opened, repos } = readVm(name);
+    if (opened != null) console.log(`  ${opened}, copied from this Mac`);
+    for (const { slug, account } of repos) console.log(`  ${slug} as ${account}: ${Object.keys(owned[slug] ?? {}).join(", ") || "nothing pushed"}`);
   }
 };
 

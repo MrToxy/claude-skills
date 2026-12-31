@@ -6,6 +6,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import { findFreePort, HOME, readConfig, readVm, STATE, vmDir, writeVm, type Config, type Vm } from "./config.ts";
+import { bringBack } from "./folder.ts";
 import { findAccount, prepareMirror, readSlug } from "./github.ts";
 import { PROVIDERS, type ProviderName } from "./provider.ts";
 import { log, must, run } from "./run.ts";
@@ -16,16 +17,17 @@ export const create = async ({ name, path }: { name: string; path: string }) => 
   const providerName: ProviderName = "microsandbox-local";
   const provider = PROVIDERS[providerName];
   const config = readConfig();
-  const [repos, { secrets, codexAccount }, image] = await Promise.all([findRepos({ path, config }), readSecrets(), provider.prepareImage()]);
+  const [{ folder, skip, repos }, { secrets, codexAccount }, image] = await Promise.all([findRepos({ path, config }), readSecrets(), provider.prepareImage()]);
+  if (folder != null) log(`folder: ${folder}`);
   log(`repos: ${repos.map(({ slug, account }) => `${slug} as ${account}`).join(", ")}`);
-  const vm: Vm = { name, provider: providerName, brokerPort: await findFreePort(), token: randomBytes(32).toString("hex"), repos };
+  const vm: Vm = { name, provider: providerName, brokerPort: await findFreePort(), token: randomBytes(32).toString("hex"), repos, folder };
   writeVm(vm);
   try {
     await startBrokerProcess(vm);
     const { cpus, memory, disk, dockerDisk, carry } = config;
     const { orcaUrl } = await provider.create({ name, image, cpus, memory, disk, dockerDisk, secrets, brokerPort: vm.brokerPort });
     log("VM up");
-    await stage({ vm, carry, codexAccount, orcaUrl, brokerUrl: `http://${provider.macHost}:${vm.brokerPort}` });
+    await stage({ vm, skip, carry, codexAccount, orcaUrl, brokerUrl: `http://${provider.macHost}:${vm.brokerPort}` });
     await sendStaged(vm);
     return await boot(vm);
   } catch (error) {
@@ -37,19 +39,22 @@ export const create = async ({ name, path }: { name: string; path: string }) => 
 };
 
 const findRepos = async ({ path, config }: { path: string; config: Config }) => {
-  const checkout = (await must({ file: "git", args: ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"] })).replace(/\/\.git$/, "");
-  const { with: others = [] } = pickSettings({ config, slug: await readSlug(checkout) });
-  return Promise.all(
-    [checkout, ...others].map(async (place) => {
+  const shared = await run({ file: "git", args: ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"] });
+  const checkout = shared.code === 0 ? shared.stdout.trim().replace(/\/\.git$/, "") : path;
+  const hasRemote = (await run({ file: "git", args: ["-C", checkout, "config", "--get", "remote.origin.url"] })).code === 0;
+  const { with: others = [], skip } = pickSettings({ config, key: hasRemote ? await readSlug(checkout) : checkout });
+  const repos = await Promise.all(
+    [...(hasRemote ? [checkout] : []), ...others].map(async (place) => {
       const slug = await readSlug(place);
-      const { account, token } = await findAccount({ slug, preferred: pickSettings({ config, slug }).account });
+      const { account, token } = await findAccount({ slug, preferred: pickSettings({ config, key: slug }).account });
       await prepareMirror({ slug, token, checkout: place });
       return { slug, path: place, account };
     }),
   );
+  return { folder: hasRemote ? undefined : checkout, skip, repos };
 };
 
-const pickSettings = ({ config, slug }: { config: Config; slug: string }) => Object.entries(config.repos).find(([name]) => name.toLowerCase() === slug)?.[1] ?? {};
+const pickSettings = ({ config, key }: { config: Config; key: string }) => Object.entries(config.repos).find(([name]) => name.toLowerCase() === key.toLowerCase())?.[1] ?? {};
 
 const sendStaged = async ({ name, provider }: Vm) => {
   const tar = spawn("tar", ["--no-xattrs", "-C", stageDir(name), "-cf", "-", "."], { env: { ...process.env, COPYFILE_DISABLE: "1" }, stdio: ["ignore", "pipe", "inherit"] });
@@ -68,7 +73,9 @@ const boot = async (vm: Vm) => {
 };
 
 export const suspend = async (name: string) => {
-  await PROVIDERS[readVm(name).provider].stop(name);
+  const vm = readVm(name);
+  await bringBack(vm).catch((error: Error) => log(error.message));
+  await PROVIDERS[vm.provider].stop(name);
   await stopBroker(name);
 };
 
@@ -91,10 +98,12 @@ export const destroy = async (name: string) => {
   rmSync(vmDir(name), { recursive: true, force: true });
 };
 
-const saveWork = async ({ name, provider: providerName }: Vm) => {
+const saveWork = async (vm: Vm) => {
+  const { name, provider: providerName } = vm;
   const provider = PROVIDERS[providerName];
   const isRunning = (await provider.exec({ name, user: "root", command: ["true"] })).code === 0;
   if (!isRunning) await provider.start({ name, secrets: (await readSecrets()).secrets });
+  await bringBack(vm);
   const folder = join(STATE, "kept");
   mkdirSync(folder, { recursive: true });
   const file = join(folder, `${new Date().toISOString().slice(0, 16).replace(":", "")}-${name}.tar`);

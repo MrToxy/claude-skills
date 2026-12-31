@@ -1,6 +1,7 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { HOME, readJson, vmDir, writeJson, type Repo, type Vm } from "./config.ts";
+import { HOME, readJson, vmDir, writeJson, type Vm } from "./config.ts";
+import { stageFolder } from "./folder.ts";
 import { must, run } from "./run.ts";
 import { CODEX_ENV } from "./secrets.ts";
 
@@ -8,28 +9,30 @@ type Settings = { permissions?: { deny?: string[] }; env?: Record<string, string
 
 const HOME_PARTS = [".claude/CLAUDE.md", ".claude/DESIGN.md", ".claude/agents", ".claude/skills", ".claude/output-styles", ".conventions"];
 const KEPT_SETTINGS = ["model", "outputStyle", "attribution", "effortLevel"];
-const LEFT_OUT = /^(\.env.*|node_modules|\.git|\.DS_Store|credentials.*|secrets)$/;
+export const LEFT_OUT = /^(\.env.*|node_modules|\.git|\.DS_Store|credentials.*|secrets)$/;
 
 export const stageDir = (name: string) => join(vmDir(name), "staged");
 
-type Staged = { vm: Vm; carry: string[]; codexAccount?: string; orcaUrl: string; brokerUrl: string };
+type Staged = { vm: Vm; skip?: string[]; carry: string[]; codexAccount?: string; orcaUrl: string; brokerUrl: string };
 
-export const stage = async ({ vm, carry, codexAccount, orcaUrl, brokerUrl }: Staged) => {
+export const stage = async ({ vm, skip, carry, codexAccount, orcaUrl, brokerUrl }: Staged) => {
   const folder = stageDir(vm.name);
   cpSync(join(import.meta.dirname, "../vm"), join(folder, "bin"), { recursive: true });
   for (const part of HOME_PARTS) copyFollowingLinks({ from: join(HOME, part), to: join(folder, "home", part) });
   stageAgentConfig({ home: join(folder, "home"), codexAccount });
   stageConsultConfig(join(folder, "home"));
   for (const { slug, path } of vm.repos) for (const name of carry) await copyCarried({ from: join(path, name), to: join(folder, "carry", slug, name) });
-  const repos = await Promise.all(vm.repos.map(async (repo) => ({ ...repo, ...(await readIdentity(repo)) })));
-  writeJson({ file: join(folder, "vm.json"), value: { name: vm.name, orcaUrl, brokerUrl, token: vm.token, home: HOME, carry, repos } });
+  if (vm.folder != null) await stageFolder({ path: vm.folder, to: join(folder, "folder"), skip, carry });
+  const opened = vm.folder == null ? null : { path: vm.folder, ...(await readIdentity(vm.folder)) };
+  const repos = await Promise.all(vm.repos.map(async (repo) => ({ ...repo, ...(await readIdentity(repo.path)) })));
+  writeJson({ file: join(folder, "vm.json"), value: { name: vm.name, orcaUrl, brokerUrl, token: vm.token, home: HOME, carry, folder: opened, repos } });
 };
 
 const copyFollowingLinks = ({ from, to }: { from: string; to: string }) => {
   if (existsSync(from)) cpSync(realpathSync(from), to, { recursive: true, dereference: true, filter: (path) => existsSync(path) && !LEFT_OUT.test(basename(path)) });
 };
 
-const copyCarried = async ({ from, to }: { from: string; to: string }) => {
+export const copyCarried = async ({ from, to }: { from: string; to: string }) => {
   if (!existsSync(from)) return;
   const ignored = existsSync(join(from, ".git")) ? await must({ file: "git", args: ["-C", from, "ls-files", "-oi", "--exclude-standard", "--directory", "-z"] }) : "";
   const skipped = new Set(ignored.split("\0").filter(Boolean).map((path) => join(from, path.replace(/\/$/, ""))));
@@ -74,7 +77,7 @@ const stageConsultConfig = (home: string) => {
   writeFileSync(join(home, part, "config.yaml"), readFileSync(file, "utf8").replace(/^.*(api_?key|token\b|secret).*\n?/gim, ""));
 };
 
-const readIdentity = async ({ path }: Repo) => {
+const readIdentity = async (path: string) => {
   const read = async (key: string) => (await run({ file: "git", args: ["-C", path, "config", key] })).stdout.trim();
   return { name: await read("user.name"), email: await read("user.email") };
 };

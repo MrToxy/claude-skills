@@ -8,7 +8,7 @@ while IFS=$'\t' read -r slug path; do
   git -C "$path" worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do
     [[ -d "$tree" && -n "$(git -C "$tree" status --porcelain)" ]] || continue
     index=$(mktemp)
-    cp "$(git -C "$tree" rev-parse --path-format=absolute --git-path index)" "$index"
+    cp -p "$(git -C "$tree" rev-parse --path-format=absolute --git-path index)" "$index"
     GIT_INDEX_FILE=$index git -C "$tree" add -A
     files=$(GIT_INDEX_FILE=$index git -C "$tree" write-tree)
     commit=$(git -C "$tree" commit-tree -p HEAD -m "Uncommitted in $tree" "$files")
