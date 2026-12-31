@@ -1,6 +1,6 @@
 {
   "manifestVersion": 2,
-  "id": "orca-vm",
+  "id": "microsandbox-vm",
   "name": "microsandbox workspaces",
   "version": "0.1.0",
   "execution": "declarative",
