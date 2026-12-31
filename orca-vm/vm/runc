@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const CERTS = "/run/orca-vm/certs";
+const IN_CONTAINER = "/dev/orca-vm-certs";
+const BUNDLE_NAMES = ["SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "GIT_SSL_CAINFO"];
+const JAVA_TRUST = `-Djavax.net.ssl.trustStore=${IN_CONTAINER}/ca.p12 -Djavax.net.ssl.trustStorePassword=changeit`;
+const TRUST = [
+  ...BUNDLE_NAMES.map((name) => `${name}=${IN_CONTAINER}/ca.pem`),
+  `APT_CONFIG=${IN_CONTAINER}/apt.conf`,
+  `JAVA_TOOL_OPTIONS=${JAVA_TRUST}`,
+  `JDK_JAVA_OPTIONS=${JAVA_TRUST}`,
+];
+
+const args = process.argv.slice(2);
+
+const main = () => {
+  const action = args.find((arg) => ["create", "run", "exec"].includes(arg));
+  if (action != null && existsSync(CERTS)) addTrust(action);
+  process.execve("/usr/sbin/runc.real", ["runc", ...args], process.env);
+};
+
+const addTrust = (action) => {
+  if (action === "exec") {
+    const file = readOption(["--process", "-p"]);
+    if (file != null) edit(file, (spec) => ({ ...spec, env: withTrust(spec.env) }));
+    return;
+  }
+  const mount = { destination: IN_CONTAINER, type: "bind", source: CERTS, options: ["rbind", "ro", "nosuid", "nodev", "noexec"] };
+  edit(join(readOption(["--bundle", "-b"]) ?? ".", "config.json"), (spec) => ({
+    ...spec,
+    process: { ...spec.process, env: withTrust(spec.process.env) },
+    mounts: [...(spec.mounts ?? []), mount],
+  }));
+};
+
+const readOption = (names) => {
+  const at = args.findIndex((arg) => names.includes(arg.split("=")[0]));
+  if (at === -1) return undefined;
+  return args[at].includes("=") ? args[at].slice(args[at].indexOf("=") + 1) : args[at + 1];
+};
+
+const edit = (file, change) => writeFileSync(file, JSON.stringify(change(JSON.parse(readFileSync(file, "utf8"), keepBigNumbers))));
+
+const keepBigNumbers = (_key, value, { source }) => (Number.isInteger(value) && !Number.isSafeInteger(value) ? JSON.rawJSON(source) : value);
+
+const withTrust = (own = []) => {
+  const names = new Set(own.map((entry) => entry.split("=")[0]));
+  return [...own, ...TRUST.filter((entry) => !names.has(entry.split("=")[0]))];
+};
+
+main();

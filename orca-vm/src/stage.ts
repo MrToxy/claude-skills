@@ -1,7 +1,7 @@
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { HOME, readJson, vmDir, writeJson, type Repo, type Vm } from "./config.ts";
-import { run } from "./run.ts";
+import { must, run } from "./run.ts";
 import { CODEX_ENV } from "./secrets.ts";
 
 type Settings = { permissions?: { deny?: string[] }; env?: Record<string, string> } & Record<string, unknown>;
@@ -18,7 +18,7 @@ export const stage = async ({ vm, carry, codexAccount }: { vm: Vm; carry: string
   cpSync(join(import.meta.dirname, "../vm"), join(mount, "bin"), { recursive: true });
   for (const part of HOME_PARTS) copyFollowingLinks({ from: join(HOME, part), to: join(mount, "home", part) });
   stageAgentConfig({ home: join(mount, "home"), codexAccount });
-  for (const { slug, path } of vm.repos) for (const name of carry) copyWithoutLinks({ from: join(path, name), to: join(mount, "carry", slug, name) });
+  for (const { slug, path } of vm.repos) for (const name of carry) await copyCarried({ from: join(path, name), to: join(mount, "carry", slug, name) });
   const repos = await Promise.all(vm.repos.map(async (repo) => ({ ...repo, ...(await readIdentity(repo)) })));
   const { name, orcaPort, brokerPort, token } = vm;
   const file = join(mount, "vm.json");
@@ -30,8 +30,11 @@ const copyFollowingLinks = ({ from, to }: { from: string; to: string }) => {
   if (existsSync(from)) cpSync(realpathSync(from), to, { recursive: true, dereference: true, filter: (path) => existsSync(path) && !LEFT_OUT.test(basename(path)) });
 };
 
-const copyWithoutLinks = ({ from, to }: { from: string; to: string }) => {
-  if (existsSync(from)) cpSync(from, to, { recursive: true, filter: (path) => !lstatSync(path).isSymbolicLink() && !LEFT_OUT.test(basename(path)) });
+const copyCarried = async ({ from, to }: { from: string; to: string }) => {
+  if (!existsSync(from)) return;
+  const ignored = existsSync(join(from, ".git")) ? await must({ file: "git", args: ["-C", from, "ls-files", "-oi", "--exclude-standard", "--directory", "-z"] }) : "";
+  const skipped = new Set(ignored.split("\0").filter(Boolean).map((path) => join(from, path.replace(/\/$/, ""))));
+  cpSync(from, to, { recursive: true, filter: (path) => !lstatSync(path).isSymbolicLink() && !LEFT_OUT.test(basename(path)) && !skipped.has(path) });
 };
 
 const stageAgentConfig = ({ home, codexAccount }: { home: string; codexAccount?: string }) => {

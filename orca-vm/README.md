@@ -22,7 +22,7 @@ In Orca: Settings → Experimental → Cloud VM. The first workspace builds the 
 | | |
 | --- | --- |
 | Repos | Cloned from GitHub at the same path as on the Mac. Commits that exist only on the Mac are not there: push them first. |
-| `.implement/`, `.conventions/` | Copied from each checkout (`carry` in the config). |
+| `.implement/`, `.conventions/` | Copied from each checkout (`carry` in the config). If the folder is its own git repo, what it ignores stays behind. |
 | `~/.claude` rules, agents and skills, `~/.conventions` | Copied. Of `settings.json` only the model, style, `deny` rules and `CLAUDE_CODE_*` settings; no hooks or plugins. |
 | Never copied | `.env*`, `secrets`, `credentials*`, links inside carried folders, `~/brain`, any login. |
 | Tools | Claude Code, Codex, Orca, Docker, Chromium, `agent-browser`, pnpm through Corepack, just, ripgrep. Not `consult-llm`. |
@@ -36,7 +36,7 @@ In Orca: Settings → Experimental → Cloud VM. The first workspace builds the 
 - **gh:** reads in the VM's repos; create, edit, comment on, stack and attach to pull requests of its own branches; reply to review comments; rerun its own checks. GraphQL only to read one pull request or issue of those repos, which Orca's own panel needs. Never merge, close, approve or another repo.
 - **aws:** the account id and the downloads the config lists.
 
-HTTPS from inside a Docker container in the VM fails until the container trusts `/.msb/tls/ca.pem`: microsandbox reads HTTPS to put the tokens in.
+**Docker** runs inside the VM, with Compose and BuildKit. microsandbox re-signs HTTPS to put the tokens in, so `vm/runc` gives every container and build step its certificate, through a mount under `/dev` and variables for OpenSSL, curl, Python, Node, git, apt and Java. Images are not changed. A program in a container that reads none of those still fails on HTTPS.
 
 Do not put secrets in Orca's Project Settings → Secrets & environment for these workspaces: Orca hands them to the agent as plain variables.
 

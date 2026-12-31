@@ -20,7 +20,7 @@ while IFS=$'\t' read -r slug path; do
   mapfile -t carried < <(jq -r '.carry[]' $cfg | while read -r name; do if [[ -e "$path/$name" ]]; then echo "$name"; fi; done)
   if ((${#carried[@]})); then
     changed=$(mktemp -d)
-    (cd "$path" && rsync -am --exclude node_modules --compare-dest="/host/carry/$slug/" "${carried[@]}" "$changed/")
+    (cd "$path" && rsync -am --exclude node_modules --filter=':- .gitignore' --compare-dest="/host/carry/$slug/" "${carried[@]}" "$changed/")
     [[ -z "$(ls -A "$changed")" ]] || tar -C "$changed" -czf "$out/$file.carried.tgz" .
   fi
 done < <(jq -r '.repos[] | [.slug, .path] | @tsv' $cfg)

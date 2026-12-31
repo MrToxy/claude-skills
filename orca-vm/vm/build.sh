@@ -4,7 +4,7 @@ export DEBIAN_FRONTEND=noninteractive
 {
   apt-get update -q
   apt-get install -y -q --no-install-recommends \
-    docker.io docker-cli docker-compose chromium e2fsprogs git jq rsync make just ca-certificates curl procps ripgrep zsh libnss3-tools
+    docker.io docker-cli docker-compose docker-buildx chromium e2fsprogs git jq rsync make just ca-certificates curl procps ripgrep zsh libnss3-tools
   rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
   npm install -g @openai/codex@0.167.0 @anthropic-ai/claude-code@2.1.358 agent-browser@0.28.0
   npm cache clean --force
@@ -23,6 +23,8 @@ export DEBIAN_FRONTEND=noninteractive
   usermod -aG docker node
   mv /usr/lib/git-core/git-remote-https /usr/lib/git-core/git-remote-https.real
   ln -s /host/bin/git-remote-https /usr/lib/git-core/git-remote-https
+  mv /usr/sbin/runc /usr/sbin/runc.real
+  ln -s /host/bin/runc /usr/sbin/runc
   ln -s /host/bin/gh /usr/local/bin/gh
   ln -s /host/bin/aws /usr/local/bin/aws
   git config --system core.sshCommand /host/bin/ssh

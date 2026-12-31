@@ -9,7 +9,18 @@ chmod 1777 /tmp
 [[ "$(getent passwd node | cut -d: -f6)" == "$home" ]] || usermod -d "$home" node
 chown node:node "$home"
 as_node() { runuser -u node -- env HOME="$home" USER=node LOGNAME=node SHELL=/bin/bash "$@"; }
-pgrep -x dockerd >/dev/null || (setsid dockerd >/var/log/dockerd.log 2>&1 </dev/null &)
+if [[ -f /.msb/tls/ca.pem ]]; then
+  certs=/run/orca-vm/certs
+  mkdir -p $certs
+  cp /etc/ssl/certs/ca-certificates.crt $certs/ca.pem
+  echo 'Acquire::https::CAInfo "/dev/orca-vm-certs/ca.pem";' >$certs/apt.conf
+  openssl pkcs12 -export -nokeys -jdktrust anyExtendedKeyUsage -in $certs/ca.pem -out $certs/ca.p12 -passout pass:changeit
+  chmod 644 $certs/*
+fi
+if ! pgrep -x dockerd >/dev/null; then
+  rm -rf /run/docker /run/docker.pid /run/containerd
+  setsid dockerd >/var/log/dockerd.log 2>&1 </dev/null &
+fi
 
 add_repo() {
   local slug=$1 path=$2 name=$3 email=$4
