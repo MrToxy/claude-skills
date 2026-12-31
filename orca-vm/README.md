@@ -15,7 +15,7 @@ security add-generic-password -U -s factory-claude -a factory -w
 orca plugin install "$PWD"                          # shows a fingerprint; run it again with --approve <fingerprint>
 ```
 
-In Orca: Settings → Experimental → Cloud VM. The first workspace builds the VM image inside a microsandbox VM, about 5 minutes, and so does the first one after each Orca update. Old images: `msb image ls`, `msb image rm`.
+In Orca: Settings → Experimental → Cloud VM. The first workspace builds the VM image inside a microsandbox VM, about 5 minutes, and so does the first one after each Orca update. Each build removes the older `orca-vm` images that no VM uses.
 
 ## What is in the VM
 

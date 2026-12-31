@@ -66,7 +66,15 @@ const ensureImage = async () => {
   } finally {
     await run({ file: "msb", args: ["rm", "-f", "-q", builder] });
   }
+  await removeOldImages(tag);
   return tag;
+};
+
+export const removeOldImages = async (current: string) => {
+  const { stdout } = await run({ file: "msb", args: ["image", "ls", "-q"] });
+  const old = stdout.split("\n").filter((tag) => tag.startsWith("orca-vm:") && tag !== current);
+  // Without -f, msb refuses to remove an image that a VM still uses, stopped or not.
+  for (const tag of old) if ((await run({ file: "msb", args: ["image", "rm", tag] })).code === 0) log(`removed old image ${tag}`);
 };
 
 const createMachine = async ({ vm, config, secrets, image }: { vm: Vm; config: Config; secrets: Secret[]; image: string }) => {
