@@ -30,7 +30,7 @@ In Orca: Settings → Experimental → Cloud VM. The first workspace builds the 
 ## What it can reach
 
 - **Claude, ChatGPT, npm:** the VM holds placeholders. microsandbox puts the real token in on requests to that token's own host.
-- **Network:** the public internet, and one port on the Mac, the broker's. No other port on the Mac, no LAN.
+- **Network:** the public internet, and one port on the Mac, the broker's. No other port on the Mac, no LAN. Names are looked up at 1.1.1.1, through a cache in the VM.
 - **git:** `origin` stays `https://github.com/…`. Fetches and pushes go through the broker, over HTTP, for the VM's repos only.
 - **Pushes:** a VM may push, rewrite and delete branches it created itself. Any other branch, a protected or default branch, and tags are refused. To hand one over: `orca-vm allow <vm> <branch>`.
 - **gh:** reads in the VM's repos; create, edit, comment on, stack and attach to pull requests of its own branches; reply to review comments; rerun its own checks. GraphQL only to read one pull request or issue of those repos, which Orca's own panel needs. Never merge, close, approve or another repo.

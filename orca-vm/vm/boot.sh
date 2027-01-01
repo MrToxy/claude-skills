@@ -17,6 +17,13 @@ if [[ -f /.msb/tls/ca.pem ]]; then
   openssl pkcs12 -export -nokeys -jdktrust anyExtendedKeyUsage -in $certs/ca.pem -out $certs/ca.p12 -passout pass:changeit
   chmod 644 $certs/*
 fi
+# An install looks names up by the hundred at once, which some networks' DNS servers refuse: ask once, then remember.
+# On the VM's own address, so that Docker hands it to the containers too.
+if ! pgrep -x dnsmasq >/dev/null; then
+  address=$(hostname -I | cut -d' ' -f1)
+  dnsmasq --conf-file=/dev/null --no-resolv --server="$(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf)" --listen-address="$address" --bind-interfaces --cache-size=10000 --user=nobody
+  echo "nameserver $address" >/etc/resolv.conf
+fi
 if ! pgrep -x dockerd >/dev/null; then
   rm -rf /run/docker /run/docker.pid /run/containerd
   setsid dockerd >/var/log/dockerd.log 2>&1 </dev/null &
@@ -69,7 +76,7 @@ if [[ ! -f "$home/.orca-vm/ready" ]]; then
     jobs+=($!)
   done < <(jq -r '.repos[] | [.slug, .path, .name, .email] | @tsv' $cfg)
   if [[ -f "$home/.conventions/package-lock.json" ]]; then
-    (cd "$home/.conventions" && as_node npm ci --silent >&2) &
+    (cd "$home/.conventions" && as_node npm ci --loglevel=error >&2) &
     jobs+=($!)
   fi
   for job in "${jobs[@]}"; do wait "$job"; done

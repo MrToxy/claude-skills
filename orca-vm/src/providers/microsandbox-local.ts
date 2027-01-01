@@ -8,6 +8,8 @@ import type { Secret } from "../secrets.ts";
 
 const MAC_HOST = "host.microsandbox.internal";
 const BASE_IMAGE = "docker.io/library/node:24-trixie";
+/** Not the Mac's own: an office or home DNS server often drops a share of an install's lookups, and microsandbox then refuses the tokens too. */
+const DNS_SERVER = "1.1.1.1";
 const VM_SOURCE = join(import.meta.dirname, "../../vm");
 
 export const microsandboxLocal: Provider = {
@@ -17,7 +19,7 @@ export const microsandboxLocal: Provider = {
     const orcaPort = await findFreePort();
     const args = [
       ...["create", "-q", "--name", name, "-c", String(cpus), "-m", memory],
-      ...["-p", `127.0.0.1:${orcaPort}:${ORCA_PORT}`, "--net", "public", "--net-rule", `allow@host:tcp:${brokerPort}`],
+      ...["-p", `127.0.0.1:${orcaPort}:${ORCA_PORT}`, "--net", "public", "--net-rule", `allow@host:tcp:${brokerPort}`, "--dns-nameserver", DNS_SERVER],
       ...["--mount-owned", `${HOME}:kind=disk,size=${disk}`, "--mount-owned", `/var/lib/docker:kind=disk,size=${dockerDisk}`, "--mount-owned", "/tmp:kind=disk,size=20G"],
       ...secrets.flatMap(({ env, host }) => ["--secret", `${env}@${host}`]),
       image,

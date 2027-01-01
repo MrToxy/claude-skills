@@ -4,7 +4,7 @@ export DEBIAN_FRONTEND=noninteractive
 {
   apt-get update -q
   apt-get install -y -q --no-install-recommends \
-    docker.io docker-cli docker-compose docker-buildx chromium e2fsprogs ffmpeg git jq rsync make just ca-certificates curl procps ripgrep zip unzip bc zsh libnss3-tools \
+    docker.io docker-cli docker-compose docker-buildx chromium dnsmasq-base e2fsprogs ffmpeg git jq rsync make just ca-certificates curl procps ripgrep zip unzip bc zsh libnss3-tools \
     imagemagick webp libimage-exiftool-perl libheif-examples python3-pil python3-numpy fonts-liberation fonts-noto-color-emoji
   rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
   npm install -g @openai/codex@0.167.0 @anthropic-ai/claude-code@2.1.358 agent-browser@0.28.0
