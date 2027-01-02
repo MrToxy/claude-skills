@@ -1,0 +1,36 @@
+# The image a cloud provider starts VMs from. The Mac builds its own (orca-vm/src/providers/microsandbox-local.ts), same tag.
+name: orca-vm image
+on:
+  push:
+    paths: [orca-vm/vm/build.sh, .github/workflows/orca-vm-image.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency: orca-vm-image-${{ github.ref }}
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ORCA_VERSION: 1.4.327
+      BASE_IMAGE: docker.io/library/node:24-trixie
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: bash
+        run: |
+          tag=$({ printf %s "$ORCA_VERSION$BASE_IMAGE"; cat orca-vm/vm/build.sh; } | sha256sum | cut -c1-12)
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/orca-vm:$tag" >>"$GITHUB_ENV"
+          docker run --rm --privileged -e ORCA_VERSION -v /out -v "$PWD/orca-vm/vm:/src:ro" "$BASE_IMAGE" bash /src/build.sh >image.tar
+          id=$(docker load -i image.tar | sed -n 's/^Loaded image ID: //p')
+          rm image.tar
+          docker tag "$id" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/orca-vm:$tag"
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
